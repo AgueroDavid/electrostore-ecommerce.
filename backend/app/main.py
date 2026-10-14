@@ -448,8 +448,15 @@ def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Sessi
 def listar_categorias(db: Session = Depends(get_db)):
     return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
 
+class CategoriaCreate(BaseModel):
+    nombre: str = Field(min_length=1)
+
 @app.post("/api/categorias", response_model=CategoriaOut, status_code=status.HTTP_201_CREATED)
-def crear_categoria(nombre: str = Form(...), db: Session = Depends(get_db)):
+def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
+    nombre = payload.nombre.strip()
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre de la categoría no puede estar vacío")
+
     categoria_existente = db.scalar(select(Categoria).where(Categoria.nombre == nombre))
     if categoria_existente:
         raise HTTPException(status_code=400, detail="La categoría ya existe")

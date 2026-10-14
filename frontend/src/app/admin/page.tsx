@@ -243,12 +243,27 @@ export default function AdminPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nombre: nuevaCategoria.trim() }),
       });
-      if (res.ok) {
-        setNuevaCategoria('');
-        cargarDatos();
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        const detalle = errorData?.detail;
+        const mensaje =
+          typeof detalle === 'string'
+            ? detalle
+            : detalle
+              ? JSON.stringify(detalle)
+              : `Error ${res.status} ${res.statusText}`;
+
+        console.error('Error al crear categoría:', res.status, errorData);
+        alert(`No se pudo crear la categoría: ${mensaje}`);
+        return;
       }
+
+      setNuevaCategoria('');
+      await cargarDatos();
     } catch (error) {
-      console.error(error);
+      console.error('Error de red al crear categoría:', error);
+      alert('No se pudo conectar con el servidor al crear la categoría.');
     }
   };
 
