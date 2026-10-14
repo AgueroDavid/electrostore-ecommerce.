@@ -1,0 +1,406 @@
+'use client';
+import { useState } from 'react';
+import { useCart } from '@/context/CartContext';
+import Link from 'next/link';
+import { API_URL } from '@/lib/config';
+import { formatoARS } from '@/lib/format';
+
+type Sugerencia = {
+  id: string;
+  nombre: string;
+  departamento?: string;
+  display?: string;
+};
+
+export default function CheckoutPage() {
+  const { cart } = useCart();
+  const [envioConfirmado, setEnvioConfirmado] = useState(false);
+  const [procesando, setProcesando] = useState(false);
+  const [tipoEnvio, setTipoEnvio] = useState<'retiro_local' | 'envio_domicilio'>('retiro_local');
+
+  const [nombre, setNombre] = useState('');
+  const [apellido, setApellido] = useState('');
+  const [dni, setDni] = useState('');
+  const [telefono, setTelefono] = useState('');
+  const [email, setEmail] = useState('');
+  const [provincia, setProvincia] = useState('');
+  const [localidad, setLocalidad] = useState('');
+  const [localidadInput, setLocalidadInput] = useState('');
+  const [sugerenciasLocalidades, setSugerenciasLocalidades] = useState<Sugerencia[]>([]);
+  const [mostrarSugerencias, setMostrarSugerencias] = useState(false);
+  const [codigoPostal, setCodigoPostal] = useState('');
+  const [calle, setCalle] = useState('');
+  const [numero, setNumero] = useState('');
+  const [piso, setPiso] = useState('');
+  const [referencia, setReferencia] = useState('');
+
+  const subtotal = cart.reduce((acc, item) => acc + (item.precio * (item.cantidad || 1)), 0);
+  const costoEnvio = 5800;
+  const totalFinal = subtotal + (envioConfirmado && tipoEnvio === 'envio_domicilio' ? costoEnvio : 0);
+
+  const confirmarEnvio = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEnvioConfirmado(true);
+  };
+
+  const buscarLocalidades = async (valor: string) => {
+    if (valor.length < 3 || !provincia.trim()) {
+      setSugerenciasLocalidades([]);
+      setMostrarSugerencias(false);
+      return;
+    }
+
+    try {
+      const [localidadesRes, municipiosRes] = await Promise.all([
+        fetch(`https://apis.datos.gob.ar/georef/api/localidades?provincia=${encodeURIComponent(provincia)}&nombre=${encodeURIComponent(valor)}&max=5`),
+        fetch(`https://apis.datos.gob.ar/georef/api/municipios?provincia=${encodeURIComponent(provincia)}&nombre=${encodeURIComponent(valor)}&max=5`)
+      ]);
+
+      const [localidadesData, municipiosData] = await Promise.all([
+        localidadesRes.json(),
+        municipiosRes.json()
+      ]);
+
+      const resultados: Array<{id: string, nombre: string, departamento: string, display: string}> = [];
+
+      // Procesar localidades
+      if (localidadesData.localidades) {
+        localidadesData.localidades.forEach((loc: any) => {
+          const depto = loc.departamento?.nombre || '';
+          resultados.push({
+            id: `loc-${loc.id}`,
+            nombre: loc.nombre,
+            departamento: depto,
+            display: depto ? `${loc.nombre} (${depto})` : loc.nombre
+          });
+        });
+      }
+
+      // Procesar municipios
+      if (municipiosData.municipios) {
+        municipiosData.municipios.forEach((mun: any) => {
+          const depto = mun.departamento?.nombre || '';
+          const display = depto ? `${mun.nombre} (${depto})` : mun.nombre;
+          // Evitar duplicados por nombre
+          if (!resultados.some(r => r.nombre.toLowerCase() === mun.nombre.toLowerCase())) {
+            resultados.push({
+              id: `mun-${mun.id}`,
+              nombre: mun.nombre,
+              departamento: depto,
+              display
+            });
+          }
+        });
+      }
+
+      // Limitar a 5 resultados
+      const sugerencias = resultados.slice(0, 5);
+
+      if (sugerencias.length > 0) {
+        setSugerenciasLocalidades(sugerencias);
+        setMostrarSugerencias(true);
+      } else {
+        // Fallback: permitir usar el texto escrito manualmente
+        setSugerenciasLocalidades([{
+          id: 'manual',
+          nombre: valor,
+          departamento: '',
+          display: `Usar "${valor}" (Escrito manualmente)`
+        }]);
+        setMostrarSugerencias(true);
+      }
+    } catch (error) {
+      console.error('Error al buscar localidades:', error);
+      // Fallback en caso de error de red
+      setSugerenciasLocalidades([{
+        id: 'manual',
+        nombre: valor,
+        departamento: '',
+        display: `Usar "${valor}" (Escrito manualmente)`
+      }]);
+      setMostrarSugerencias(true);
+    }
+  };
+
+  const seleccionarLocalidad = (loc: Sugerencia) => {
+    const valorAGuardar = loc.display || loc.nombre;
+    setLocalidad(valorAGuardar);
+    setLocalidadInput(valorAGuardar);
+    setSugerenciasLocalidades([]);
+    setMostrarSugerencias(false);
+    setEnvioConfirmado(false);
+  };
+
+  const handleCheckout = async () => {
+    try {
+      setProcesando(true);
+      
+      // Validación para envío a domicilio
+      if (tipoEnvio === 'envio_domicilio') {
+        if (!provincia.trim() || !localidad.trim() || !calle.trim() || !numero.trim() || !codigoPostal.trim()) {
+          alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
+          setProcesando(false);
+          return;
+        }
+      }
+      
+      const direccionCompleta = `${calle} ${numero} ${piso ? 'Dpto/Piso: ' + piso : ''}, ${localidad}, ${provincia}. Recibe: ${nombre} ${apellido} (DNI: ${dni}, Tel: ${telefono}). Ref: ${referencia || 'Ninguna'}`;
+      const costoEnvioFinal = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
+
+      // Preparar dirección de envío como objeto estructurado
+      const direccionEnvio = tipoEnvio === 'envio_domicilio' ? {
+        provincia,
+        localidad,
+        calle,
+        numero,
+        piso: piso || null,
+        codigo_postal: codigoPostal,
+        indicaciones: referencia || null,
+        nombre_destinatario: `${nombre} ${apellido}`,
+        dni_destinatario: dni,
+        telefono_destinatario: telefono,
+        email_destinatario: email
+      } : null;
+
+      const respuesta = await fetch(`${API_URL}/api/ordenes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          items: cart.map(item => ({ 
+            producto_id: item.id, 
+            cantidad: item.cantidad, 
+            precio_unitario: item.precio 
+          })), 
+          costo_envio: costoEnvioFinal,
+          tipo_envio: tipoEnvio,
+          codigo_postal: codigoPostal, 
+          direccion_envio: direccionEnvio ? JSON.stringify(direccionEnvio) : null,
+          cliente_nombre: nombre,
+          cliente_apellido: apellido,
+          cliente_email: email,
+          cliente_telefono: telefono
+        }),
+      });
+
+      if (!respuesta.ok) {
+      const errorBackend = await respuesta.json();
+      throw new Error(JSON.stringify(errorBackend));
+    }
+      const orden = await respuesta.json();
+      
+      if (orden.init_point) window.location.href = orden.init_point;
+      else throw new Error("Sin enlace de pago");
+    } catch (error) {
+      console.error(error);
+      alert("Error al procesar pago");
+      setProcesando(false);
+    }
+  };
+
+  if (cart.length === 0) {
+    return (
+      <div className="max-w-md mx-auto mt-16 text-center bg-white p-8 rounded-xl shadow-sm border border-gray-100">
+        <h2 className="text-xl font-bold text-slate-800 mb-5">Tu carrito está vacío</h2>
+        <Link href="/" className="bg-blue-600 text-white px-6 py-2.5 rounded-lg font-bold text-sm hover:bg-blue-700 transition-colors">Volver al catálogo</Link>
+      </div>
+    );
+  }
+
+  // Foco de inputs cambiado a ring-blue-600
+  const inputClass = "border border-gray-300 p-2.5 rounded-md w-full text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 bg-gray-50 focus:bg-white transition-colors";
+
+  return (
+    <div className="max-w-4xl mx-auto mt-8 p-4 mb-12">
+      <h2 className="text-2xl font-extrabold text-slate-900 mb-6">Completar Compra</h2>
+
+      <div className="flex flex-col lg:flex-row gap-6">
+        
+        <div className="flex-1">
+          <form onSubmit={confirmarEnvio} className="space-y-6 bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+            
+            <div>
+              <h3 className="text-lg font-bold text-slate-800 mb-3 border-b border-gray-100 pb-2">Datos del destinatario</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <input type="text" placeholder="Nombre" value={nombre} onChange={(e) => {setNombre(e.target.value); setEnvioConfirmado(false);}} required className={inputClass} />
+                <input type="text" placeholder="Apellido" value={apellido} onChange={(e) => {setApellido(e.target.value); setEnvioConfirmado(false);}} required className={inputClass} />
+                <input type="text" placeholder="DNI / CUIL" value={dni} onChange={(e) => {setDni(e.target.value); setEnvioConfirmado(false);}} required className={inputClass} />
+                <input type="tel" placeholder="Teléfono" value={telefono} onChange={(e) => {setTelefono(e.target.value); setEnvioConfirmado(false);}} required className={inputClass} />
+                <div className="md:col-span-2">
+                  <input 
+                    type="email" 
+                    placeholder="Correo Electrónico" 
+                    value={email} 
+                    onChange={(e) => {setEmail(e.target.value); setEnvioConfirmado(false);}} 
+                    required 
+                    className={inputClass} 
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-lg font-bold text-slate-800 mb-3 border-b border-gray-100 pb-2">2. Tipo de envío</h3>
+              <div className="space-y-2">
+                <label className="flex items-center gap-3 cursor-pointer p-3 border rounded-lg hover:bg-gray-50 transition-colors">
+                  <input
+                    type="radio"
+                    name="tipoEnvio"
+                    value="retiro_local"
+                    checked={tipoEnvio === 'retiro_local'}
+                    onChange={() => setTipoEnvio('retiro_local')}
+                    className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 focus:ring-2"
+                  />
+                  <div>
+                    <span className="font-medium text-slate-800">Retiro en el local</span>
+                    <p className="text-xs text-gray-500 mt-0.5">Sin costo adicional - Coordina tu retiro</p>
+                  </div>
+                </label>
+                <label className="flex items-center gap-3 cursor-pointer p-3 border rounded-lg hover:bg-gray-50 transition-colors">
+                  <input
+                    type="radio"
+                    name="tipoEnvio"
+                    value="envio_domicilio"
+                    checked={tipoEnvio === 'envio_domicilio'}
+                    onChange={() => setTipoEnvio('envio_domicilio')}
+                    className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 focus:ring-2"
+                  />
+                  <div>
+                    <span className="font-medium text-slate-800">Envío a domicilio</span>
+                    <p className="text-xs text-gray-500 mt-0.5">Costo: {formatoARS(costoEnvio)}</p>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-lg font-bold text-slate-800 mb-3 border-b border-gray-100 pb-2">3. Domicilio de entrega</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mb-3.5">
+                <select
+                  value={provincia}
+                  onChange={(e) => {setProvincia(e.target.value); setEnvioConfirmado(false);}}
+                  disabled={tipoEnvio === 'retiro_local'}
+                  required={tipoEnvio === 'envio_domicilio'}
+                  className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`}
+                >
+                  <option value="" disabled>Selecciona tu provincia...</option>
+                  {[
+                    'Ciudad Autónoma de Buenos Aires', 'Buenos Aires', 'Catamarca', 'Chaco', 'Chubut', 'Córdoba', 'Corrientes', 'Entre Ríos', 'Formosa', 'Jujuy', 'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro', 'Salta', 'San Juan', 'San Luis', 'Santa Cruz', 'Santa Fe', 'Santiago del Estero', 'Tierra del Fuego', 'Tucumán'
+                  ].map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Localidad / Ciudad"
+                    value={localidadInput}
+                    onChange={(e) => {
+                      const valor = e.target.value;
+                      setLocalidadInput(valor);
+                      setEnvioConfirmado(false);
+                      buscarLocalidades(valor);
+                    }}
+                    onFocus={() => {
+                      if (sugerenciasLocalidades.length > 0) setMostrarSugerencias(true);
+                    }}
+                    onBlur={() => setTimeout(() => setMostrarSugerencias(false), 200)}
+                    disabled={tipoEnvio === 'retiro_local'}
+                    required={tipoEnvio === 'envio_domicilio'}
+                    className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`}
+                  />
+                  {mostrarSugerencias && sugerenciasLocalidades.length > 0 && (
+                    <ul className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-md max-h-60 overflow-y-auto">
+                      {sugerenciasLocalidades.map((loc) => (
+                        <li
+                          key={loc.id}
+                          onClick={() => seleccionarLocalidad(loc)}
+                          className={`px-3 py-2 hover:bg-blue-50 cursor-pointer text-sm border-b last:border-0 ${
+                            loc.id === 'manual' 
+                              ? 'text-amber-700 bg-amber-50 font-medium' 
+                              : 'text-slate-700'
+                          }`}
+                        >
+                          {loc.display}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <input type="text" placeholder="Calle" value={calle} onChange={(e) => {setCalle(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} required={tipoEnvio === 'envio_domicilio'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+                <div className="grid grid-cols-2 gap-3.5">
+                  <input type="text" placeholder="Número" value={numero} onChange={(e) => {setNumero(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} required={tipoEnvio === 'envio_domicilio'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+                  <input type="text" placeholder="Piso/Dpto (Opcional)" value={piso} onChange={(e) => {setPiso(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <input type="text" placeholder="Código Postal" value={codigoPostal} onChange={(e) => {setCodigoPostal(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} required={tipoEnvio === 'envio_domicilio'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+                <input type="text" placeholder="Indicaciones (Opcional)" value={referencia} onChange={(e) => {setReferencia(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+              </div>
+            </div>
+
+            {!envioConfirmado ? (
+              <button type="submit" className="w-full bg-slate-900 text-white py-3 rounded-lg font-bold text-sm hover:bg-black transition-colors shadow-sm">
+                Continuar a Facturación
+              </button>
+            ) : (
+              <div className="bg-blue-50 border border-blue-200 text-blue-800 p-3 rounded-lg flex items-center justify-center font-medium text-sm">
+                ✓ Datos de envío confirmados. Procede con el pago.
+              </div>
+            )}
+          </form>
+        </div>
+
+        <div className="w-full lg:w-[340px]">
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 sticky top-24">
+            <h3 className="text-base font-bold text-slate-800 mb-3 border-b border-gray-100 pb-2">Resumen de compra</h3>
+            
+            <div className="space-y-2.5 mb-5 max-h-56 overflow-y-auto pr-2 text-sm">
+              {cart.map(item => (
+                <div key={item.id} className="flex justify-between">
+                  <span className="text-gray-600">{item.cantidad}x {item.nombre}</span>
+                  <span className="font-bold text-slate-800">{formatoARS(item.precio * (item.cantidad || 1))}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-gray-100 pt-4 space-y-2 text-sm">
+              <div className="flex justify-between text-gray-600">
+                <span>Productos</span>
+                <span>{formatoARS(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>Envío ({tipoEnvio === 'retiro_local' ? 'Retiro en local' : 'Envío a domicilio'})</span>
+                {envioConfirmado && tipoEnvio === 'envio_domicilio' ? (
+                  <span className="text-blue-600 font-bold">+ {formatoARS(costoEnvio)}</span>
+                ) : (
+                  <span className="text-gray-400 text-xs">
+                    {tipoEnvio === 'retiro_local' ? 'Sin costo' : 'A calcular'}
+                  </span>
+                )}
+              </div>
+              <div className="flex justify-between font-extrabold text-xl pt-3 mt-3 border-t border-gray-200 text-slate-900">
+                <span>Total</span>
+                <span>{formatoARS(totalFinal)}</span>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <button 
+                type="button" 
+                onClick={handleCheckout} 
+                disabled={!envioConfirmado || procesando} 
+                className={`w-full text-white py-3 rounded-lg font-bold transition-all shadow-sm text-sm flex justify-center items-center gap-2 ${!envioConfirmado ? 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none' : procesando ? 'bg-blue-400 cursor-wait' : 'bg-[#009EE3] hover:bg-[#0088C4]'}`}
+              >
+                {procesando ? 'Procesando...' : (
+                  <>Pagar con Mercado Pago</>
+                )}
+              </button>
+              <Link href="/" className="block text-center text-xs text-gray-500 hover:text-gray-800 underline mt-3">Modificar carrito</Link>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+}

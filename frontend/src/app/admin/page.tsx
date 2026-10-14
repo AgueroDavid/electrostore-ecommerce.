@@ -1,0 +1,709 @@
+'use client';
+
+import { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import Modal from '@/components/Modal';
+import { API_URL } from '@/lib/config';
+import {
+  formatoARS,
+  formatearFecha,
+  getEstadoBadgeClass,
+  getEstadoLabel,
+  getStockBadgeClass,
+} from '@/lib/format';
+import type { Categoria, Producto, Orden } from '@/types';
+
+type TabName = 'inventario' | 'categorias' | 'pedidos';
+
+function SortableCategoriaItem({ categoria }: { categoria: Categoria }) {
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id: categoria.id,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-xl shadow-sm cursor-grab active:cursor-grabbing hover:border-blue-300 transition-colors"
+    >
+      <div className="flex items-center gap-3">
+        <span className="text-slate-400">☰</span>
+        <span className="font-medium text-slate-800">{categoria.nombre}</span>
+      </div>
+      <span className="text-xs text-slate-400">Orden #{categoria.orden}</span>
+    </div>
+  );
+}
+
+export default function AdminPanel() {
+  const [activeTab, setActiveTab] = useState<TabName>('inventario');
+
+  // Estados de datos
+  const [productos, setProductos] = useState<Producto[]>([]);
+  const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const [ordenes, setOrdenes] = useState<Orden[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  // Filtros de inventario
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroCategoria, setFiltroCategoria] = useState('');
+
+  // Modal de Crear / Editar Producto
+  const [modalAbierto, setModalAbierto] = useState(false);
+  const [editandoProducto, setEditandoProducto] = useState<Producto | null>(null);
+  const [nombre, setNombre] = useState('');
+  const [precio, setPrecio] = useState('');
+  const [stock, setStock] = useState('');
+  const [categoriaId, setCategoriaId] = useState<string>('');
+  const [descripcion, setDescripcion] = useState('');
+  const [guardando, setGuardando] = useState(false);
+
+  // Categoría nueva
+  const [nuevaCategoria, setNuevaCategoria] = useState('');
+
+  // Modal de Detalle de Orden
+  const [ordenSeleccionada, setOrdenSeleccionada] = useState<Orden | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const cargarDatos = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [resProd, resCat, resOrd] = await Promise.all([
+        fetch(`${API_URL}/api/productos`),
+        fetch(`${API_URL}/api/categorias`),
+        fetch(`${API_URL}/api/ordenes`).catch(() => fetch(`${API_URL}/api/admin/ordenes`)),
+      ]);
+
+      if (resProd.ok) setProductos(await resProd.json());
+      if (resCat.ok) setCategorias(await resCat.json());
+      if (resOrd && resOrd.ok) setOrdenes(await resOrd.json());
+    } catch (error) {
+      console.error('Error cargando datos del panel:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    cargarDatos();
+  }, [cargarDatos]);
+
+  // Abrir modal para crear
+  const abrirModalCrear = () => {
+    setEditandoProducto(null);
+    setNombre('');
+    setPrecio('');
+    setStock('');
+    setCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '');
+    setDescripcion('');
+    setModalAbierto(true);
+  };
+
+  // Abrir modal para editar
+  const abrirModalEditar = (producto: Producto) => {
+    setEditandoProducto(producto);
+    setNombre(producto.nombre);
+    setPrecio(String(producto.precio));
+    setStock(String(producto.stock));
+    setCategoriaId(producto.categoria_id ? String(producto.categoria_id) : '');
+    setDescripcion(producto.descripcion ?? '');
+    setModalAbierto(true);
+  };
+
+  // Guardar Producto (POST si es nuevo, PUT si es edición)
+  const handleGuardarProducto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombre.trim() || Number(precio) <= 0 || Number(stock) < 0) {
+      alert('Por favor completa nombre, precio (> 0) y stock (>= 0).');
+      return;
+    }
+
+    setGuardando(true);
+    try {
+      if (editandoProducto) {
+        const res = await fetch(`${API_URL}/api/admin/productos/${editandoProducto.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nombre: nombre.trim(),
+            precio: Number(precio),
+            stock: Number(stock),
+            categoria_id: categoriaId ? Number(categoriaId) : null,
+            descripcion: descripcion.trim() || null,
+          }),
+        });
+
+        if (!res.ok) throw new Error('Error al actualizar el producto');
+        const actualizado: Producto = await res.json();
+
+        setProductos((prev) =>
+          prev.map((p) => (p.id === actualizado.id ? { ...p, ...actualizado } : p))
+        );
+      } else {
+        const formData = new FormData();
+        formData.append('nombre', nombre.trim());
+        formData.append('precio', String(Number(precio)));
+        formData.append('stock', String(Number(stock)));
+        if (categoriaId) formData.append('categoria_id', categoriaId);
+        if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
+
+        const res = await fetch(`${API_URL}/api/productos`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (!res.ok) throw new Error('Error al crear el producto');
+        await cargarDatos();
+      }
+
+      setModalAbierto(false);
+    } catch (error) {
+      console.error(error);
+      alert('Hubo un error al guardar el producto.');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const handleEliminarProducto = async (id: number) => {
+    if (!window.confirm('¿Estás seguro de que deseas eliminar este producto?')) return;
+
+    try {
+      const res = await fetch(`${API_URL}/api/productos/${id}`, {
+        method: 'DELETE',
+      });
+
+      if (!res.ok) throw new Error('Error al eliminar el producto');
+
+      setProductos((prev) => prev.filter((p) => p.id !== id));
+    } catch (error) {
+      console.error('Error eliminando producto:', error);
+      alert('No se pudo eliminar el producto. Verifica la conexión con el backend.');
+    }
+  };
+
+  const actualizarEstadoEnvio = async (ordenId: number, nuevoEstadoEnvio: string) => {
+    if (!ordenId) return;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/estado_envio`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ estado_envio: nuevoEstadoEnvio }),
+      });
+
+      if (!res.ok) throw new Error('No se pudo actualizar el estado de envío');
+
+      setOrdenes((prevOrdenes) =>
+        prevOrdenes.map((orden) =>
+          orden.id === ordenId ? { ...orden, estado_envio: nuevoEstadoEnvio } : orden
+        )
+      );
+    } catch (error) {
+      console.error(error);
+      alert('Error al actualizar el estado de envío.');
+    }
+  };
+
+  const handleCrearCategoria = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nuevaCategoria.trim()) return;
+    try {
+      const res = await fetch(`${API_URL}/api/categorias`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre: nuevaCategoria.trim() }),
+      });
+      if (res.ok) {
+        setNuevaCategoria('');
+        cargarDatos();
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const handleDragEndCategorias = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = categorias.findIndex((c) => c.id === active.id);
+    const newIndex = categorias.findIndex((c) => c.id === over.id);
+    const nuevoOrden = arrayMove(categorias, oldIndex, newIndex).map((cat, idx) => ({
+      ...cat,
+      orden: idx + 1,
+    }));
+
+    setCategorias(nuevoOrden);
+
+    try {
+      await fetch(`${API_URL}/api/categorias/reordenar`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nuevoOrden.map((c) => ({ id: c.id, orden: c.orden }))),
+      });
+    } catch (error) {
+      console.error('Error al reordenar categorías:', error);
+    }
+  };
+
+  const productosFiltrados = productos.filter((p) => {
+    const coincideTexto = p.nombre.toLowerCase().includes(busqueda.toLowerCase());
+    const coincideCat = !filtroCategoria || p.categoria === filtroCategoria;
+    return coincideTexto && coincideCat;
+  });
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-6 lg:p-10">
+      <div className="max-w-7xl mx-auto space-y-6">
+        {/* Encabezado */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Panel de Administración</h1>
+            <p className="text-sm text-slate-500">Gestiona inventario, categorías y pedidos de ElectroStore</p>
+          </div>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors"
+          >
+            ← Ir a la Tienda
+          </Link>
+        </div>
+
+        {/* Pestañas */}
+        <div className="flex gap-2 border-b border-slate-200 pb-2">
+          {(['inventario', 'pedidos', 'categorias'] as TabName[]).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`px-5 py-2.5 rounded-xl font-semibold text-sm capitalize transition-all ${
+                activeTab === tab
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-white text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className="bg-white p-12 rounded-2xl text-center text-slate-500 shadow-sm">
+            Cargando datos...
+          </div>
+        ) : (
+          <>
+            {/* TAB: INVENTARIO */}
+            {activeTab === 'inventario' && (
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex flex-1 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Buscar producto..."
+                      value={busqueda}
+                      onChange={(e) => setBusqueda(e.target.value)}
+                      className="w-full max-w-xs px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <select
+                      value={filtroCategoria}
+                      onChange={(e) => setFiltroCategoria(e.target.value)}
+                      className="px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Todas las categorías</option>
+                      {categorias.map((c) => (
+                        <option key={c.id} value={c.nombre}>
+                          {c.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    onClick={abrirModalCrear}
+                    className="px-5 py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 transition-colors"
+                  >
+                    + Nuevo Producto
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                        <th className="py-3 px-4">ID</th>
+                        <th className="py-3 px-4">Producto</th>
+                        <th className="py-3 px-4">Categoría</th>
+                        <th className="py-3 px-4 text-right">Precio</th>
+                        <th className="py-3 px-4 text-center">Stock</th>
+                        <th className="py-3 px-4 text-center">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {productosFiltrados.map((prod) => (
+                        <tr key={prod.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-4 text-slate-500">#{prod.id}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-900">{prod.nombre}</td>
+                          <td className="py-3 px-4 text-slate-600">{prod.categoria}</td>
+                          <td className="py-3 px-4 text-right font-medium text-slate-900">
+                            {formatoARS(prod.precio)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${getStockBadgeClass(
+                                prod.stock
+                              )}`}
+                            >
+                              {prod.stock} u.
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <div className="flex items-center justify-center gap-2">
+                              <button
+                                onClick={() => abrirModalEditar(prod)}
+                                className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                title="Editar"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                </svg>
+                              </button>
+                              <button
+                                onClick={() => handleEliminarProducto(prod.id)}
+                                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                title="Eliminar"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                </svg>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB: PEDIDOS */}
+            {activeTab === 'pedidos' && (
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
+                        <th className="py-3 px-4">ID</th>
+                        <th className="py-3 px-4">Fecha</th>
+                        <th className="py-3 px-4">Cliente</th>
+                        <th className="py-3 px-4">Envío</th>
+                        <th className="py-3 pl-6 pr-12 text-right">Total</th>
+                        <th className="py-3 px-4 text-center">Estado</th>
+                        <th className="py-3 px-4 text-center">Estado de Envío</th>
+                        <th className="py-3 px-4 text-center">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {ordenes.map((orden) => (
+                        <tr key={orden.id} className="hover:bg-slate-50">
+                          <td className="py-3 px-4 font-medium text-slate-700">#{orden.id}</td>
+                          <td className="py-3 px-4 text-slate-500">{formatearFecha(orden.fecha_creacion)}</td>
+                          <td className="py-3 px-4 text-slate-700">
+                            {orden.cliente?.nombre || 'Cliente'}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 capitalize">{orden.tipo_envio}</td>
+                          <td className="py-3 pl-6 pr-12 text-right font-bold text-slate-900">
+                            {formatoARS(orden.total)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`inline-block px-3 py-1 rounded-full text-xs font-semibold ${getEstadoBadgeClass(
+                                orden.estado
+                              )}`}
+                            >
+                              {getEstadoLabel(orden.estado)}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <select
+                              value={orden.estado_envio || 'Preparando'}
+                              onChange={(e) => actualizarEstadoEnvio(orden.id, e.target.value)}
+                              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            >
+                              <option value="Preparando">Preparando</option>
+                              <option value="Listo para Retiro">Listo para Retiro</option>
+                              <option value="Enviado">Enviado</option>
+                              <option value="Entregado">Entregado</option>
+                            </select>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <button
+                              onClick={() => setOrdenSeleccionada(orden)}
+                              className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
+                            >
+                              Ver Detalle
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB: CATEGORÍAS */}
+            {activeTab === 'categorias' && (
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6 max-w-xl">
+                <form onSubmit={handleCrearCategoria} className="flex gap-3">
+                  <input
+                    type="text"
+                    placeholder="Nueva categoría..."
+                    value={nuevaCategoria}
+                    onChange={(e) => setNuevaCategoria(e.target.value)}
+                    className="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700"
+                  >
+                    Agregar
+                  </button>
+                </form>
+
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleDragEndCategorias}
+                >
+                  <SortableContext
+                    items={categorias.map((c) => c.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <div className="space-y-2">
+                      {categorias.map((cat) => (
+                        <SortableCategoriaItem key={cat.id} categoria={cat} />
+                      ))}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* MODAL CREAR / EDITAR PRODUCTO */}
+      <Modal
+        isOpen={modalAbierto}
+        onClose={() => setModalAbierto(false)}
+        title={editandoProducto ? `Editar: ${editandoProducto.nombre}` : 'Nuevo Producto'}
+      >
+        <form onSubmit={handleGuardarProducto} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Nombre</label>
+            <input
+              type="text"
+              required
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Precio</label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={precio}
+                onChange={(e) => setPrecio(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Stock</label>
+              <input
+                type="number"
+                required
+                value={stock}
+                onChange={(e) => setStock(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label>
+            <select
+              value={categoriaId}
+              onChange={(e) => setCategoriaId(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Seleccionar categoría...</option>
+              {categorias.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              Descripción del Producto
+            </label>
+            <textarea
+              rows={4}
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder="Detalles técnicos, características, materiales..."
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setModalAbierto(false)}
+              className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={guardando}
+              className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-50"
+            >
+              {guardando ? 'Guardando...' : 'Guardar Cambios'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL DETALLE DE ORDEN */}
+      <Modal
+        isOpen={ordenSeleccionada !== null}
+        onClose={() => setOrdenSeleccionada(null)}
+        title={`Detalle del Pedido #${ordenSeleccionada?.id ?? ''}`}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm text-slate-700">
+          
+          {/* Columna Izquierda: Datos del Comprador */}
+          <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-100">
+            <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-2 mb-3">Datos del Comprador</h4>
+            <p><strong>Nombre:</strong> {ordenSeleccionada?.cliente?.nombre || 'N/A'}</p>
+            <p><strong>Email:</strong> {ordenSeleccionada?.cliente?.email || 'N/A'}</p>
+            <p><strong>Teléfono:</strong> {ordenSeleccionada?.cliente?.telefono || 'N/A'}</p>
+          </div>
+
+          {/* Columna Derecha: Datos de Envío */}
+          <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-100">
+            <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-2 mb-3">
+              {ordenSeleccionada?.direccion_envio && ordenSeleccionada.direccion_envio !== 'Retiro en local' 
+                ? 'Envío a Domicilio' 
+                : 'Retiro en Sucursal'}
+            </h4>
+            
+            {(() => {
+              const dirRaw = ordenSeleccionada?.direccion_envio;
+
+              // Si no hay datos de dirección o dice literalmente "Retiro en local" o "null"
+              if (!dirRaw || dirRaw === 'Retiro en local' || dirRaw === 'null') {
+                return <p className="text-slate-500 italic">El cliente retirará el pedido en el local.</p>;
+              }
+
+              try {
+                // Intentamos leer el JSON guardado en la base de datos
+                const dir = typeof dirRaw === 'string' ? JSON.parse(dirRaw) : dirRaw;
+                
+                return (
+                  <div className="space-y-1 text-xs sm:text-sm">
+                    <p><strong className="text-slate-900">Recibe:</strong> {dir.nombre_destinatario || ordenSeleccionada?.cliente?.nombre}</p>
+                    {dir.dni_destinatario && <p><strong className="text-slate-900">DNI:</strong> {dir.dni_destinatario}</p>}
+                    {dir.telefono_destinatario && <p><strong className="text-slate-900">Tel. Contacto:</strong> {dir.telefono_destinatario}</p>}
+                    <p className="mt-2 pt-2 border-t border-slate-200">
+                      <strong className="text-slate-900">Dirección:</strong><br />
+                      {dir.calle} {dir.numero} {dir.piso ? ` - Piso/Depto: ${dir.piso}` : ''}
+                    </p>
+                    <p>{dir.localidad}, {dir.provincia} (CP: {dir.codigo_postal})</p>
+                    {dir.indicaciones && (
+                      <p className="mt-1 text-slate-500"><strong className="text-slate-700">Ref:</strong> {dir.indicaciones}</p>
+                    )}
+                  </div>
+                );
+              } catch (e) {
+                // Si no es JSON pero hay texto (por registros viejos), lo mostramos
+                return <p>{dirRaw}</p>;
+              }
+            })()}
+          </div>
+        </div>
+
+        {/* Lista de Productos */}
+        <div className="mt-6 border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-slate-50 px-4 py-2 border-b border-slate-200">
+            <h4 className="font-semibold text-sm text-slate-900">Productos del Pedido</h4>
+          </div>
+          <ul className="divide-y divide-slate-100 text-sm">
+            {ordenSeleccionada?.items?.map((item, idx) => (
+              <li key={idx} className="flex justify-between items-center p-4 bg-white hover:bg-slate-50 transition-colors">
+                <span className="text-slate-700">
+                  <span className="font-semibold text-slate-900 mr-2">{item.cantidad}x</span> 
+                  {item.producto?.nombre || `Producto #${item.producto_id}`}
+                </span>
+                <span className="font-medium text-slate-900">{formatoARS(item.precio_unitario * item.cantidad)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Totales */}
+        <div className="mt-4 flex flex-col items-end gap-1 px-2 text-sm">
+          {/* Si hay un costo de envío mayor a 0, lo mostramos sin importar cómo se llame el tipo de envío */}
+          {ordenSeleccionada?.costo_envio && ordenSeleccionada.costo_envio > 0 ? (
+            <div className="flex justify-between w-48 text-slate-500">
+              <span>Costo de envío:</span>
+              <span>{formatoARS(ordenSeleccionada.costo_envio)}</span>
+            </div>
+          ) : null}
+          <div className="flex justify-between w-48 pt-2 border-t border-slate-200 font-bold text-lg text-blue-600">
+            <span>Total:</span>
+            <span>{formatoARS(ordenSeleccionada?.total ?? 0)}</span>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
