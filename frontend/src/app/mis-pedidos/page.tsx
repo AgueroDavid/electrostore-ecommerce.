@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { API_URL } from '@/lib/config';
-import { formatoARS, formatearFecha, getEstadoBadgeClass, getEstadoLabel } from '@/lib/format';
+import { formatoARS, formatearFecha, getEstadoBadgeClass, getEstadoLabel, getEstadoEnvioBadgeClass, getEstadoEnvioLabel } from '@/lib/format';
 import type { Orden } from '@/types';
 
 const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
@@ -87,6 +87,7 @@ export default function MisPedidosPage() {
                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Productos</th>
                     <th className="px-6 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Total</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Estado</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Envío</th>
                     <th className="px-6 py-3 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider">Comprobante</th>
                   </tr>
                 </thead>
@@ -115,6 +116,11 @@ export default function MisPedidosPage() {
                       <td className="px-6 py-4">
                         <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${getEstadoBadgeClass(orden.estado)}`}>
                           {getEstadoLabel(orden.estado)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${getEstadoEnvioBadgeClass(orden.estado_envio)}`}>
+                          {getEstadoEnvioLabel(orden.estado_envio)}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center">
