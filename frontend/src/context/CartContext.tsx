@@ -1,7 +1,7 @@
 'use client';
 import { createContext, useContext, useState, ReactNode } from 'react';
 
-export interface CartItem { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
+interface CartItem { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
 interface CartContextType {
   cart: CartItem[];
   addToCart: (p: CartItem) => void;

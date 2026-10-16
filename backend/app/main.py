@@ -1,21 +1,25 @@
 import os
 import json
+import shutil
+import uuid
+import logging
 from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 
 import mercadopago
-from fastapi import FastAPI, Depends, HTTPException, status, Form, BackgroundTasks, Request
+from fastapi import FastAPI, Depends, HTTPException, status, Form, File, UploadFile, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from fpdf import FPDF
-from pydantic import BaseModel, Field, SecretStr, EmailStr
-from typing import Optional
+from pydantic import BaseModel, Field, SecretStr
+from typing import List
 from dotenv import load_dotenv
 from fastapi_mail import FastMail, MessageSchema, ConnectionConfig, MessageType
 
 from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, Text
-from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload
+from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
 from app.db.session import Base, engine, get_db
 
@@ -47,18 +51,44 @@ conf = ConnectionConfig(
 )
 fm = FastMail(conf)
 
+def _render_email_html(titulo: str, gradiente: str, contenido_html: str, pie: str) -> str:
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    </head>
+    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; padding: 24px;">
+        <div style="background: linear-gradient(135deg, {gradiente}); border-radius: 12px 12px 0 0; padding: 24px; text-align: center;">
+            <h1 style="margin: 0; color: white; font-size: 24px; font-weight: 700;">{titulo}</h1>
+        </div>
+
+        <div style="background: white; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px; padding: 24px;">
+            {contenido_html}
+
+            <div style="text-align: center; margin-top: 32px; padding-top: 24px; border-top: 1px solid #e5e7eb;">
+                <p style="margin: 0; color: #9ca3af; font-size: 14px;">{pie}</p>
+                <p style="margin: 8px 0 0 0; color: #9ca3af; font-size: 12px;">Este es un correo automático, no responda a este mensaje.</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
 async def enviar_alerta_venta(detalles_venta: dict):
     email_receiver = ALERT_EMAIL_RECEIVER
     if not email_receiver:
         return
-    
+
     orden_id = detalles_venta.get('orden_id')
     total = detalles_venta.get('total', 0)
     tipo_envio = detalles_venta.get('tipo_envio', 'retiro_local')
     items = detalles_venta.get('items', [])
     cliente = detalles_venta.get('cliente', {})
     direccion_envio = detalles_venta.get('direccion_envio', {})
-    
+
     items_html = ""
     for item in items:
         items_html += f"""
@@ -69,7 +99,7 @@ async def enviar_alerta_venta(detalles_venta: dict):
             <td style="padding: 12px; text-align: right;">${float(item.get('cantidad', 0)) * float(item.get('precio_unitario', 0)):,.2f}</td>
         </tr>
         """
-    
+
     cliente_html = ""
     if cliente.get('nombre'):
         cliente_html = f"""
@@ -81,12 +111,11 @@ async def enviar_alerta_venta(detalles_venta: dict):
             <p style="margin: 4px 0; color: #4b5563;"><strong>Dirección:</strong> {cliente.get('direccion', 'No proporcionada')}</p>
         </div>
         """
-    
+
     # Bloque de dirección de entrega para envíos a domicilio
     direccion_entrega_html = ""
     if tipo_envio == 'envio_domicilio' and direccion_envio:
         try:
-            import json
             dir_data = json.loads(direccion_envio) if isinstance(direccion_envio, str) else direccion_envio
             direccion_entrega_html = f"""
             <div style="margin-top: 24px; padding: 16px; background-color: #ecfdf5; border-radius: 8px; border: 1px solid #a7f3d0;">
@@ -102,20 +131,8 @@ async def enviar_alerta_venta(detalles_venta: dict):
             """
         except Exception:
             direccion_entrega_html = ""
-    
-    mensaje_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    </head>
-    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; padding: 24px;">
-        <div style="background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%); border-radius: 12px 12px 0 0; padding: 24px; text-align: center;">
-            <h1 style="margin: 0; color: white; font-size: 24px; font-weight: 700;">¡Nueva Venta Registrada! 🎉</h1>
-        </div>
-        
-        <div style="background: white; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px; padding: 24px;">
+
+    contenido_html = f"""
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
                 <div style="background: #f9fafb; padding: 16px; border-radius: 8px;">
                     <p style="margin: 0; color: #6b7280; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Orden ID</p>
@@ -126,16 +143,16 @@ async def enviar_alerta_venta(detalles_venta: dict):
                     <p style="margin: 4px 0 0 0; color: #059669; font-size: 24px; font-weight: 700;">${total:,.2f}</p>
                 </div>
             </div>
-            
+
             <div style="background: #f9fafb; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
                 <p style="margin: 0; color: #6b7280; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Tipo de Envío</p>
                 <p style="margin: 4px 0 0 0; color: #111827; font-weight: 600;">{tipo_envio.replace('_', ' ').title()}</p>
             </div>
-            
+
             {direccion_entrega_html}
-            
+
             <h3 style="color: #374151; font-size: 16px; margin: 0 0 12px 0; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Productos</h3>
-            
+
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
                 <thead>
                     <tr style="background: #f9fafb;">
@@ -149,18 +166,17 @@ async def enviar_alerta_venta(detalles_venta: dict):
                     {items_html}
                 </tbody>
             </table>
-            
+
             {cliente_html}
-            
-            <div style="text-align: center; margin-top: 32px; padding-top: 24px; border-top: 1px solid #e5e7eb;">
-                <p style="margin: 0; color: #9ca3af; font-size: 14px;">ElectroStore - Sistema de E-commerce</p>
-                <p style="margin: 8px 0 0 0; color: #9ca3af; font-size: 12px;">Este es un correo automático, no responda a este mensaje.</p>
-            </div>
-        </div>
-    </body>
-    </html>
     """
-    
+
+    mensaje_html = _render_email_html(
+        "¡Nueva Venta Registrada! 🎉",
+        "#1e40af 0%, #3b82f6 100%",
+        contenido_html,
+        "ElectroStore - Sistema de E-commerce",
+    )
+
     message = MessageSchema(
         subject=f"Nueva venta #{orden_id} - ElectroStore",
         recipients=[email_receiver],  # type: ignore
@@ -177,26 +193,14 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
     """
     if not ALERT_EMAIL_RECEIVER:
         return
-    
-    mensaje_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    </head>
-    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; padding: 24px;">
-        <div style="background: linear-gradient(135deg, #dc2626 0%, #ef4444 100%); border-radius: 12px 12px 0 0; padding: 24px; text-align: center;">
-            <h1 style="margin: 0; color: white; font-size: 24px; font-weight: 700;">⚠️ Alerta de Stock Bajo</h1>
-        </div>
-        
-        <div style="background: white; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px; padding: 24px;">
+
+    contenido_html = f"""
             <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
                 <p style="margin: 0; color: #991b1b; font-size: 14px; font-weight: 600;">
                     El siguiente producto ha caído por debajo del umbral de stock mínimo ({LOW_STOCK_THRESHOLD} unidades).
                 </p>
             </div>
-            
+
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
                 <thead>
                     <tr style="background: #f9fafb;">
@@ -213,16 +217,15 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
                     </tr>
                 </tbody>
             </table>
-            
-            <div style="text-align: center; margin-top: 32px; padding-top: 24px; border-top: 1px solid #e5e7eb;">
-                <p style="margin: 0; color: #9ca3af; font-size: 14px;">ElectroStore - Sistema de Alertas Automáticas</p>
-                <p style="margin: 8px 0 0 0; color: #9ca3af; font-size: 12px;">Este es un correo automático, no responda a este mensaje.</p>
-            </div>
-        </div>
-    </body>
-    </html>
     """
-    
+
+    mensaje_html = _render_email_html(
+        "⚠️ Alerta de Stock Bajo",
+        "#dc2626 0%, #ef4444 100%",
+        contenido_html,
+        "ElectroStore - Sistema de Alertas Automáticas",
+    )
+
     message = MessageSchema(
         subject=f"⚠️ Alerta Stock Bajo: {producto_nombre} (ID: {producto_id}) - ElectroStore",
         recipients=[ALERT_EMAIL_RECEIVER],  # type: ignore
@@ -253,10 +256,26 @@ class Producto(Base):
     categoria_rel: Mapped["Categoria"] = relationship(back_populates="productos")
     items_orden: Mapped[list["ItemOrden"]] = relationship(back_populates="producto")
     descripcion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imagenes: Mapped[list["ProductoImagen"]] = relationship(
+        back_populates="producto",
+        cascade="all, delete-orphan",
+        order_by="ProductoImagen.orden",
+    )
 
     @property
     def categoria(self) -> str:
         return self.categoria_rel.nombre if self.categoria_rel else "General"
+
+
+class ProductoImagen(Base):
+    __tablename__ = "producto_imagenes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    producto_id: Mapped[int] = mapped_column(
+        ForeignKey("productos.id", ondelete="CASCADE"), index=True
+    )
+    url: Mapped[str] = mapped_column(String, nullable=False)
+    orden: Mapped[int] = mapped_column(Integer, default=0)
+    producto: Mapped["Producto"] = relationship(back_populates="imagenes")
 
 class Usuario(Base):
     __tablename__ = "usuarios"
@@ -323,6 +342,12 @@ class UsuarioOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ImagenOut(BaseModel):
+    id: int
+    url: str
+    orden: int = 0
+    model_config = {"from_attributes": True}
+
 class ProductoOut(BaseModel):
     id: int
     nombre: str
@@ -332,6 +357,7 @@ class ProductoOut(BaseModel):
     categoria: str
     categoria_id: int | None = None
     descripcion: str | None = None
+    imagenes: list[ImagenOut] = []
     model_config = {"from_attributes": True}
 
 class ItemOrdenOut(BaseModel):
@@ -360,24 +386,16 @@ class CategoriaOut(BaseModel):
     orden: int
     model_config = {"from_attributes": True}
 
-class ProductoCreate(BaseModel):
-    nombre: str
-    precio: float
-    stock: int = 10
-    categoria_id: int | None = None
-    descripcion: Optional[str] = None
-
-class ProductoUpdate(BaseModel):
-    nombre: Optional[str] = None
-    precio: Optional[float] = None
-    activo: Optional[bool] = None
-    stock: Optional[int] = None
-    descripcion: Optional[str] = None
-    categoria_id: Optional[int] = None
-
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+IMAGES_DIR = os.path.join(STATIC_DIR, "images")
+os.makedirs(IMAGES_DIR, exist_ok=True)
+
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
 app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecnología", version="1.0.0")
 
 app.add_middleware(
@@ -388,6 +406,13 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+logger = logging.getLogger("uvicorn.error")
+logger.info("STATIC_DIR=%s (existe=%s)", STATIC_DIR, os.path.isdir(STATIC_DIR))
+logger.info("IMAGES_DIR=%s (existe=%s)", IMAGES_DIR, os.path.isdir(IMAGES_DIR))
+logger.info("Estáticos montados en /static -> %s", STATIC_DIR)
 
 @app.get("/")
 def root():
@@ -410,22 +435,33 @@ class EstadoEnvioUpdate(BaseModel):
 
 @app.put("/api/admin/ordenes/{orden_id}/estado", response_model=OrdenOut)
 def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Session = Depends(get_db)):
-    orden = db.get(Orden, orden_id)
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-    
-    # Recargar con cliente
-    orden = db.scalars(select(Orden).options(joinedload(Orden.cliente)).where(Orden.id == orden_id)).first()
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-    
     estados_validos = ['pendiente', 'pagado', 'enviado', 'entregado', 'cancelado']
     if payload.estado not in estados_validos:
         raise HTTPException(status_code=400, detail=f"Estado inválido. Valores permitidos: {', '.join(estados_validos)}")
-    
+
+    orden = db.scalars(
+        select(Orden)
+        .options(
+            joinedload(Orden.cliente),
+            joinedload(Orden.items).joinedload(ItemOrden.producto),
+        )
+        .where(Orden.id == orden_id)
+    ).unique().first()
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+
     orden.estado = payload.estado
     db.commit()
-    db.refresh(orden)
+
+    # Recargar tras el commit (expire_on_commit) en una sola consulta con relaciones
+    orden = db.scalars(
+        select(Orden)
+        .options(
+            joinedload(Orden.cliente),
+            joinedload(Orden.items).joinedload(ItemOrden.producto),
+        )
+        .where(Orden.id == orden_id)
+    ).unique().first()
     return orden
 
 
@@ -434,6 +470,8 @@ def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Sessi
     orden = db.get(Orden, orden_id)
     if not orden:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
+    if orden.estado in ["pendiente", "cancelado"]:
+        raise HTTPException(status_code=400, detail="No se puede gestionar el envío de una orden no pagada")
     
     estados_envio_validos = ['Preparando', 'Listo para Retiro', 'Enviado', 'Entregado']
     if payload.estado_envio not in estados_envio_validos:
@@ -443,6 +481,17 @@ def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Sessi
     db.commit()
     db.refresh(orden)
     return {"mensaje": "Estado de envío actualizado", "estado_envio": orden.estado_envio}
+
+
+@app.delete("/api/admin/ordenes/{orden_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_orden(orden_id: int, db: Session = Depends(get_db)):
+    orden = db.get(Orden, orden_id)
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+    if orden.estado not in ["pendiente", "cancelado"]:
+        raise HTTPException(status_code=400, detail="Solo se pueden eliminar órdenes pendientes o canceladas")
+    db.delete(orden)
+    db.commit()
 
 @app.get("/api/categorias", response_model=list[CategoriaOut])
 def listar_categorias(db: Session = Depends(get_db)):
@@ -498,7 +547,11 @@ def reordenar_categorias(items: list[CategoriaReordenarItem], db: Session = Depe
 
 @app.get("/api/productos", response_model=list[ProductoOut])
 def obtener_productos(nombre: str | None = None, categoria_id: int | None = None, db: Session = Depends(get_db)):
-    query = select(Producto).where(Producto.activo == True)
+    query = (
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.activo == True)
+    )
     if nombre:
         query = query.where(Producto.nombre.ilike(f"%{nombre}%"))
     if categoria_id:
@@ -508,33 +561,89 @@ def obtener_productos(nombre: str | None = None, categoria_id: int | None = None
 @app.get("/api/productos/categoria/{categoria_id}", response_model=list[ProductoOut])
 def obtener_productos_por_categoria(categoria_id: int, db: Session = Depends(get_db)):
     return db.scalars(
-        select(Producto).where(Producto.activo == True, Producto.categoria_id == categoria_id)
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.activo == True, Producto.categoria_id == categoria_id)
     ).all()
 
 
 @app.get("/api/productos/{producto_id}", response_model=ProductoOut)
 def obtener_producto(producto_id: int, db: Session = Depends(get_db)):
-    producto = db.scalars(select(Producto).where(Producto.id == producto_id, Producto.activo == True)).first()
+    producto = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.id == producto_id, Producto.activo == True)
+    ).first()
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     return producto
 
-@app.post("/api/productos", status_code=status.HTTP_201_CREATED)
+def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db: Session) -> None:
+    for idx, imagen in enumerate(images):
+        if not imagen.filename:
+            continue
+        ext = os.path.splitext(imagen.filename)[1].lower()
+        if ext not in ALLOWED_IMAGE_EXTS:
+            logger.warning(
+                "Imagen ignorada para producto %s: extensión '%s' no permitida (archivo: %s)",
+                producto.id, ext, imagen.filename,
+            )
+            continue
+        nombre_archivo = f"{uuid.uuid4().hex}{ext}"
+        destino = os.path.join(IMAGES_DIR, nombre_archivo)
+        with open(destino, "wb") as buffer:
+            shutil.copyfileobj(imagen.file, buffer)
+        logger.info(
+            "Imagen guardada para producto %s: %s -> %s (bytes=%s, existe=%s)",
+            producto.id, imagen.filename, destino,
+            os.path.getsize(destino) if os.path.exists(destino) else 0,
+            os.path.exists(destino),
+        )
+        db.add(
+            ProductoImagen(
+                producto_id=producto.id,
+                url=f"/static/images/{nombre_archivo}",
+                orden=idx,
+            )
+        )
+
+
+def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
+    for imagen in list(producto.imagenes):
+        ruta = os.path.join(STATIC_DIR, imagen.url.replace("/static/", ""))
+        existia = os.path.exists(ruta)
+        if existia:
+            os.remove(ruta)
+        logger.info(
+            "Imagen eliminada de producto %s: %s (archivo existía=%s)",
+            producto.id, ruta, existia,
+        )
+        db.delete(imagen)
+
+
+@app.post("/api/productos", response_model=ProductoOut, status_code=status.HTTP_201_CREATED)
 def crear_producto(
     nombre: str = Form(...),
     precio: float = Form(...),
     stock: int = Form(10),
     categoria_id: int | None = Form(None),
-    db: Session = Depends(get_db)
+    descripcion: str | None = Form(None),
+    images: List[UploadFile] = File(default=[]),
+    db: Session = Depends(get_db),
 ):
     nuevo_producto = Producto(
         nombre=nombre,
         precio=Decimal(str(precio)),
         stock=stock,
         categoria_id=categoria_id,
-        activo=True
+        descripcion=descripcion,
+        activo=True,
     )
     db.add(nuevo_producto)
+    db.flush()
+
+    _guardar_imagenes_producto(nuevo_producto, images, db)
+
     db.commit()
     db.refresh(nuevo_producto)
     return nuevo_producto
@@ -550,27 +659,37 @@ def desactivar_producto(producto_id: int, db: Session = Depends(get_db)):
     db.refresh(producto)
     return producto
 
-def _aplicar_cambios_producto(producto: Producto, payload: ProductoUpdate) -> None:
-    if payload.nombre is not None:
-        producto.nombre = payload.nombre
-    if payload.precio is not None:
-        producto.precio = Decimal(str(payload.precio))
-    if payload.activo is not None:
-        producto.activo = payload.activo
-    if payload.stock is not None:
-        producto.stock = payload.stock
-    if payload.categoria_id is not None:
-        producto.categoria_id = payload.categoria_id
-    if payload.descripcion is not None:
-        producto.descripcion = payload.descripcion
-
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
-def actualizar_producto(producto_id: int, payload: ProductoUpdate, db: Session = Depends(get_db)):
+@app.put("/api/productos/{producto_id}", response_model=ProductoOut)
+def actualizar_producto(
+    producto_id: int,
+    nombre: str | None = Form(None),
+    precio: float | None = Form(None),
+    stock: int | None = Form(None),
+    categoria_id: int | None = Form(None),
+    descripcion: str | None = Form(None),
+    images: List[UploadFile] = File(default=[]),
+    db: Session = Depends(get_db),
+):
     producto = db.get(Producto, producto_id)
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    _aplicar_cambios_producto(producto, payload)
+    if nombre is not None:
+        producto.nombre = nombre
+    if precio is not None:
+        producto.precio = Decimal(str(precio))
+    if stock is not None:
+        producto.stock = stock
+    if categoria_id is not None:
+        producto.categoria_id = categoria_id
+    if descripcion is not None:
+        producto.descripcion = descripcion
+
+    if any(imagen.filename for imagen in images):
+        _eliminar_imagenes_producto(producto, db)
+        db.flush()
+        _guardar_imagenes_producto(producto, images, db)
 
     db.commit()
     db.refresh(producto)
@@ -587,8 +706,20 @@ def actualizar_stock(producto_id: int, stock: int = Form(ge=0), db: Session = De
     db.refresh(producto)
     return producto
 
+def _eliminar_orden_huerfana(db: Session, orden_id: int) -> None:
+    try:
+        db.rollback()
+        orden = db.get(Orden, orden_id)
+        if orden is not None:
+            db.delete(orden)
+            db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"⚠️ No se pudo eliminar la orden huérfana {orden_id}:", exc)
+
+
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
-def crear_orden(background_tasks: BackgroundTasks, payload: OrdenCreate, db: Session = Depends(get_db)):
+def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
     ids = {item.producto_id for item in payload.items}
     productos = db.scalars(select(Producto).where(Producto.id.in_(ids), Producto.activo == True)).all()
     productos_por_id = {p.id: p for p in productos}
@@ -628,14 +759,20 @@ def crear_orden(background_tasks: BackgroundTasks, payload: OrdenCreate, db: Ses
     )
     db.add(nueva_orden)
     db.commit()
-    db.refresh(nueva_orden)
-    # Recargar con cliente para la respuesta
-    nueva_orden = db.scalars(select(Orden).options(
-        joinedload(Orden.cliente)
-    ).where(Orden.id == nueva_orden.id)).first()
+    # Recargar con cliente e items (+ producto) para la respuesta y Mercado Pago
+    nueva_orden = db.scalars(
+        select(Orden)
+        .options(
+            joinedload(Orden.cliente),
+            joinedload(Orden.items).joinedload(ItemOrden.producto),
+        )
+        .where(Orden.id == nueva_orden.id)
+    ).unique().first()
 
     if not nueva_orden:
         raise HTTPException(status_code=500, detail="Error interno: No se pudo recargar la orden")
+
+    orden_id = nueva_orden.id
 
     # ---- Preparar Mercado Pago ----
     items_mp = []
@@ -668,15 +805,28 @@ def crear_orden(background_tasks: BackgroundTasks, payload: OrdenCreate, db: Ses
         "external_reference": str(nueva_orden.id)
     }
     
-    preference_response = mp_sdk.preference().create(preference_data)
-    
-    if preference_response.get("status") not in [200, 201]:
+    try:
+        preference_response = mp_sdk.preference().create(preference_data)
+    except Exception as exc:
+        _eliminar_orden_huerfana(db, orden_id)
+        print("❌ ERROR MP (excepción):", exc)
+        raise HTTPException(status_code=502, detail="No se pudo comunicar con Mercado Pago")
+
+    if not isinstance(preference_response, dict) or preference_response.get("status") not in [200, 201]:
+        _eliminar_orden_huerfana(db, orden_id)
         print("❌ ERROR MP:", preference_response)
-        raise HTTPException(status_code=400, detail="Error en Mercado Pago")
+        raise HTTPException(status_code=502, detail="Mercado Pago no aceptó la creación de la preferencia")
+
+    respuesta_mp = preference_response.get("response") or {}
+    init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
+    if not init_point:
+        _eliminar_orden_huerfana(db, orden_id)
+        print("❌ ERROR MP (sin init_point):", preference_response)
+        raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un enlace de pago válido")
 
     return {
-        "id": nueva_orden.id, 
-        "init_point": preference_response["response"]["sandbox_init_point"]
+        "id": orden_id,
+        "init_point": init_point,
     }
 
 
@@ -706,23 +856,31 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                 return {"status": "ignored"}
             
             orden_id = int(external_reference)
-            orden = db.get(Orden, orden_id)
-            
+
+            # Cargar la orden con todas sus relaciones en una sola consulta (evita N+1)
+            orden = db.scalars(
+                select(Orden)
+                .options(
+                    joinedload(Orden.cliente),
+                    joinedload(Orden.items).joinedload(ItemOrden.producto),
+                )
+                .where(Orden.id == orden_id)
+            ).unique().first()
+
             if not orden:
                 print(f"❌ Orden {orden_id} no encontrada")
                 return {"status": "not_found"}
-            
+
             # Solo procesar si el pago fue aprobado y la orden no está ya pagada
             if payment_status == "approved" and orden.estado != "pagado":
                 orden.estado = "pagado"
-                
+
                 # ---- Descuento de stock automático + Alerta stock bajo ----
                 for item in orden.items:
-                    producto = db.get(Producto, item.producto_id)
+                    producto = item.producto
                     if producto:
                         producto.stock = max(0, producto.stock - item.cantidad)
-                        db.add(producto)
-                        
+
                         # Verificar si stock cayó por debajo del umbral
                         if producto.stock <= LOW_STOCK_THRESHOLD:
                             background_tasks.add_task(
@@ -732,18 +890,8 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                                 producto.stock
                             )
                             print(f"⚠️ Alerta stock bajo: {producto.nombre} (ID: {producto.id}) - Stock: {producto.stock}")
-                
-                db.commit()
-                # Recargar con cliente para que esté disponible en el email
-                orden = db.scalars(select(Orden).options(joinedload(Orden.cliente)).where(Orden.id == orden_id)).first()
 
-                if not orden:
-                    print(f"Error: Orden {orden_id} no encontrada en el webhook")
-                    return {"status": "error", "detail": "Orden no encontrada"}
-
-                print(f"✅ Orden {orden_id} marcada como pagada y stock descontado")
-                
-                # Preparar datos para el email
+                # Precargar datos del email antes del commit (evita accesos lazy post-commit)
                 items_para_email = [
                     {
                         "cantidad": item.cantidad,
@@ -752,22 +900,29 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                     }
                     for item in orden.items
                 ]
-                
-                cliente_data = {}
-                direccion_envio_data = orden.direccion_envio
-                
+
+                cliente = orden.cliente
+                cliente_data = {
+                    "nombre": cliente.nombre if cliente else "",
+                    "apellido": "",
+                    "email": cliente.email if cliente else "",
+                    "telefono": (cliente.telefono or "") if cliente else "",
+                }
+
+                detalles_venta = {
+                    "orden_id": orden.id,
+                    "total": float(orden.total),
+                    "tipo_envio": orden.tipo_envio,
+                    "items": items_para_email,
+                    "cliente": cliente_data,
+                    "direccion_envio": orden.direccion_envio,
+                }
+
+                db.commit()
+                print(f"✅ Orden {orden_id} marcada como pagada y stock descontado")
+
                 # Enviar email en background
-                background_tasks.add_task(
-                    enviar_alerta_venta,
-                    {
-                        "orden_id": orden.id,
-                        "total": float(orden.total),
-                        "tipo_envio": orden.tipo_envio,
-                        "items": items_para_email,
-                        "cliente": cliente_data,
-                        "direccion_envio": direccion_envio_data,
-                    }
-                )
+                background_tasks.add_task(enviar_alerta_venta, detalles_venta)
         
         return {"status": "ok"}
     except Exception as e:
@@ -777,7 +932,11 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
 
 @app.get("/api/ordenes/{orden_id}/factura")
 def descargar_factura(orden_id: int, db: Session = Depends(get_db)):
-    orden = db.get(Orden, orden_id)
+    orden = db.scalars(
+        select(Orden)
+        .options(joinedload(Orden.items).joinedload(ItemOrden.producto))
+        .where(Orden.id == orden_id)
+    ).unique().first()
     if not orden:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
 

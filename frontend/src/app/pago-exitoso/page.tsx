@@ -2,9 +2,9 @@
 
 import { useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { useCart } from '@/context/CartContext';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1.nip.io:8000";
+import { API_URL } from '@/lib/config';
 
 function PagoExitosoContent() {
   const searchParams = useSearchParams();
@@ -55,12 +55,12 @@ function PagoExitosoContent() {
         ) : null}
         
         {/* Botón tradicional para volver al catálogo sin fallos */}
-        <a 
+        <Link
           href="/"
           className="bg-gray-100 text-gray-800 px-6 py-3 rounded-lg font-bold hover:bg-gray-200 transition-colors border border-gray-200 flex items-center justify-center"
         >
           Volver al Catálogo
-        </a>
+        </Link>
       </div>
     </div>
   );

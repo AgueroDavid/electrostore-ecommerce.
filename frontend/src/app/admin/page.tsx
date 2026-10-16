@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import {
   DndContext,
@@ -31,6 +31,70 @@ import {
 import type { Categoria, Producto, Orden } from '@/types';
 
 type TabName = 'inventario' | 'categorias' | 'pedidos';
+
+const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
+const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
+
+const normalizar = (texto: string) =>
+  texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+function construirMensajeError(res: Response, errorData: { detail?: unknown } | null): string {
+  const detalle = errorData?.detail;
+  if (typeof detalle === 'string') return detalle;
+  if (detalle) return JSON.stringify(detalle);
+  return `Error ${res.status} ${res.statusText}`;
+}
+
+async function obtenerDatosPanel(): Promise<{
+  productos: Producto[];
+  categorias: Categoria[];
+  ordenes: Orden[];
+}> {
+  const [resProd, resCat, resOrd] = await Promise.all([
+    fetch(`${API_URL}/api/productos`),
+    fetch(`${API_URL}/api/categorias`),
+    fetch(`${API_URL}/api/ordenes`).catch(() => fetch(`${API_URL}/api/admin/ordenes`)),
+  ]);
+
+  return {
+    productos: resProd.ok ? await resProd.json() : [],
+    categorias: resCat.ok ? await resCat.json() : [],
+    ordenes: resOrd && resOrd.ok ? await resOrd.json() : [],
+  };
+}
+
+type DireccionEntrega = {
+  nombre_destinatario?: string;
+  dni_destinatario?: string;
+  telefono_destinatario?: string;
+  calle?: string;
+  numero?: string;
+  piso?: string | null;
+  localidad?: string;
+  provincia?: string;
+  codigo_postal?: string;
+  indicaciones?: string | null;
+};
+
+type DireccionParseada =
+  | { tipo: 'retiro' }
+  | { tipo: 'domicilio'; dir: DireccionEntrega }
+  | { tipo: 'texto'; texto: string };
+
+function parsearDireccion(dirRaw: string | null | undefined): DireccionParseada {
+  if (!dirRaw || dirRaw === 'Retiro en local' || dirRaw === 'null') {
+    return { tipo: 'retiro' };
+  }
+  try {
+    return { tipo: 'domicilio', dir: JSON.parse(dirRaw) as DireccionEntrega };
+  } catch {
+    return { tipo: 'texto', texto: dirRaw };
+  }
+}
 
 function SortableCategoriaItem({ categoria }: { categoria: Categoria }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
@@ -67,6 +131,7 @@ export default function AdminPanel() {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [verPendientes, setVerPendientes] = useState<boolean>(false);
 
   // Filtros de inventario
   const [busqueda, setBusqueda] = useState('');
@@ -80,6 +145,7 @@ export default function AdminPanel() {
   const [stock, setStock] = useState('');
   const [categoriaId, setCategoriaId] = useState<string>('');
   const [descripcion, setDescripcion] = useState('');
+  const [imagenes, setImagenes] = useState<File[]>([]);
   const [guardando, setGuardando] = useState(false);
 
   // Categoría nueva
@@ -98,15 +164,10 @@ export default function AdminPanel() {
   const cargarDatos = useCallback(async () => {
     setLoading(true);
     try {
-      const [resProd, resCat, resOrd] = await Promise.all([
-        fetch(`${API_URL}/api/productos`),
-        fetch(`${API_URL}/api/categorias`),
-        fetch(`${API_URL}/api/ordenes`).catch(() => fetch(`${API_URL}/api/admin/ordenes`)),
-      ]);
-
-      if (resProd.ok) setProductos(await resProd.json());
-      if (resCat.ok) setCategorias(await resCat.json());
-      if (resOrd && resOrd.ok) setOrdenes(await resOrd.json());
+      const { productos, categorias, ordenes } = await obtenerDatosPanel();
+      setProductos(productos);
+      setCategorias(categorias);
+      setOrdenes(ordenes);
     } catch (error) {
       console.error('Error cargando datos del panel:', error);
     } finally {
@@ -115,8 +176,22 @@ export default function AdminPanel() {
   }, []);
 
   useEffect(() => {
-    cargarDatos();
-  }, [cargarDatos]);
+    let ignore = false;
+    obtenerDatosPanel()
+      .then(({ productos, categorias, ordenes }) => {
+        if (ignore) return;
+        setProductos(productos);
+        setCategorias(categorias);
+        setOrdenes(ordenes);
+      })
+      .catch((error) => console.error('Error cargando datos del panel:', error))
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   // Abrir modal para crear
   const abrirModalCrear = () => {
@@ -126,6 +201,7 @@ export default function AdminPanel() {
     setStock('');
     setCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '');
     setDescripcion('');
+    setImagenes([]);
     setModalAbierto(true);
   };
 
@@ -137,7 +213,12 @@ export default function AdminPanel() {
     setStock(String(producto.stock));
     setCategoriaId(producto.categoria_id ? String(producto.categoria_id) : '');
     setDescripcion(producto.descripcion ?? '');
+    setImagenes([]);
     setModalAbierto(true);
+  };
+
+  const handleImagenesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImagenes(e.target.files ? Array.from(e.target.files) : []);
   };
 
   // Guardar Producto (POST si es nuevo, PUT si es edición)
@@ -150,39 +231,45 @@ export default function AdminPanel() {
 
     setGuardando(true);
     try {
+      const formData = new FormData();
+      formData.append('nombre', nombre.trim());
+      formData.append('precio', String(Number(precio)));
+      formData.append('stock', String(Number(stock)));
+      if (categoriaId) formData.append('categoria_id', categoriaId);
+      if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
+      imagenes.forEach((imagen) => formData.append('images', imagen));
+
       if (editandoProducto) {
         const res = await fetch(`${API_URL}/api/admin/productos/${editandoProducto.id}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nombre: nombre.trim(),
-            precio: Number(precio),
-            stock: Number(stock),
-            categoria_id: categoriaId ? Number(categoriaId) : null,
-            descripcion: descripcion.trim() || null,
-          }),
+          body: formData,
         });
 
-        if (!res.ok) throw new Error('Error al actualizar el producto');
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => null);
+          console.error('Error al actualizar producto:', res.status, errorData);
+          alert(`No se pudo actualizar el producto: ${construirMensajeError(res, errorData)}`);
+          return;
+        }
+
         const actualizado: Producto = await res.json();
 
         setProductos((prev) =>
           prev.map((p) => (p.id === actualizado.id ? { ...p, ...actualizado } : p))
         );
       } else {
-        const formData = new FormData();
-        formData.append('nombre', nombre.trim());
-        formData.append('precio', String(Number(precio)));
-        formData.append('stock', String(Number(stock)));
-        if (categoriaId) formData.append('categoria_id', categoriaId);
-        if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
-
         const res = await fetch(`${API_URL}/api/productos`, {
           method: 'POST',
           body: formData,
         });
 
-        if (!res.ok) throw new Error('Error al crear el producto');
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => null);
+          console.error('Error al crear producto:', res.status, errorData);
+          alert(`No se pudo crear el producto: ${construirMensajeError(res, errorData)}`);
+          return;
+        }
+
         await cargarDatos();
       }
 
@@ -209,6 +296,25 @@ export default function AdminPanel() {
     } catch (error) {
       console.error('Error eliminando producto:', error);
       alert('No se pudo eliminar el producto. Verifica la conexión con el backend.');
+    }
+  };
+
+  const handleEliminarOrden = async (id: number) => {
+    if (!window.confirm('¿Eliminar este intento de orden? Solo se pueden eliminar órdenes pendientes o canceladas.')) return;
+
+    try {
+      const res = await fetch(`${API_URL}/api/admin/ordenes/${id}`, { method: 'DELETE' });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        throw new Error(construirMensajeError(res, errorData));
+      }
+
+      setOrdenes((prev) => prev.filter((orden) => orden.id !== id));
+      setOrdenSeleccionada((prev) => (prev?.id === id ? null : prev));
+    } catch (error) {
+      console.error('Error eliminando orden:', error);
+      alert('No se pudo eliminar la orden. Verificá que esté en estado pendiente o cancelado.');
     }
   };
 
@@ -246,16 +352,8 @@ export default function AdminPanel() {
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => null);
-        const detalle = errorData?.detail;
-        const mensaje =
-          typeof detalle === 'string'
-            ? detalle
-            : detalle
-              ? JSON.stringify(detalle)
-              : `Error ${res.status} ${res.statusText}`;
-
         console.error('Error al crear categoría:', res.status, errorData);
-        alert(`No se pudo crear la categoría: ${mensaje}`);
+        alert(`No se pudo crear la categoría: ${construirMensajeError(res, errorData)}`);
         return;
       }
 
@@ -291,11 +389,26 @@ export default function AdminPanel() {
     }
   };
 
-  const productosFiltrados = productos.filter((p) => {
-    const coincideTexto = p.nombre.toLowerCase().includes(busqueda.toLowerCase());
-    const coincideCat = !filtroCategoria || p.categoria === filtroCategoria;
-    return coincideTexto && coincideCat;
-  });
+  const productosFiltrados = useMemo(() => {
+    const termino = normalizar(busqueda);
+    const categoria = filtroCategoria.trim();
+
+    return productos.filter((p) => {
+      const coincideTexto = !termino || normalizar(p.nombre).includes(termino);
+      const coincideCat = !categoria || p.categoria === categoria;
+      return coincideTexto && coincideCat;
+    });
+  }, [productos, busqueda, filtroCategoria]);
+
+  const ventasEfectivas = useMemo(
+    () => ordenes.filter((orden) => ESTADOS_PAGADOS.includes(orden.estado)),
+    [ordenes]
+  );
+  const intentosNoPagados = useMemo(
+    () => ordenes.filter((orden) => ESTADOS_NO_PAGADOS.includes(orden.estado)),
+    [ordenes]
+  );
+  const ordenesVisibles = verPendientes ? intentosNoPagados : ventasEfectivas;
 
   return (
     <div className="min-h-screen bg-slate-50 p-6 lg:p-10">
@@ -341,18 +454,20 @@ export default function AdminPanel() {
             {activeTab === 'inventario' && (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex flex-1 gap-3">
+                  <div className="flex flex-1 flex-wrap gap-3">
                     <input
                       type="text"
                       placeholder="Buscar producto..."
                       value={busqueda}
                       onChange={(e) => setBusqueda(e.target.value)}
-                      className="w-full max-w-xs px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="min-w-0 flex-1 max-w-xs px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     <select
+                      id="filtro-categoria"
+                      name="filtro-categoria"
                       value={filtroCategoria}
                       onChange={(e) => setFiltroCategoria(e.target.value)}
-                      className="px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="relative z-10 shrink-0 px-4 py-2 border border-slate-300 rounded-xl text-sm bg-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Todas las categorías</option>
                       {categorias.map((c) => (
@@ -383,7 +498,14 @@ export default function AdminPanel() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
-                      {productosFiltrados.map((prod) => (
+                      {productosFiltrados.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 px-4 text-center text-slate-500">
+                            No hay productos que coincidan con los filtros.
+                          </td>
+                        </tr>
+                      ) : (
+                        productosFiltrados.map((prod) => (
                         <tr key={prod.id} className="hover:bg-slate-50 transition-colors">
                           <td className="py-3 px-4 text-slate-500">#{prod.id}</td>
                           <td className="py-3 px-4 font-semibold text-slate-900">{prod.nombre}</td>
@@ -423,7 +545,8 @@ export default function AdminPanel() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -433,6 +556,28 @@ export default function AdminPanel() {
             {/* TAB: PEDIDOS */}
             {activeTab === 'pedidos' && (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <div className="flex flex-wrap items-center gap-2 pb-4">
+                  <button
+                    onClick={() => setVerPendientes(false)}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      !verPendientes
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    Ventas efectivas ({ventasEfectivas.length})
+                  </button>
+                  <button
+                    onClick={() => setVerPendientes(true)}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      verPendientes
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    Ver intentos pendientes ({intentosNoPagados.length})
+                  </button>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -448,7 +593,16 @@ export default function AdminPanel() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
-                      {ordenes.map((orden) => (
+                      {ordenesVisibles.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
+                            {verPendientes
+                              ? 'No hay intentos pendientes o fallidos para revisar.'
+                              : 'Todavía no hay ventas efectivas.'}
+                          </td>
+                        </tr>
+                      )}
+                      {ordenesVisibles.map((orden) => (
                         <tr key={orden.id} className="hover:bg-slate-50">
                           <td className="py-3 px-4 font-medium text-slate-700">#{orden.id}</td>
                           <td className="py-3 px-4 text-slate-500">{formatearFecha(orden.fecha_creacion)}</td>
@@ -469,24 +623,43 @@ export default function AdminPanel() {
                             </span>
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <select
-                              value={orden.estado_envio || 'Preparando'}
-                              onChange={(e) => actualizarEstadoEnvio(orden.id, e.target.value)}
-                              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            >
-                              <option value="Preparando">Preparando</option>
-                              <option value="Listo para Retiro">Listo para Retiro</option>
-                              <option value="Enviado">Enviado</option>
-                              <option value="Entregado">Entregado</option>
-                            </select>
+                            {ESTADOS_NO_PAGADOS.includes(orden.estado) ? (
+                              <span className="inline-block px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-500">
+                                Sin pago
+                              </span>
+                            ) : (
+                              <select
+                                value={orden.estado_envio || 'Preparando'}
+                                onChange={(e) => actualizarEstadoEnvio(orden.id, e.target.value)}
+                                className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              >
+                                <option value="Preparando">Preparando</option>
+                                <option value="Listo para Retiro">Listo para Retiro</option>
+                                <option value="Enviado">Enviado</option>
+                                <option value="Entregado">Entregado</option>
+                              </select>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <button
-                              onClick={() => setOrdenSeleccionada(orden)}
-                              className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
-                            >
-                              Ver Detalle
-                            </button>
+                            <div className="flex items-center justify-center gap-2">
+                              <button
+                                onClick={() => setOrdenSeleccionada(orden)}
+                                className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
+                              >
+                                Ver Detalle
+                              </button>
+                              {ESTADOS_NO_PAGADOS.includes(orden.estado) && (
+                                <button
+                                  onClick={() => handleEliminarOrden(orden.id)}
+                                  className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                  title="Eliminar intento de orden"
+                                >
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -608,6 +781,29 @@ export default function AdminPanel() {
             />
           </div>
 
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              {editandoProducto ? 'Imágenes (reemplazan las actuales)' : 'Imágenes del Producto'}
+            </label>
+            <input
+              type="file"
+              multiple
+              accept="image/*"
+              onChange={handleImagenesChange}
+              className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+            />
+            {imagenes.length > 0 && (
+              <p className="mt-1 text-xs text-slate-500">
+                {imagenes.length} imagen(es) seleccionada(s)
+              </p>
+            )}
+            {editandoProducto && imagenes.length === 0 && (
+              <p className="mt-1 text-xs text-slate-400">
+                Si no seleccionás imágenes, se mantienen las actuales.
+              </p>
+            )}
+          </div>
+
           <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
             <button
               type="button"
@@ -652,36 +848,33 @@ export default function AdminPanel() {
             </h4>
             
             {(() => {
-              const dirRaw = ordenSeleccionada?.direccion_envio;
+              const parsed = parsearDireccion(ordenSeleccionada?.direccion_envio);
 
-              // Si no hay datos de dirección o dice literalmente "Retiro en local" o "null"
-              if (!dirRaw || dirRaw === 'Retiro en local' || dirRaw === 'null') {
+              if (parsed.tipo === 'retiro') {
                 return <p className="text-slate-500 italic">El cliente retirará el pedido en el local.</p>;
               }
 
-              try {
-                // Intentamos leer el JSON guardado en la base de datos
-                const dir = typeof dirRaw === 'string' ? JSON.parse(dirRaw) : dirRaw;
-                
-                return (
-                  <div className="space-y-1 text-xs sm:text-sm">
-                    <p><strong className="text-slate-900">Recibe:</strong> {dir.nombre_destinatario || ordenSeleccionada?.cliente?.nombre}</p>
-                    {dir.dni_destinatario && <p><strong className="text-slate-900">DNI:</strong> {dir.dni_destinatario}</p>}
-                    {dir.telefono_destinatario && <p><strong className="text-slate-900">Tel. Contacto:</strong> {dir.telefono_destinatario}</p>}
-                    <p className="mt-2 pt-2 border-t border-slate-200">
-                      <strong className="text-slate-900">Dirección:</strong><br />
-                      {dir.calle} {dir.numero} {dir.piso ? ` - Piso/Depto: ${dir.piso}` : ''}
-                    </p>
-                    <p>{dir.localidad}, {dir.provincia} (CP: {dir.codigo_postal})</p>
-                    {dir.indicaciones && (
-                      <p className="mt-1 text-slate-500"><strong className="text-slate-700">Ref:</strong> {dir.indicaciones}</p>
-                    )}
-                  </div>
-                );
-              } catch (e) {
-                // Si no es JSON pero hay texto (por registros viejos), lo mostramos
-                return <p>{dirRaw}</p>;
+              if (parsed.tipo === 'texto') {
+                return <p>{parsed.texto}</p>;
               }
+
+              const dir = parsed.dir;
+
+              return (
+                <div className="space-y-1 text-xs sm:text-sm">
+                  <p><strong className="text-slate-900">Recibe:</strong> {dir.nombre_destinatario || ordenSeleccionada?.cliente?.nombre}</p>
+                  {dir.dni_destinatario && <p><strong className="text-slate-900">DNI:</strong> {dir.dni_destinatario}</p>}
+                  {dir.telefono_destinatario && <p><strong className="text-slate-900">Tel. Contacto:</strong> {dir.telefono_destinatario}</p>}
+                  <p className="mt-2 pt-2 border-t border-slate-200">
+                    <strong className="text-slate-900">Dirección:</strong><br />
+                    {dir.calle} {dir.numero} {dir.piso ? ` - Piso/Depto: ${dir.piso}` : ''}
+                  </p>
+                  <p>{dir.localidad}, {dir.provincia} (CP: {dir.codigo_postal})</p>
+                  {dir.indicaciones && (
+                    <p className="mt-1 text-slate-500"><strong className="text-slate-700">Ref:</strong> {dir.indicaciones}</p>
+                  )}
+                </div>
+              );
             })()}
           </div>
         </div>

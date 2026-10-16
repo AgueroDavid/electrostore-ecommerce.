@@ -4,6 +4,12 @@ export interface Categoria {
   orden?: number;
 }
 
+export interface ImagenProducto {
+  id: number;
+  url: string;
+  orden: number;
+}
+
 export interface Producto {
   id: number;
   nombre: string;
@@ -13,6 +19,7 @@ export interface Producto {
   categoria: string;
   categoria_id: number | null;
   descripcion: string | null;
+  imagenes?: ImagenProducto[];
 }
 
 export interface ItemOrden {

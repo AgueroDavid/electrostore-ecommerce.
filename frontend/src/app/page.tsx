@@ -1,99 +1,66 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useCart } from '@/context/CartContext';
 import CartPanel from '@/components/CartPanel';
+import { useCategorias } from '@/context/CategoriasContext';
 import { API_URL } from '@/lib/config';
 import { formatoARS } from '@/lib/format';
-import type { Categoria, Producto } from '@/types';
+import type { Producto } from '@/types';
 
-export default function Home() {
+function CatalogoContent() {
   const [productos, setProductos] = useState<Producto[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [categorias, setCategorias] = useState<Categoria[]>([]);
-  const [categoriaActiva, setCategoriaActiva] = useState<number | 'Todas'>('Todas');
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const { addToCart } = useCart();
+  const { categorias } = useCategorias();
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const cargarCategorias = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/categorias`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setCategorias(data);
-        }
-      }
-    } catch (error) {
-      console.error("Error cargando categorías:", error);
-    }
-  }, []);
+  // La categoría activa se deriva de la URL (fuente de verdad navegable)
+  const catParam = searchParams.get('categoria_id');
+  const catIdParam = catParam !== null ? parseInt(catParam, 10) : NaN;
+  const categoriaActiva: number | 'Todas' = Number.isNaN(catIdParam) ? 'Todas' : catIdParam;
 
-  const cargarProductos = useCallback(async (categoriaId?: number | 'Todas') => {
-    setCargando(true);
-    try {
-      const params = new URLSearchParams();
-      if (categoriaId && categoriaId !== 'Todas') {
-        params.append('categoria_id', categoriaId.toString());
-      }
-      if (busqueda) {
-        params.append('nombre', busqueda);
-      }
-
-      const res = await fetch(`${API_URL}/api/productos?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        setProductos(data);
-      }
-    } catch (error) {
-      console.error("Error cargando productos:", error);
-    } finally {
-      setCargando(false);
-    }
+  // Debounce de la búsqueda (~300ms) para no disparar un fetch por tecla
+  useEffect(() => {
+    const timeout = setTimeout(() => setBusquedaDebounced(busqueda.trim()), 300);
+    return () => clearTimeout(timeout);
   }, [busqueda]);
 
   useEffect(() => {
-    cargarCategorias();
-  }, [cargarCategorias]);
-
-  useEffect(() => {
-    const catParam = searchParams.get('categoria_id');
-    if (catParam) {
-      const catId = parseInt(catParam, 10);
-      if (!isNaN(catId)) {
-        setCategoriaActiva(catId);
-        cargarProductos(catId);
-      } else {
-        setCategoriaActiva('Todas');
-        cargarProductos();
-      }
-    } else {
-      setCategoriaActiva('Todas');
-      cargarProductos();
+    let ignore = false;
+    const params = new URLSearchParams();
+    if (categoriaActiva !== 'Todas') {
+      params.append('categoria_id', String(categoriaActiva));
     }
-  }, [searchParams, cargarProductos]);
+    if (busquedaDebounced) {
+      params.append('nombre', busquedaDebounced);
+    }
+
+    fetch(`${API_URL}/api/productos?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!ignore && Array.isArray(data)) setProductos(data);
+      })
+      .catch((error) => console.error('Error cargando productos:', error))
+      .finally(() => {
+        if (!ignore) setCargando(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [categoriaActiva, busquedaDebounced]);
 
   const handleCategoriaClick = (categoria: number | 'Todas') => {
-    setCategoriaActiva(categoria);
     if (categoria === 'Todas') {
       router.push('/');
     } else {
       router.push(`/?categoria_id=${categoria}`);
-    }
-  };
-
-  const handleBusquedaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setBusqueda(value);
-    if (value) {
-      setCategoriaActiva('Todas');
-      router.push(`/?nombre=${encodeURIComponent(value)}`);
-    } else {
-      router.push('/');
     }
   };
 
@@ -116,7 +83,7 @@ export default function Home() {
           type="text"
           placeholder="Buscar productos (ej. Samsung, Notebook...)"
           value={busqueda}
-          onChange={handleBusquedaChange}
+          onChange={(e) => setBusqueda(e.target.value)}
           className="w-full border border-gray-200 rounded-full px-6 py-3 text-base shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
         />
       </div>
@@ -158,29 +125,43 @@ export default function Home() {
             : 'No hay productos disponibles.'}
         </p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 min-h-[600px] min-h-[70vh]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
           {productos.map((producto) => (
-            <Link key={producto.id} href={`/productos/${producto.id}`} className="group">
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-lg transition-shadow flex flex-col group">
+            <Link key={producto.id} href={`/productos/${producto.id}`} className="group w-full">
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-lg transition-shadow flex flex-col w-full">
 
-              <div className="h-44 bg-gray-50 flex items-center justify-center border-b border-gray-100 group-hover:bg-gray-100 transition-colors relative">
-                <span className="text-gray-400 text-xs tracking-wider uppercase">[Imagen de Producto]</span>
+              <div className="h-44 bg-gray-50 flex items-center justify-center border-b border-gray-100 group-hover:bg-gray-100 transition-colors relative overflow-hidden">
+                {producto.imagenes && producto.imagenes.length > 0 ? (
+                  <img
+                    src={`${API_URL}${producto.imagenes[0].url}`}
+                    alt={producto.nombre}
+                    className="w-full h-full object-contain p-2"
+                  />
+                ) : (
+                  <span className="text-gray-400 text-xs tracking-wider uppercase">[Imagen de Producto]</span>
+                )}
                 <span className="absolute top-2 left-2 text-[10px] uppercase tracking-wider font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full">
                   {producto.categoria}
                 </span>
               </div>
 
-              <div className="p-4 flex flex-col flex-1 justify-between gap-3">
+              <div className="p-4 flex flex-col gap-3">
                 <div>
-                  <h3 className="font-semibold text-slate-800 text-base leading-tight mb-1 group-hover:text-blue-600 transition-colors">{producto.nombre}</h3>
-                  <p className="text-blue-600 font-extrabold text-xl">{formatoARS(producto.precio)}</p>
+                  <div className="min-h-[2.75rem]">
+                    <h3 className="font-semibold text-slate-800 text-base leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{producto.nombre}</h3>
+                  </div>
+                  <p className="text-blue-600 font-extrabold text-xl mt-1">{formatoARS(producto.precio)}</p>
                   <p className="text-xs text-gray-500 mt-1">Stock disponible: {producto.stock}</p>
                 </div>
 
                 <button
-                  onClick={() => addToCart({ id: producto.id, nombre: producto.nombre, precio: producto.precio, stock: producto.stock })}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    addToCart({ id: producto.id, nombre: producto.nombre, precio: producto.precio, stock: producto.stock });
+                  }}
                   disabled={producto.stock === 0}
-                  className={`w-full py-2 rounded-lg font-semibold text-sm transition-all shadow-sm ${
+                  className={`w-full mt-auto py-2 rounded-lg font-semibold text-sm transition-all shadow-sm ${
                     producto.stock === 0
                       ? 'bg-gray-300 text-gray-500 border border-gray-300 cursor-not-allowed'
                       : 'bg-white text-blue-600 border border-blue-600 hover:bg-blue-600 hover:text-white'
@@ -197,5 +178,15 @@ export default function Home() {
 
       <CartPanel />
     </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense
+      fallback={<div className="py-16 text-center text-gray-500 text-sm">Cargando catálogo...</div>}
+    >
+      <CatalogoContent />
+    </Suspense>
   );
 }

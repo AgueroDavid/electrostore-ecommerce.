@@ -12,6 +12,12 @@ type Sugerencia = {
   display?: string;
 };
 
+type GeorefEntidad = {
+  id: string;
+  nombre: string;
+  departamento?: { nombre?: string };
+};
+
 export default function CheckoutPage() {
   const { cart } = useCart();
   const [envioConfirmado, setEnvioConfirmado] = useState(false);
@@ -56,7 +62,10 @@ export default function CheckoutPage() {
         fetch(`https://apis.datos.gob.ar/georef/api/municipios?provincia=${encodeURIComponent(provincia)}&nombre=${encodeURIComponent(valor)}&max=5`)
       ]);
 
-      const [localidadesData, municipiosData] = await Promise.all([
+      const [localidadesData, municipiosData]: [
+        { localidades?: GeorefEntidad[] },
+        { municipios?: GeorefEntidad[] }
+      ] = await Promise.all([
         localidadesRes.json(),
         municipiosRes.json()
       ]);
@@ -65,7 +74,7 @@ export default function CheckoutPage() {
 
       // Procesar localidades
       if (localidadesData.localidades) {
-        localidadesData.localidades.forEach((loc: any) => {
+        localidadesData.localidades.forEach((loc) => {
           const depto = loc.departamento?.nombre || '';
           resultados.push({
             id: `loc-${loc.id}`,
@@ -78,7 +87,7 @@ export default function CheckoutPage() {
 
       // Procesar municipios
       if (municipiosData.municipios) {
-        municipiosData.municipios.forEach((mun: any) => {
+        municipiosData.municipios.forEach((mun) => {
           const depto = mun.departamento?.nombre || '';
           const display = depto ? `${mun.nombre} (${depto})` : mun.nombre;
           // Evitar duplicados por nombre
@@ -144,7 +153,6 @@ export default function CheckoutPage() {
         }
       }
       
-      const direccionCompleta = `${calle} ${numero} ${piso ? 'Dpto/Piso: ' + piso : ''}, ${localidad}, ${provincia}. Recibe: ${nombre} ${apellido} (DNI: ${dni}, Tel: ${telefono}). Ref: ${referencia || 'Ninguna'}`;
       const costoEnvioFinal = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
 
       // Preparar dirección de envío como objeto estructurado

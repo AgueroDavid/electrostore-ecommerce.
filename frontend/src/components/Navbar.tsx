@@ -1,24 +1,34 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import CartButton from '@/components/CartButton';
-import { API_URL } from '@/lib/config';
-import type { Categoria } from '@/types';
+import { useCategorias } from '@/context/CategoriasContext';
 
 export default function Navbar() {
-  const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const { categorias } = useCategorias();
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch(`${API_URL}/api/categorias`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setCategorias(data);
-        }
-      })
-      .catch(() => {});
-  }, []);
+    if (!isOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isOpen]);
 
   return (
     <header className="bg-slate-900 text-white shadow-md sticky top-0 z-40">
@@ -32,27 +42,44 @@ export default function Navbar() {
             Catálogo
           </Link>
 
-          {/* Dropdown con group/group-hover - sin JS state */}
-          <div className="relative group">
-            <button className="hover:text-blue-400 transition-colors flex items-center gap-1">
+          {/* Dropdown por clic con estado isOpen */}
+          <div className="relative" ref={dropdownRef}>
+            <button
+              type="button"
+              onClick={() => setIsOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              className="hover:text-blue-400 transition-colors flex items-center gap-1"
+            >
               Categorías
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg
+                className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
               </svg>
             </button>
 
-            {/* Menú: sin mt-2, usa pt-2 para separación visual sin gap */}
-            <div className="absolute left-0 top-full w-56 bg-white rounded-lg shadow-lg border border-slate-100 py-2 z-50 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-150 pt-2">
-              {categorias.map((cat) => (
-                <Link
-                  key={cat.id}
-                  href={`/?categoria_id=${cat.id}`}
-                  className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition-colors"
-                >
-                  {cat.nombre}
-                </Link>
-              ))}
-            </div>
+            {isOpen && (
+              <div className="absolute left-0 top-full mt-2 w-56 bg-white rounded-lg shadow-lg border border-slate-100 py-2 z-[100]">
+                {categorias.length === 0 ? (
+                  <span className="block px-4 py-2 text-sm text-slate-400">Sin categorías</span>
+                ) : (
+                  categorias.map((cat) => (
+                    <Link
+                      key={cat.id}
+                      href={`/?categoria_id=${cat.id}`}
+                      onClick={() => setIsOpen(false)}
+                      className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition-colors"
+                    >
+                      {cat.nombre}
+                    </Link>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           <Link href="/mis-pedidos" className="hover:text-blue-400 transition-colors">

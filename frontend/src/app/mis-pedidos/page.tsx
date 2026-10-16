@@ -6,30 +6,33 @@ import { API_URL } from '@/lib/config';
 import { formatoARS, formatearFecha, getEstadoBadgeClass, getEstadoLabel } from '@/lib/format';
 import type { Orden } from '@/types';
 
+const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
+const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
+
 export default function MisPedidosPage() {
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null);
-
-  const cargarOrdenes = async () => {
-    setCargando(true);
-    try {
-      const respuesta = await fetch(`${API_URL}/api/ordenes`, { cache: 'no-store' });
-      if (respuesta.ok) {
-        const data = await respuesta.json();
-        setOrdenes(data);
-      } else {
-        throw new Error('Error al cargar las órdenes');
-      }
-    } catch (error) {
-      setMensaje({ tipo: 'error', texto: 'No se pudo cargar el historial de pedidos' });
-    } finally {
-      setCargando(false);
-    }
-  };
+  const [mensaje, setMensaje] = useState<string | null>(null);
 
   useEffect(() => {
-    cargarOrdenes();
+    let ignore = false;
+    fetch(`${API_URL}/api/ordenes`, { cache: 'no-store' })
+      .then((respuesta) => {
+        if (!respuesta.ok) throw new Error('Error al cargar las órdenes');
+        return respuesta.json();
+      })
+      .then((data: Orden[]) => {
+        if (!ignore) setOrdenes(data.filter((orden) => !ESTADOS_NO_PAGADOS.includes(orden.estado)));
+      })
+      .catch(() => {
+        if (!ignore) setMensaje('No se pudo cargar el historial de pedidos');
+      })
+      .finally(() => {
+        if (!ignore) setCargando(false);
+      });
+    return () => {
+      ignore = true;
+    };
   }, []);
 
   const descargarFactura = (ordenId: number) => {
@@ -46,14 +49,8 @@ export default function MisPedidosPage() {
         </div>
 
         {mensaje && (
-          <div
-            className={`mb-6 p-4 rounded-lg text-sm font-medium ${
-              mensaje.tipo === 'exito'
-                ? 'bg-green-50 text-green-700 border border-green-200'
-                : 'bg-red-50 text-red-700 border border-red-200'
-            }`}
-          >
-            {mensaje.texto}
+          <div className="mb-6 p-4 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+            {mensaje}
           </div>
         )}
 
@@ -121,7 +118,7 @@ export default function MisPedidosPage() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center">
-                        {orden.estado === 'pagado' && (
+                        {ESTADOS_PAGADOS.includes(orden.estado) && (
                           <button
                             onClick={() => descargarFactura(orden.id)}
                             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 transition-colors shadow-sm"
@@ -132,7 +129,7 @@ export default function MisPedidosPage() {
                             Descargar PDF
                           </button>
                         )}
-                        {orden.estado !== 'pagado' && (
+                        {!ESTADOS_PAGADOS.includes(orden.estado) && (
                           <span className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-slate-100 text-slate-400 text-sm font-medium rounded-lg cursor-not-allowed">
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
