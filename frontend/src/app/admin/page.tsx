@@ -19,6 +19,7 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { toast } from 'sonner';
 import Modal from '@/components/Modal';
 import { API_URL } from '@/lib/config';
 import {
@@ -55,7 +56,7 @@ async function obtenerDatosPanel(): Promise<{
   ordenes: Orden[];
 }> {
   const [resProd, resCat, resOrd] = await Promise.all([
-    fetch(`${API_URL}/api/productos`),
+    fetch(`${API_URL}/api/productos?ver_todos=true`),
     fetch(`${API_URL}/api/categorias`),
     fetch(`${API_URL}/api/ordenes`).catch(() => fetch(`${API_URL}/api/admin/ordenes`)),
   ]);
@@ -337,6 +338,26 @@ export default function AdminPanel() {
     } catch (error) {
       console.error(error);
       alert('Error al actualizar el estado de envío.');
+    }
+  };
+
+  const descargarEtiquetaEnvio = async (ordenId: number) => {
+    try {
+      const res = await fetch(`${API_URL}/api/ordenes/${ordenId}/etiqueta-envio`);
+      if (!res.ok) throw new Error(`Error ${res.status}`);
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `etiqueta_envio_orden_${ordenId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Error descargando etiqueta de envío:', error);
+      toast.error('No se pudo descargar la etiqueta de envío');
     }
   };
 
@@ -642,6 +663,16 @@ export default function AdminPanel() {
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-2">
+                              <button
+                                onClick={() => descargarEtiquetaEnvio(orden.id)}
+                                className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                                title="Etiqueta de envío"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17a2 2 0 11-4 0 2 2 0 014 0zM19 17a2 2 0 11-4 0 2 2 0 014 0z" />
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0 2 2 0 00-4 0m-2 0a2 2 0 114 0" />
+                                </svg>
+                              </button>
                               <button
                                 onClick={() => setOrdenSeleccionada(orden)}
                                 className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"

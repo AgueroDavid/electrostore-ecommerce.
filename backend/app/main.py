@@ -550,6 +550,7 @@ def obtener_productos(
     nombre: str | None = None,
     categoria_id: int | None = None,
     sort: str | None = None,
+    ver_todos: bool = False,
     db: Session = Depends(get_db),
 ):
     query = (
@@ -561,6 +562,10 @@ def obtener_productos(
         query = query.where(Producto.nombre.ilike(f"%{nombre}%"))
     if categoria_id:
         query = query.where(Producto.categoria_id == categoria_id)
+
+    # Vista pública oculta productos sin stock; el admin los ve con ver_todos=true
+    if not ver_todos:
+        query = query.where(Producto.stock > 0)
 
     # Ordenamiento dinámico (default / 'relevancia' = sin order_by explícito)
     if sort == "price_asc":
@@ -1018,3 +1023,124 @@ def descargar_factura(orden_id: int, db: Session = Depends(get_db)):
 
     pdf_bytes = bytes(pdf.output())
     return StreamingResponse(BytesIO(pdf_bytes), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="factura_orden_{orden_id}.pdf"'})
+
+
+@app.get("/api/ordenes/{orden_id}/etiqueta-envio")
+def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
+    orden = db.scalars(
+        select(Orden)
+        .options(joinedload(Orden.cliente))
+        .where(Orden.id == orden_id)
+    ).unique().first()
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+
+    # direccion_envio guarda el JSON del checkout; se tolera string legacy no JSON
+    dir_data: dict = {}
+    dir_raw: str | None = None
+    if orden.direccion_envio:
+        try:
+            parsed = json.loads(orden.direccion_envio) if isinstance(orden.direccion_envio, str) else orden.direccion_envio
+            if isinstance(parsed, dict):
+                dir_data = parsed
+            else:
+                dir_raw = str(parsed)
+        except (json.JSONDecodeError, TypeError):
+            dir_raw = str(orden.direccion_envio)
+
+    cliente = orden.cliente
+    nombre_destinatario = (cliente.nombre if cliente else None) or str(dir_data.get("nombre_destinatario") or "") or "Sin destinatario"
+    email_destinatario = (cliente.email if cliente else None) or "Sin email"
+
+    telefono_dest = dir_data.get("telefono_destinatario") or (cliente.telefono if cliente else None)
+    telefono_destinatario = str(telefono_dest) if telefono_dest else "Sin telefono"
+
+    calle = str(dir_data.get("calle") or "").strip()
+    numero = str(dir_data.get("numero") or "").strip()
+    piso = str(dir_data.get("piso") or "").strip()
+    depto = str(dir_data.get("departamento") or "").strip()
+    localidad = str(dir_data.get("localidad") or "").strip()
+    provincia = str(dir_data.get("provincia") or "").strip()
+    cp = str(dir_data.get("codigo_postal") or "").strip()
+
+    if dir_raw:
+        direccion_linea = dir_raw
+    elif calle:
+        partes_dir = [f"{calle} {numero}".strip()]
+        if piso:
+            partes_dir.append(f"Piso {piso}")
+        if depto:
+            partes_dir.append(f"Depto {depto}")
+        direccion_linea = ", ".join(partes_dir)
+    elif orden.tipo_envio == "retiro_local":
+        direccion_linea = "Retiro en local"
+    else:
+        direccion_linea = "Sin direccion registrada"
+
+    partes_ciudad = [p for p in (localidad, provincia) if p]
+    ciudad_linea = ", ".join(partes_ciudad)
+    if cp:
+        ciudad_linea = f"{ciudad_linea} - CP {cp}" if ciudad_linea else f"CP {cp}"
+
+    observaciones = str(dir_data.get("indicaciones") or "").strip() or "Sin observaciones."
+
+    pdf = FPDF()
+    pdf.add_page()
+
+    # Encabezado estilo remito
+    pdf.set_fill_color(30, 41, 59)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("helvetica", size=22, style="B")
+    pdf.cell(0, 14, text="ElectroStore", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", size=12)
+    pdf.cell(0, 9, text="Etiqueta de Envío - Remito", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(5)
+
+    # Datos de la orden
+    fecha_txt = orden.fecha_creacion.strftime("%d/%m/%Y %H:%M") if orden.fecha_creacion else "-"
+    tipo_envio_txt = orden.tipo_envio.replace("_", " ").title()
+    pdf.set_font("helvetica", size=11)
+    pdf.set_text_color(71, 85, 105)
+    pdf.cell(0, 7, text=f"Orden N° {orden.id}   |   Fecha: {fecha_txt}   |   Envío: {tipo_envio_txt}",
+             align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(4)
+
+    # Datos del destinatario en letra grande y legible
+    pdf.set_font("helvetica", size=11, style="B")
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(0, 8, text="DATOS DEL DESTINATARIO", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+
+    pdf.set_font("helvetica", size=18, style="B")
+    pdf.multi_cell(0, 10, text=nombre_destinatario, align="L", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("helvetica", size=15)
+    pdf.multi_cell(0, 9, text=direccion_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+    if ciudad_linea:
+        pdf.multi_cell(0, 9, text=ciudad_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(3)
+    pdf.set_font("helvetica", size=12)
+    pdf.cell(0, 7, text=f"Teléfono: {telefono_destinatario}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 7, text=f"Email: {email_destinatario}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(6)
+
+    # Cuadro destacado de observaciones (bordes combinados en un solo recuadro)
+    pdf.set_font("helvetica", size=12, style="B")
+    pdf.set_fill_color(254, 249, 195)
+    pdf.set_draw_color(217, 119, 6)
+    pdf.multi_cell(0, 8, text="OBSERVACIONES", border="LTR", fill=True, align="L",
+                   new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", size=12)
+    pdf.multi_cell(0, 9, text=observaciones, border="LBR", fill=True, align="L",
+                   new_x="LMARGIN", new_y="NEXT")
+    pdf.set_draw_color(0, 0, 0)
+
+    pdf_bytes = bytes(pdf.output())
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="etiqueta_envio_orden_{orden_id}.pdf"'},
+    )
