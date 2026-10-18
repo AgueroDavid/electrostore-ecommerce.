@@ -546,7 +546,12 @@ def reordenar_categorias(items: list[CategoriaReordenarItem], db: Session = Depe
     return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
 
 @app.get("/api/productos", response_model=list[ProductoOut])
-def obtener_productos(nombre: str | None = None, categoria_id: int | None = None, db: Session = Depends(get_db)):
+def obtener_productos(
+    nombre: str | None = None,
+    categoria_id: int | None = None,
+    sort: str | None = None,
+    db: Session = Depends(get_db),
+):
     query = (
         select(Producto)
         .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
@@ -556,6 +561,16 @@ def obtener_productos(nombre: str | None = None, categoria_id: int | None = None
         query = query.where(Producto.nombre.ilike(f"%{nombre}%"))
     if categoria_id:
         query = query.where(Producto.categoria_id == categoria_id)
+
+    # Ordenamiento dinámico (default / 'relevancia' = sin order_by explícito)
+    if sort == "price_asc":
+        query = query.order_by(Producto.precio.asc())
+    elif sort == "price_desc":
+        query = query.order_by(Producto.precio.desc())
+    elif sort == "newest":
+        # Producto no tiene fecha_creacion: el id autoincremental refleja el orden de ingreso
+        query = query.order_by(Producto.id.desc())
+
     return db.scalars(query).all()
 
 @app.get("/api/productos/categoria/{categoria_id}", response_model=list[ProductoOut])

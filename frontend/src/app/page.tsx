@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useCart } from '@/context/CartContext';
 import CartPanel from '@/components/CartPanel';
@@ -9,6 +9,18 @@ import { useCategorias } from '@/context/CategoriasContext';
 import { API_URL } from '@/lib/config';
 import { formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
+
+const SORT_OPTIONS = [
+  { value: '', label: 'Relevancia' },
+  { value: 'price_asc', label: 'Menor a Mayor Precio' },
+  { value: 'price_desc', label: 'Mayor a Menor Precio' },
+  { value: 'newest', label: 'Últimos Ingresos' },
+] as const;
+
+type SortValue = (typeof SORT_OPTIONS)[number]['value'];
+
+const esSortValue = (valor: string | null): valor is SortValue =>
+  SORT_OPTIONS.some((op) => op.value === valor);
 
 function CatalogoContent() {
   const [productos, setProductos] = useState<Producto[]>([]);
@@ -19,11 +31,16 @@ function CatalogoContent() {
   const { categorias } = useCategorias();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const pathname = usePathname();
 
   // La categoría activa se deriva de la URL (fuente de verdad navegable)
   const catParam = searchParams.get('categoria_id');
   const catIdParam = catParam !== null ? parseInt(catParam, 10) : NaN;
   const categoriaActiva: number | 'Todas' = Number.isNaN(catIdParam) ? 'Todas' : catIdParam;
+
+  // El ordenamiento también vive en la URL (?sort=price_asc, etc.)
+  const sortParam = searchParams.get('sort');
+  const sortActivo: SortValue = esSortValue(sortParam) ? sortParam : '';
 
   // Debounce de la búsqueda (~300ms) para no disparar un fetch por tecla
   useEffect(() => {
@@ -40,6 +57,9 @@ function CatalogoContent() {
     if (busquedaDebounced) {
       params.append('nombre', busquedaDebounced);
     }
+    if (sortActivo) {
+      params.append('sort', sortActivo);
+    }
 
     fetch(`${API_URL}/api/productos?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : []))
@@ -54,14 +74,29 @@ function CatalogoContent() {
     return () => {
       ignore = true;
     };
-  }, [categoriaActiva, busquedaDebounced]);
+  }, [categoriaActiva, busquedaDebounced, sortActivo]);
 
   const handleCategoriaClick = (categoria: number | 'Todas') => {
+    const params = new URLSearchParams(searchParams.toString());
     if (categoria === 'Todas') {
-      router.push('/');
+      params.delete('categoria_id');
     } else {
-      router.push(`/?categoria_id=${categoria}`);
+      params.set('categoria_id', String(categoria));
     }
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname);
+  };
+
+  const handleSortChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nuevoSort = e.target.value;
+    const params = new URLSearchParams(searchParams.toString());
+    if (nuevoSort) {
+      params.set('sort', nuevoSort);
+    } else {
+      params.delete('sort');
+    }
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname);
   };
 
   const getCategoriaNombre = (id: number | 'Todas') => {
@@ -114,6 +149,24 @@ function CatalogoContent() {
         ))}
       </div>
 
+      <div className="flex justify-end items-center gap-3 mb-6">
+        <label htmlFor="ordenar-productos" className="text-sm font-medium text-slate-600">
+          Ordenar por:
+        </label>
+        <select
+          id="ordenar-productos"
+          value={sortActivo}
+          onChange={handleSortChange}
+          className="border border-gray-200 rounded-lg px-4 py-2 text-sm text-slate-700 bg-white shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all cursor-pointer"
+        >
+          {SORT_OPTIONS.map((opcion) => (
+            <option key={opcion.value} value={opcion.value}>
+              {opcion.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {cargando ? (
         <p className="text-center text-gray-500 my-16 text-sm">Cargando productos...</p>
       ) : productos.length === 0 ? (
@@ -160,7 +213,6 @@ function CatalogoContent() {
                     e.stopPropagation();
                     addToCart({ id: producto.id, nombre: producto.nombre, precio: producto.precio, stock: producto.stock });
                   }}
-                  disabled={producto.stock === 0}
                   className={`w-full mt-auto py-2 rounded-lg font-semibold text-sm transition-all shadow-sm ${
                     producto.stock === 0
                       ? 'bg-gray-300 text-gray-500 border border-gray-300 cursor-not-allowed'

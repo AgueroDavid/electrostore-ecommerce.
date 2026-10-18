@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
+import { Toaster } from "sonner";
 import "./globals.css";
 
 import { CartProvider } from "@/context/CartContext";
@@ -34,6 +35,8 @@ export default function RootLayout({
               <p>© {new Date().getFullYear()} ElectroStore - Todos los derechos reservados.</p>
               <p className="mt-1">Lo último en tecnología y electrodomésticos para tu hogar.</p>
             </footer>
+
+            <Toaster position="bottom-right" richColors />
 
           </CategoriasProvider>
         </CartProvider>

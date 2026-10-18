@@ -9,21 +9,19 @@ import { formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
 
 export default function ProductoDetalle({ producto }: { producto: Producto }) {
-  const { addToCart, setIsCartOpen } = useCart();
+  const { addToCart } = useCart();
   const imagenes = producto.imagenes ?? [];
   const [indiceActivo, setIndiceActivo] = useState(0);
 
   const handleAgregarCarrito = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (producto.stock === 0) return;
     addToCart({
       id: producto.id,
       nombre: producto.nombre,
       precio: producto.precio,
       stock: producto.stock,
     });
-    setIsCartOpen(true);
   };
 
   return (
@@ -108,10 +106,9 @@ export default function ProductoDetalle({ producto }: { producto: Producto }) {
 
             <button
               onClick={handleAgregarCarrito}
-              disabled={producto.stock === 0}
               className={`w-full py-4 rounded-xl font-bold text-lg transition-all ${
                 producto.stock === 0
-                  ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                  ? 'bg-gray-300 text-gray-500 hover:bg-gray-400 hover:text-white cursor-not-allowed'
                   : 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-lg'
               }`}
             >

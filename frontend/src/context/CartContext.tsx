@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useContext, useState, ReactNode } from 'react';
+import { toast } from 'sonner';
 
 interface CartItem { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
 interface CartContextType {
@@ -19,17 +20,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
 
   const addToCart = (producto: CartItem) => {
+    const stockDisponible = producto.stock ?? 10;
+    const enCarrito = cart.find(p => p.id === producto.id);
+    const cantidadActual = enCarrito?.cantidad ?? 0;
+
+    if (stockDisponible === 0 || cantidadActual + 1 > stockDisponible) {
+      toast.error('No hay suficiente stock disponible');
+      return;
+    }
+
     setCart((prev) => {
       const existe = prev.find(p => p.id === producto.id);
-      const stock = producto.stock ?? 10;
       if (existe) {
-        const nuevaCantidad = (existe.cantidad || 1) + 1;
-        if (nuevaCantidad > stock) return prev;
-        return prev.map(p => p.id === producto.id ? { ...p, cantidad: nuevaCantidad } : p);
+        return prev.map(p => p.id === producto.id ? { ...p, cantidad: (p.cantidad || 1) + 1 } : p);
       }
-      if (stock === 0) return prev;
       return [...prev, { ...producto, cantidad: 1 }];
     });
+
+    toast.success('Producto agregado al carrito');
     setIsCartOpen(true);
   };
 
