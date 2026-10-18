@@ -29,19 +29,12 @@ function CatalogoContent() {
 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [busqueda, setBusqueda] = useState(() => searchParams.get('q') ?? '');
-  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const { addToCart } = useCart();
   const { categorias } = useCategorias();
 
-  // La búsqueda también puede llegar desde la barra del Navbar (?q=...).
-  // Ajuste en render (patrón de React) en vez de setState dentro de un effect.
+  // La búsqueda vive solo en la URL (?q=...) que escribe el Navbar; el catálogo solo la lee.
   const qParam = searchParams.get('q');
-  const [qAplicado, setQAplicado] = useState<string | null>(qParam);
-  if (qParam !== qAplicado) {
-    setQAplicado(qParam);
-    setBusqueda(qParam ?? '');
-  }
+  const q = qParam ? qParam.trim().toLowerCase() : '';
 
   // La categoría activa se deriva de la URL (fuente de verdad navegable)
   const catParam = searchParams.get('categoria_id');
@@ -52,20 +45,13 @@ function CatalogoContent() {
   const sortParam = searchParams.get('sort');
   const sortActivo: SortValue = esSortValue(sortParam) ? sortParam : '';
 
-  // Debounce de la búsqueda (~300ms) para no disparar un fetch por tecla
-  useEffect(() => {
-    const timeout = setTimeout(() => setBusquedaDebounced(busqueda.trim()), 300);
-    return () => clearTimeout(timeout);
-  }, [busqueda]);
-
+  // El filtro por nombre (?q=) se aplica client-side sobre la lista ya cargada;
+  // solo cambian categoría u ordenamiento, así que el fetch no depende de q.
   useEffect(() => {
     let ignore = false;
     const params = new URLSearchParams();
     if (categoriaActiva !== 'Todas') {
       params.append('categoria_id', String(categoriaActiva));
-    }
-    if (busquedaDebounced) {
-      params.append('nombre', busquedaDebounced);
     }
     if (sortActivo) {
       params.append('sort', sortActivo);
@@ -84,7 +70,12 @@ function CatalogoContent() {
     return () => {
       ignore = true;
     };
-  }, [categoriaActiva, busquedaDebounced, sortActivo]);
+  }, [categoriaActiva, sortActivo]);
+
+  // Filtro dinámico por el parámetro q de la URL
+  const productosFiltrados = q
+    ? productos.filter((producto) => producto.nombre.toLowerCase().includes(q))
+    : productos;
 
   const handleCategoriaClick = (categoria: number | 'Todas') => {
     const params = new URLSearchParams(searchParams.toString());
@@ -123,17 +114,7 @@ function CatalogoContent() {
         <p className="text-sm text-gray-500">Encuentra smartphones, línea blanca y pequeños electrodomésticos.</p>
       </div>
 
-      <div className="w-full max-w-xl mx-auto mb-6">
-        <input
-          type="text"
-          placeholder="Buscar productos (ej. Samsung, Notebook...)"
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          className="w-full border border-gray-200 rounded-full px-6 py-3 text-base shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-        />
-      </div>
-
-      <div className="flex flex-wrap justify-center gap-3 mb-8">
+      <div className="flex flex-wrap justify-center gap-3 mb-4">
         <button
           onClick={() => handleCategoriaClick('Todas')}
           className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
@@ -159,7 +140,7 @@ function CatalogoContent() {
         ))}
       </div>
 
-      <div className="flex flex-col md:flex-row md:justify-end items-stretch md:items-center gap-3 mb-6">
+      <div className="flex flex-col md:flex-row md:justify-end items-stretch md:items-center gap-3 mb-8">
         <label htmlFor="ordenar-productos" className="text-sm font-medium text-slate-600 md:text-right">
           Ordenar por:
         </label>
@@ -178,18 +159,18 @@ function CatalogoContent() {
       </div>
 
       {cargando ? (
-        <p className="text-center text-gray-500 my-16 text-sm">Cargando productos...</p>
-      ) : productos.length === 0 ? (
-        <p className="text-center text-gray-500 my-16 text-sm">
-          {busqueda
-            ? `No se encontraron productos que coincidan con "${busqueda}".`
+        <p className="text-center text-gray-500 my-10 text-sm">Cargando productos...</p>
+      ) : productosFiltrados.length === 0 ? (
+        <p className="text-center text-gray-500 my-10 text-sm">
+          {qParam
+            ? `No se encontraron productos que coincidan con "${qParam}".`
             : categoriaActiva !== 'Todas'
             ? `No hay productos en la categoría ${getCategoriaNombre(categoriaActiva)}.`
             : 'No hay productos disponibles.'}
         </p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {productos.map((producto) => (
+          {productosFiltrados.map((producto) => (
             <Link key={producto.id} href={`/productos/${producto.id}`} className="group w-full">
               <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-lg transition-shadow flex flex-col w-full">
 

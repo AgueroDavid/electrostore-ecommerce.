@@ -36,7 +36,7 @@ export default function RootLayout({
               <p className="mt-1">Lo último en tecnología y electrodomésticos para tu hogar.</p>
             </footer>
 
-            <Toaster position="bottom-right" richColors />
+            <Toaster duration={1500} position="bottom-right" richColors />
 
           </CategoriasProvider>
         </CartProvider>

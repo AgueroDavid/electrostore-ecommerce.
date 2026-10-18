@@ -37,7 +37,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return [...prev, { ...producto, cantidad: 1 }];
     });
 
-    toast.success('Producto agregado al carrito');
     setIsCartOpen(true);
   };
 

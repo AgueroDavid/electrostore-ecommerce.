@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
+import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { formatoARS } from '@/lib/format';
 
@@ -409,6 +410,8 @@ export default function CheckoutPage() {
         </div>
 
       </div>
+
+      <CartPanel />
     </div>
   );
 }

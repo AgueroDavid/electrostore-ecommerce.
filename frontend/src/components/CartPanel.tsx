@@ -1,11 +1,13 @@
 'use client';
 import { useCart } from '@/context/CartContext';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { formatoARS } from '@/lib/format';
 
 export default function CartPanel() {
   const { cart, removeFromCart, decreaseQuantity, addToCart, isCartOpen, setIsCartOpen } = useCart();
   const router = useRouter();
+  const pathname = usePathname();
+  const isCheckout = pathname === '/checkout';
 
   if (!isCartOpen) return null;
 
@@ -39,24 +41,32 @@ export default function CartPanel() {
                   <p className="text-blue-600 font-extrabold mt-0.5 text-sm">{formatoARS(item.precio * (item.cantidad || 1))}</p>
                 </div>
                 <div className="flex justify-between items-center mt-1">
-                  <div className="flex items-center border border-gray-200 rounded-md bg-white shadow-sm text-sm">
-                    <button onClick={() => decreaseQuantity(item.id)} className="px-3 py-1 hover:bg-gray-100 rounded-l-md font-bold text-gray-600 transition-colors">-</button>
-                    <span className="px-3 font-bold text-slate-800">{item.cantidad || 1}</span>
-                    <button
-                      onClick={() => addToCart(item)}
-                      disabled={(item.cantidad || 1) >= (item.stock ?? 10)}
-                      className={`px-3 py-1 rounded-r-md font-bold text-gray-600 transition-colors ${
-                        (item.cantidad || 1) >= (item.stock ?? 10)
-                          ? 'opacity-50 cursor-not-allowed'
-                          : 'hover:bg-gray-100'
-                      }`}
-                    >
-                      +
+                  {isCheckout ? (
+                    <span className="text-sm text-gray-600">
+                      Cantidad: <span className="font-bold text-slate-800">{item.cantidad || 1}</span>
+                    </span>
+                  ) : (
+                    <div className="flex items-center border border-gray-200 rounded-md bg-white shadow-sm text-sm">
+                      <button onClick={() => decreaseQuantity(item.id)} className="px-3 py-1 hover:bg-gray-100 rounded-l-md font-bold text-gray-600 transition-colors">-</button>
+                      <span className="px-3 font-bold text-slate-800">{item.cantidad || 1}</span>
+                      <button
+                        onClick={() => addToCart(item)}
+                        disabled={(item.cantidad || 1) >= (item.stock ?? 10)}
+                        className={`px-3 py-1 rounded-r-md font-bold text-gray-600 transition-colors ${
+                          (item.cantidad || 1) >= (item.stock ?? 10)
+                            ? 'opacity-50 cursor-not-allowed'
+                            : 'hover:bg-gray-100'
+                        }`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                  {!isCheckout && (
+                    <button onClick={() => removeFromCart(item.id)} className="text-red-500 hover:text-red-700 p-1.5 transition-colors">
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
-                  </div>
-                  <button onClick={() => removeFromCart(item.id)} className="text-red-500 hover:text-red-700 p-1.5 transition-colors">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                  </button>
+                  )}
                 </div>
               </div>
             ))
@@ -68,13 +78,20 @@ export default function CartPanel() {
             <span className="font-bold text-gray-500 text-base">Total a pagar:</span>
             <span className="font-extrabold text-2xl text-slate-900">{formatoARS(total)}</span>
           </div>
-          <button
-            onClick={confirmarCompra}
-            disabled={cart.length === 0}
-            className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold text-base hover:bg-blue-700 transition-all disabled:bg-gray-300 shadow-sm hover:shadow"
-          >
-            Confirmar compra
-          </button>
+          {!isCheckout && (
+            <button
+              onClick={confirmarCompra}
+              disabled={cart.length === 0}
+              className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold text-base hover:bg-blue-700 transition-all disabled:bg-gray-300 shadow-sm hover:shadow"
+            >
+              Confirmar compra
+            </button>
+          )}
+          {isCheckout && (
+            <p className="text-center text-xs text-gray-400">
+              Modificá tu carrito desde el catálogo
+            </p>
+          )}
         </div>
       </div>
     </div>

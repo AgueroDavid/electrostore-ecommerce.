@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import CartButton from '@/components/CartButton';
 import { useCategorias } from '@/context/CategoriasContext';
 
@@ -42,13 +42,42 @@ export default function Navbar() {
     };
   }, [isOpen, menuMovilAbierto]);
 
-  const handleBuscar = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const termino = busqueda.trim();
-    setIsOpen(false);
-    setMenuMovilAbierto(false);
-    router.push(termino ? `/?q=${encodeURIComponent(termino)}` : '/');
+  // Búsqueda en tiempo real: cada tecla agenda un replace con debounce (300ms).
+  // Se cancela si el usuario navega de ruta mientras el timer está pendiente.
+  const pathname = usePathname();
+  const busquedaTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const ejecutarBusqueda = (valor: string, cerrarMenus = false) => {
+    if (busquedaTimeoutRef.current) {
+      clearTimeout(busquedaTimeoutRef.current);
+      busquedaTimeoutRef.current = null;
+    }
+    const termino = valor.trim();
+    router.replace(termino ? `/?q=${encodeURIComponent(termino)}` : '/');
+    if (cerrarMenus) {
+      setIsOpen(false);
+      setMenuMovilAbierto(false);
+    }
   };
+
+  const handleBusquedaChange = (valor: string) => {
+    setBusqueda(valor);
+    if (busquedaTimeoutRef.current) clearTimeout(busquedaTimeoutRef.current);
+    busquedaTimeoutRef.current = setTimeout(() => ejecutarBusqueda(valor), 300);
+  };
+
+  const handleBusquedaKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      ejecutarBusqueda(busqueda, true);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (busquedaTimeoutRef.current) clearTimeout(busquedaTimeoutRef.current);
+    };
+  }, [pathname]);
 
   const cerrarMenuMovil = () => setMenuMovilAbierto(false);
 
@@ -112,17 +141,19 @@ export default function Navbar() {
           </Link>
         </nav>
 
-        <form onSubmit={handleBuscar} className="hidden md:flex items-center gap-2">
+        <div role="search" className="hidden md:flex items-center gap-2">
           <input
             type="search"
             placeholder="Buscar productos..."
             value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
+            onChange={(e) => handleBusquedaChange(e.target.value)}
+            onKeyDown={handleBusquedaKeyDown}
             aria-label="Buscar productos"
             className="w-52 lg:w-64 bg-slate-800 border border-slate-700 rounded-full px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
           <button
-            type="submit"
+            type="button"
+            onClick={() => ejecutarBusqueda(busqueda, true)}
             className="p-2 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center"
             aria-label="Buscar"
           >
@@ -130,7 +161,7 @@ export default function Navbar() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
             </svg>
           </button>
-        </form>
+        </div>
 
         <div className="flex items-center gap-3">
           <CartButton />
@@ -161,17 +192,19 @@ export default function Navbar() {
                 id="menu-movil"
                 className="absolute left-0 right-0 top-full bg-slate-900 border-t border-slate-700 shadow-lg px-4 py-4 flex flex-col gap-4 md:hidden"
               >
-                <form onSubmit={handleBuscar} className="flex items-center gap-2">
+                <div role="search" className="flex items-center gap-2">
                   <input
                     type="search"
                     placeholder="Buscar productos..."
                     value={busqueda}
-                    onChange={(e) => setBusqueda(e.target.value)}
+                    onChange={(e) => handleBusquedaChange(e.target.value)}
+                    onKeyDown={handleBusquedaKeyDown}
                     aria-label="Buscar productos"
                     className="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-full px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={() => ejecutarBusqueda(busqueda, true)}
                     className="p-2 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center"
                     aria-label="Buscar"
                   >
@@ -179,7 +212,7 @@ export default function Navbar() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
                     </svg>
                   </button>
-                </form>
+                </div>
 
                 <nav className="flex flex-col gap-1 font-medium">
                   <Link href="/" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
