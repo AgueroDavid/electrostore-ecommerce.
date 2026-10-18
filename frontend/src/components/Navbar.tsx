@@ -2,24 +2,36 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import CartButton from '@/components/CartButton';
 import { useCategorias } from '@/context/CategoriasContext';
 
 export default function Navbar() {
   const { categorias } = useCategorias();
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
+  const [busqueda, setBusqueda] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuMovilRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !menuMovilAbierto) return;
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (isOpen && dropdownRef.current && !dropdownRef.current.contains(target)) {
         setIsOpen(false);
+      }
+      if (menuMovilAbierto && menuMovilRef.current && !menuMovilRef.current.contains(target)) {
+        setMenuMovilAbierto(false);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+        setMenuMovilAbierto(false);
+      }
     };
 
     document.addEventListener('mousedown', handleClickOutside);
@@ -28,11 +40,21 @@ export default function Navbar() {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [isOpen]);
+  }, [isOpen, menuMovilAbierto]);
+
+  const handleBuscar = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const termino = busqueda.trim();
+    setIsOpen(false);
+    setMenuMovilAbierto(false);
+    router.push(termino ? `/?q=${encodeURIComponent(termino)}` : '/');
+  };
+
+  const cerrarMenuMovil = () => setMenuMovilAbierto(false);
 
   return (
     <header className="bg-slate-900 text-white shadow-md sticky top-0 z-40">
-      <div className="max-w-[1600px] mx-auto px-4 lg:px-8 h-16 flex items-center justify-between">
+      <div className="max-w-[1600px] mx-auto px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
         <Link href="/" className="text-2xl font-extrabold tracking-tight hover:text-blue-400 transition-colors">
           ElectroStore
         </Link>
@@ -90,8 +112,111 @@ export default function Navbar() {
           </Link>
         </nav>
 
-        <div className="flex items-center">
+        <form onSubmit={handleBuscar} className="hidden md:flex items-center gap-2">
+          <input
+            type="search"
+            placeholder="Buscar productos..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            aria-label="Buscar productos"
+            className="w-52 lg:w-64 bg-slate-800 border border-slate-700 rounded-full px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          />
+          <button
+            type="submit"
+            className="p-2 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center"
+            aria-label="Buscar"
+          >
+            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+            </svg>
+          </button>
+        </form>
+
+        <div className="flex items-center gap-3">
           <CartButton />
+
+          {/* Menú hamburguesa: solo móvil */}
+          <div className="md:hidden" ref={menuMovilRef}>
+            <button
+              type="button"
+              onClick={() => setMenuMovilAbierto((prev) => !prev)}
+              aria-expanded={menuMovilAbierto}
+              aria-controls="menu-movil"
+              aria-label={menuMovilAbierto ? 'Cerrar menú' : 'Abrir menú'}
+              className="p-2 rounded-lg hover:bg-slate-800 transition-colors"
+            >
+              {menuMovilAbierto ? (
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              ) : (
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+              )}
+            </button>
+
+            {menuMovilAbierto && (
+              <div
+                id="menu-movil"
+                className="absolute left-0 right-0 top-full bg-slate-900 border-t border-slate-700 shadow-lg px-4 py-4 flex flex-col gap-4 md:hidden"
+              >
+                <form onSubmit={handleBuscar} className="flex items-center gap-2">
+                  <input
+                    type="search"
+                    placeholder="Buscar productos..."
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    aria-label="Buscar productos"
+                    className="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-full px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                  <button
+                    type="submit"
+                    className="p-2 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center"
+                    aria-label="Buscar"
+                  >
+                    <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+                    </svg>
+                  </button>
+                </form>
+
+                <nav className="flex flex-col gap-1 font-medium">
+                  <Link href="/" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
+                    Catálogo
+                  </Link>
+                  <Link href="/mis-pedidos" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
+                    Mis Pedidos
+                  </Link>
+                  <Link href="#" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
+                    Soporte
+                  </Link>
+                </nav>
+
+                <div className="border-t border-slate-700 pt-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    Categorías
+                  </p>
+                  {categorias.length === 0 ? (
+                    <span className="block py-2 text-sm text-slate-400">Sin categorías</span>
+                  ) : (
+                    <div className="flex flex-col">
+                      {categorias.map((cat) => (
+                        <Link
+                          key={cat.id}
+                          href={`/?categoria_id=${cat.id}`}
+                          onClick={cerrarMenuMovil}
+                          className="py-2 text-sm text-slate-200 hover:text-blue-400 transition-colors"
+                        >
+                          {cat.nombre}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>

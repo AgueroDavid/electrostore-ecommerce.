@@ -23,15 +23,25 @@ const esSortValue = (valor: string | null): valor is SortValue =>
   SORT_OPTIONS.some((op) => op.value === valor);
 
 function CatalogoContent() {
-  const [productos, setProductos] = useState<Producto[]>([]);
-  const [cargando, setCargando] = useState(true);
-  const [busqueda, setBusqueda] = useState('');
-  const [busquedaDebounced, setBusquedaDebounced] = useState('');
-  const { addToCart } = useCart();
-  const { categorias } = useCategorias();
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+
+  const [productos, setProductos] = useState<Producto[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [busqueda, setBusqueda] = useState(() => searchParams.get('q') ?? '');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
+  const { addToCart } = useCart();
+  const { categorias } = useCategorias();
+
+  // La búsqueda también puede llegar desde la barra del Navbar (?q=...).
+  // Ajuste en render (patrón de React) en vez de setState dentro de un effect.
+  const qParam = searchParams.get('q');
+  const [qAplicado, setQAplicado] = useState<string | null>(qParam);
+  if (qParam !== qAplicado) {
+    setQAplicado(qParam);
+    setBusqueda(qParam ?? '');
+  }
 
   // La categoría activa se deriva de la URL (fuente de verdad navegable)
   const catParam = searchParams.get('categoria_id');
@@ -149,15 +159,15 @@ function CatalogoContent() {
         ))}
       </div>
 
-      <div className="flex justify-end items-center gap-3 mb-6">
-        <label htmlFor="ordenar-productos" className="text-sm font-medium text-slate-600">
+      <div className="flex flex-col md:flex-row md:justify-end items-stretch md:items-center gap-3 mb-6">
+        <label htmlFor="ordenar-productos" className="text-sm font-medium text-slate-600 md:text-right">
           Ordenar por:
         </label>
         <select
           id="ordenar-productos"
           value={sortActivo}
           onChange={handleSortChange}
-          className="border border-gray-200 rounded-lg px-4 py-2 text-sm text-slate-700 bg-white shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all cursor-pointer"
+          className="w-full md:w-auto border border-gray-200 rounded-lg px-4 py-2 text-sm text-slate-700 bg-white shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all cursor-pointer"
         >
           {SORT_OPTIONS.map((opcion) => (
             <option key={opcion.value} value={opcion.value}>
@@ -178,7 +188,7 @@ function CatalogoContent() {
             : 'No hay productos disponibles.'}
         </p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
           {productos.map((producto) => (
             <Link key={producto.id} href={`/productos/${producto.id}`} className="group w-full">
               <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-lg transition-shadow flex flex-col w-full">

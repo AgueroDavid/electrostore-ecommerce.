@@ -506,8 +506,8 @@ export default function AdminPanel() {
                   </button>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
                         <th className="py-3 px-4">ID</th>
@@ -599,8 +599,8 @@ export default function AdminPanel() {
                     Ver intentos pendientes ({intentosNoPagados.length})
                   </button>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full min-w-[900px] text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
                         <th className="py-3 px-4">ID</th>

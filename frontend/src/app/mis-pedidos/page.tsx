@@ -79,8 +79,8 @@ export default function MisPedidosPage() {
           </div>
         ) : (
           <div className="bg-white rounded-2xl shadow-lg border border-slate-100 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[820px]">
                 <thead className="bg-slate-50">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Orden</th>

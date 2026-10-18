@@ -36,9 +36,9 @@ export default function ProductoDetalle({ producto }: { producto: Producto }) {
         Volver al catálogo
       </Link>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
+      <div className="flex flex-col md:flex-row gap-8">
         {/* Columna Izquierda: Imagen + Categoría/Nombre/Precio */}
-        <div className="md:col-span-5">
+        <div className="w-full md:w-5/12">
           <div className="w-full max-w-sm mx-auto h-72 bg-gray-50 rounded-2xl p-4 flex items-center justify-center overflow-hidden">
             {imagenes.length > 0 ? (
               <img
@@ -80,7 +80,7 @@ export default function ProductoDetalle({ producto }: { producto: Producto }) {
               {producto.categoria}
             </p>
 
-            <h1 className="text-2xl font-semibold text-gray-900 mt-1">
+            <h1 className="text-2xl md:text-4xl font-semibold text-gray-900 mt-1">
               {producto.nombre}
             </h1>
 
@@ -91,7 +91,7 @@ export default function ProductoDetalle({ producto }: { producto: Producto }) {
         </div>
 
         {/* Columna Derecha: Descripción + Stock + Botón anclado al fondo */}
-        <div className="md:col-span-7 flex flex-col h-full">
+        <div className="w-full md:w-7/12 flex flex-col">
           <div>
             <h2 className="text-lg font-bold text-slate-900 mb-2">Descripción</h2>
             <p className="text-gray-700 whitespace-pre-wrap leading-relaxed">
