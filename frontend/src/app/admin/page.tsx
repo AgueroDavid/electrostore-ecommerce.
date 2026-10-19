@@ -31,10 +31,27 @@ import {
 } from '@/lib/format';
 import type { Categoria, Producto, Orden } from '@/types';
 
-type TabName = 'inventario' | 'categorias' | 'pedidos';
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
 
-const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
-const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
+type TabName = 'dashboard' | 'inventario' | 'categorias' | 'pedidos';
+
+type IngresoPorDia = {
+  fecha: string;
+  total: number;
+};
+
+type TopProducto = {
+  nombre: string;
+  vendidos: number;
+};
 
 const normalizar = (texto: string) =>
   texto
@@ -42,6 +59,9 @@ const normalizar = (texto: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
+
+const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
+const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
 
 function construirMensajeError(res: Response, errorData: { detail?: unknown } | null): string {
   const detalle = errorData?.detail;
@@ -126,6 +146,11 @@ function SortableCategoriaItem({ categoria }: { categoria: Categoria }) {
 
 export default function AdminPanel() {
   const [activeTab, setActiveTab] = useState<TabName>('inventario');
+  const [metricas, setMetricas] = useState<{
+    ingresos_por_dia: IngresoPorDia[];
+    top_productos: TopProducto[];
+  } | null>(null);
+  const [cargandoMetricas, setCargandoMetricas] = useState(true);
 
   // Estados de datos
   const [productos, setProductos] = useState<Producto[]>([]);
@@ -176,23 +201,27 @@ export default function AdminPanel() {
     }
   }, []);
 
-  useEffect(() => {
-    let ignore = false;
-    obtenerDatosPanel()
-      .then(({ productos, categorias, ordenes }) => {
-        if (ignore) return;
-        setProductos(productos);
-        setCategorias(categorias);
-        setOrdenes(ordenes);
-      })
-      .catch((error) => console.error('Error cargando datos del panel:', error))
-      .finally(() => {
-        if (!ignore) setLoading(false);
-      });
-    return () => {
-      ignore = true;
-    };
+  const cargarMetricas = useCallback(async () => {
+    try {
+      setCargandoMetricas(true);
+      const res = await fetch(`${API_URL}/api/metricas`, { credentials: 'include' });
+      if (!res.ok) throw new Error(`Error ${res.status}`);
+      const data = await res.json();
+      setMetricas(data);
+    } catch (error) {
+      console.error('Error cargando métricas:', error);
+      setMetricas(null);
+    } finally {
+      setCargandoMetricas(false);
+    }
   }, []);
+
+  useEffect(() => {
+    (async () => {
+      await cargarDatos();
+      await cargarMetricas();
+    })();
+  }, [cargarDatos, cargarMetricas]);
 
   // Abrir modal para crear
   const abrirModalCrear = () => {
@@ -450,17 +479,17 @@ export default function AdminPanel() {
 
         {/* Pestañas */}
         <div className="flex gap-2 border-b border-slate-200 pb-2">
-          {(['inventario', 'pedidos', 'categorias'] as TabName[]).map((tab) => (
+          {(['inventario', 'pedidos', 'categorias', 'dashboard'] as TabName[]).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-5 py-2.5 rounded-xl font-semibold text-sm capitalize transition-all ${
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors capitalize ${
                 activeTab === tab
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-white text-slate-600 hover:bg-slate-100'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-gray-100'
               }`}
             >
-              {tab}
+              {tab === 'dashboard' ? 'Métricas' : tab === 'inventario' ? 'Inventario' : tab === 'pedidos' ? 'Pedidos' : 'Categorías'}
             </button>
           ))}
         </div>
@@ -471,6 +500,77 @@ export default function AdminPanel() {
           </div>
         ) : (
           <>
+            {/* TAB: DASHBOARD */}
+            {activeTab === 'dashboard' && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                  <h2 className="text-xl font-bold text-slate-900 mb-4">Ingresos por día (últimos 30 días)</h2>
+                  {cargandoMetricas || !metricas ? (
+                    <div className="h-[300px] flex items-center justify-center text-slate-500 text-sm">
+                      Cargando métricas...
+                    </div>
+                  ) : metricas.ingresos_por_dia.length === 0 ? (
+                    <div className="h-[300px] flex items-center justify-center text-slate-500 text-sm">
+                      No hay ventas registradas en los últimos 30 días.
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <AreaChart
+                        data={metricas.ingresos_por_dia}
+                        margin={{
+                          top: 10,
+                          right: 30,
+                          left: 0,
+                          bottom: 0,
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="fecha" tick={{ fontSize: 12 }} stroke="#64748b" />
+                        <YAxis
+                          tick={{ fontSize: 12 }}
+                          stroke="#64748b"
+                          tickFormatter={(value) => formatoARS(Number(value) || 0)}
+                        />
+                        <Tooltip
+                          formatter={(value: unknown) => [formatoARS(Number(value) || 0), 'Ingresos']}
+                          labelStyle={{ color: '#0f172a' }}
+                          contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }}
+                        />
+                        <Area type="monotone" dataKey="total" stroke="#2563eb" fill="#3b82f6" fillOpacity={0.2} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                  <h2 className="text-xl font-bold text-slate-900 mb-4">Top 3 Productos más vendidos</h2>
+                  {cargandoMetricas || !metricas ? (
+                    <div className="py-8 text-center text-slate-500 text-sm">Cargando ranking...</div>
+                  ) : metricas.top_productos.length === 0 ? (
+                    <div className="py-8 text-center text-slate-500 text-sm">No hay productos vendidos en los últimos 30 días.</div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {metricas.top_productos.map((prod, index) => (
+                        <div
+                          key={prod.nombre}
+                          className="bg-gradient-to-br from-slate-50 to-white border border-slate-200 rounded-xl p-4 hover:shadow-md transition-shadow"
+                        >
+                          <div className="flex items-center gap-3 mb-2">
+                            <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-sm flex items-center justify-center">
+                              {index + 1}
+                            </div>
+                            <h3 className="font-semibold text-slate-900 text-sm line-clamp-2">{prod.nombre}</h3>
+                          </div>
+                          <p className="text-2xl font-extrabold text-blue-600">{prod.vendidos}</p>
+                          <p className="text-xs text-slate-500">unidades vendidas</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* TAB: INVENTARIO */}
             {activeTab === 'inventario' && (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
 import CartPanel from '@/components/CartPanel';
@@ -41,9 +41,49 @@ export default function CheckoutPage() {
   const [piso, setPiso] = useState('');
   const [referencia, setReferencia] = useState('');
 
+  const [costoEnvio, setCostoEnvio] = useState<number>(0);
+  const [calculandoEnvio, setCalculandoEnvio] = useState(false);
+
+  // Cálculo dinámico del envío por CP con debounce (300ms): solo con envío a
+  // domicilio y CP de exactamente 4 dígitos. Los setStates van dentro del
+  // callback (nunca síncronos en el cuerpo del effect).
+  useEffect(() => {
+    const cp = codigoPostal.trim();
+    const habilitado = tipoEnvio === 'envio_domicilio' && cp.length === 4;
+    let cancelado = false;
+
+    const timeout = setTimeout(() => {
+      if (!habilitado) {
+        setCostoEnvio(0);
+        setCalculandoEnvio(false);
+        return;
+      }
+      setCalculandoEnvio(true);
+      fetch(`${API_URL}/api/envios/calcular?cp=${encodeURIComponent(cp)}`)
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Error calculando el envío'))))
+        .then((data: { costo: number; zona: string }) => {
+          if (cancelado) return;
+          setCostoEnvio(data.costo);
+          setCalculandoEnvio(false);
+        })
+        .catch((error) => {
+          console.error('Error al calcular el envío:', error);
+          if (!cancelado) {
+            setCostoEnvio(0);
+            setCalculandoEnvio(false);
+          }
+        });
+    }, 300);
+
+    return () => {
+      cancelado = true;
+      clearTimeout(timeout);
+    };
+  }, [codigoPostal, tipoEnvio]);
+
   const subtotal = cart.reduce((acc, item) => acc + (item.precio * (item.cantidad || 1)), 0);
-  const costoEnvio = 5800;
-  const totalFinal = subtotal + (envioConfirmado && tipoEnvio === 'envio_domicilio' ? costoEnvio : 0);
+  const costoEnvioAplicado = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
+  const totalFinal = subtotal + costoEnvioAplicado;
 
   const confirmarEnvio = (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,6 +189,11 @@ export default function CheckoutPage() {
       if (tipoEnvio === 'envio_domicilio') {
         if (!provincia.trim() || !localidad.trim() || !calle.trim() || !numero.trim() || !codigoPostal.trim()) {
           alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
+          setProcesando(false);
+          return;
+        }
+        if (codigoPostal.trim().length !== 4 || calculandoEnvio || costoEnvio === 0) {
+          alert('Ingresa un código postal de 4 dígitos para calcular el costo de envío');
           setProcesando(false);
           return;
         }
@@ -275,7 +320,7 @@ export default function CheckoutPage() {
                   />
                   <div>
                     <span className="font-medium text-slate-800">Envío a domicilio</span>
-                    <p className="text-xs text-gray-500 mt-0.5">Costo: {formatoARS(costoEnvio)}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">Costo calculado según tu código postal</p>
                   </div>
                 </label>
               </div>
@@ -342,7 +387,7 @@ export default function CheckoutPage() {
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <input type="text" placeholder="Código Postal" value={codigoPostal} onChange={(e) => {setCodigoPostal(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} required={tipoEnvio === 'envio_domicilio'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
+                <input type="text" placeholder="Código Postal" value={codigoPostal} onChange={(e) => {setCodigoPostal(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} required={tipoEnvio === 'envio_domicilio'} maxLength={4} inputMode="numeric" className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
                 <input type="text" placeholder="Indicaciones (Opcional)" value={referencia} onChange={(e) => {setReferencia(e.target.value); setEnvioConfirmado(false);}} disabled={tipoEnvio === 'retiro_local'} className={`${inputClass} disabled:opacity-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed`} />
               </div>
             </div>
@@ -379,12 +424,14 @@ export default function CheckoutPage() {
               </div>
               <div className="flex justify-between text-gray-600">
                 <span>Envío ({tipoEnvio === 'retiro_local' ? 'Retiro en local' : 'Envío a domicilio'})</span>
-                {envioConfirmado && tipoEnvio === 'envio_domicilio' ? (
+                {tipoEnvio === 'retiro_local' ? (
+                  <span className="text-gray-400 text-xs">Sin costo</span>
+                ) : calculandoEnvio ? (
+                  <span className="text-gray-400 text-xs">Calculando...</span>
+                ) : costoEnvio > 0 ? (
                   <span className="text-blue-600 font-bold">+ {formatoARS(costoEnvio)}</span>
                 ) : (
-                  <span className="text-gray-400 text-xs">
-                    {tipoEnvio === 'retiro_local' ? 'Sin costo' : 'A calcular'}
-                  </span>
+                  <span className="text-gray-400 text-xs">Ingresa tu CP</span>
                 )}
               </div>
               <div className="flex justify-between font-extrabold text-xl pt-3 mt-3 border-t border-gray-200 text-slate-900">

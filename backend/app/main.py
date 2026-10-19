@@ -3,22 +3,24 @@ import json
 import shutil
 import uuid
 import logging
-from datetime import datetime
-from decimal import Decimal
-from io import BytesIO
-
 import mercadopago
-from fastapi import FastAPI, Depends, HTTPException, status, Form, File, UploadFile, BackgroundTasks, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from fastapi.staticfiles import StaticFiles
-from fpdf import FPDF
-from pydantic import BaseModel, Field, SecretStr
+from io import BytesIO
+from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import List
-from dotenv import load_dotenv
-from fastapi_mail import FastMail, MessageSchema, ConnectionConfig, MessageType
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, Text
+from dotenv import load_dotenv
+from fpdf import FPDF
+
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import StreamingResponse
+
+from pydantic import BaseModel, Field, SecretStr
+from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
+
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
 from app.db.session import Base, engine, get_db
@@ -738,6 +740,17 @@ def _eliminar_orden_huerfana(db: Session, orden_id: int) -> None:
         print(f"⚠️ No se pudo eliminar la orden huérfana {orden_id}:", exc)
 
 
+# Tarifas de envío dinámicas por prefijo de Código Postal argentino
+@app.get("/api/envios/calcular")
+def calcular_costo_envio(cp: str):
+    cp = cp.strip()
+    if cp.startswith(("40", "41")):
+        return {"costo": 2500, "zona": "Local / Provincial"}
+    if cp.startswith(("1", "2")) or cp.startswith(("42", "43", "44", "45", "46")):
+        return {"costo": 5500, "zona": "Buenos Aires, Centro y NOA"}
+    return {"costo": 8000, "zona": "Resto del país"}
+
+
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
 def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
     ids = {item.producto_id for item in payload.items}
@@ -1080,7 +1093,7 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
     partes_ciudad = [p for p in (localidad, provincia) if p]
     ciudad_linea = ", ".join(partes_ciudad)
     if cp:
-        ciudad_linea = f"{ciudad_linea} - CP {cp}" if ciudad_linea else f"CP {cp}"
+        ciudad_linea = f"{ciudad_linea} CP {cp}" if ciudad_linea else f"CP {cp}"
 
     observaciones = str(dir_data.get("indicaciones") or "").strip() or "Sin observaciones."
 
@@ -1144,3 +1157,70 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="etiqueta_envio_orden_{orden_id}.pdf"'},
     )
+
+
+# ============================================
+# DASHBOARD - MÉTRICAS
+# ============================================
+@app.get("/api/metricas")
+def obtener_metricas(db: Session = Depends(get_db)):
+    estados_incluidos = ("pagado", "en camino", "entregado")
+    
+    fecha_limite = datetime.utcnow() - timedelta(days=30)
+    
+    # Ingresos por día (últimos 30 días) - solo órdenes pagadas/en camino/entregadas
+    query_ingresos = (
+        select(
+            func.date(Orden.fecha_creacion).label("fecha"),
+            func.coalesce(func.sum(Orden.total), 0).label("total")
+        )
+        .where(Orden.estado.in_(estados_incluidos))
+        .where(Orden.fecha_creacion >= fecha_limite)
+        .group_by(func.date(Orden.fecha_creacion))
+        .order_by(func.date(Orden.fecha_creacion).asc())
+    )
+    
+    resultados_ingresos = db.execute(query_ingresos).all()
+    
+    ingresos_por_dia = []
+    for row in resultados_ingresos:
+        fecha_obj = row.fecha
+        if fecha_obj:
+            if isinstance(fecha_obj, datetime):
+                fecha_str = fecha_obj.strftime("%d/%m")
+            else:
+                fecha_str = fecha_obj.strftime("%d/%m")
+        else:
+            fecha_str = ""
+        ingresos_por_dia.append({
+            "fecha": fecha_str,
+            "total": float(row.total) if row.total is not None else 0
+        })
+    
+    # Top 3 productos más vendidos
+    query_top = (
+        select(
+            Producto.nombre.label("nombre"),
+            func.coalesce(func.sum(ItemOrden.cantidad), 0).label("vendidos")
+        )
+        .join(ItemOrden, ItemOrden.producto_id == Producto.id)
+        .join(Orden, Orden.id == ItemOrden.orden_id)
+        .where(Orden.estado.in_(estados_incluidos))
+        .group_by(Producto.id, Producto.nombre)
+        .order_by(desc(func.sum(ItemOrden.cantidad)), Producto.nombre.asc())
+        .limit(3)
+    )
+    
+    resultados_top = db.execute(query_top).all()
+    
+    top_productos = []
+    for row in resultados_top:
+        top_productos.append({
+            "nombre": row.nombre,
+            "vendidos": int(row.vendidos) if row.vendidos is not None else 0
+        })
+    
+    return {
+        "ingresos_por_dia": ingresos_por_dia,
+        "top_productos": top_productos
+    }
