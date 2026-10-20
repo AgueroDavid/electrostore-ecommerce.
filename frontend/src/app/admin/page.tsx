@@ -29,7 +29,7 @@ import {
   getEstadoLabel,
   getStockBadgeClass,
 } from '@/lib/format';
-import type { Categoria, Producto, Orden } from '@/types';
+import type { Categoria, Producto, Orden, ImagenProducto } from '@/types';
 
 import {
   AreaChart,
@@ -171,7 +171,8 @@ export default function AdminPanel() {
   const [stock, setStock] = useState('');
   const [categoriaId, setCategoriaId] = useState<string>('');
   const [descripcion, setDescripcion] = useState('');
-  const [imagenes, setImagenes] = useState<File[]>([]);
+  const [currentImages, setCurrentImages] = useState<ImagenProducto[]>([]);
+  const [imagenes, setImagenes] = useState<{ file: File; previewUrl: string }[]>([]);
   const [guardando, setGuardando] = useState(false);
 
   // Categoría nueva
@@ -232,6 +233,7 @@ export default function AdminPanel() {
     setCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '');
     setDescripcion('');
     setImagenes([]);
+    setCurrentImages([]);
     setModalAbierto(true);
   };
 
@@ -244,11 +246,39 @@ export default function AdminPanel() {
     setCategoriaId(producto.categoria_id ? String(producto.categoria_id) : '');
     setDescripcion(producto.descripcion ?? '');
     setImagenes([]);
+    setCurrentImages([...(producto.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
     setModalAbierto(true);
   };
 
   const handleImagenesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setImagenes(e.target.files ? Array.from(e.target.files) : []);
+    const nuevas = e.target.files ? Array.from(e.target.files) : [];
+    setImagenes((prev) => [
+      ...prev,
+      ...nuevas.map((file) => ({ file, previewUrl: URL.createObjectURL(file) })),
+    ]);
+    e.target.value = '';
+  };
+
+  const removeCurrentImage = (id: number) => {
+    setCurrentImages((prev) => prev.filter((img) => img.id !== id));
+  };
+
+  const moveCurrentImage = (index: number, direction: -1 | 1) => {
+    setCurrentImages((prev) => {
+      const destino = index + direction;
+      if (destino < 0 || destino >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[destino]] = [next[destino], next[index]];
+      return next;
+    });
+  };
+
+  const removeNewImage = (index: number) => {
+    setImagenes((prev) => {
+      const objetivo = prev[index];
+      if (objetivo) URL.revokeObjectURL(objetivo.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
   // Guardar Producto (POST si es nuevo, PUT si es edición)
@@ -267,9 +297,10 @@ export default function AdminPanel() {
       formData.append('stock', String(Number(stock)));
       if (categoriaId) formData.append('categoria_id', categoriaId);
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
-      imagenes.forEach((imagen) => formData.append('images', imagen));
+      imagenes.forEach((imagen) => formData.append('images', imagen.file));
 
       if (editandoProducto) {
+        formData.append('imagenes_existentes', JSON.stringify(currentImages.map((img) => img.id)));
         const res = await fetch(`${API_URL}/api/admin/productos/${editandoProducto.id}`, {
           method: 'PUT',
           body: formData,
@@ -852,112 +883,208 @@ export default function AdminPanel() {
         isOpen={modalAbierto}
         onClose={() => setModalAbierto(false)}
         title={editandoProducto ? `Editar: ${editandoProducto.nombre}` : 'Nuevo Producto'}
+        maxWidth="w-11/12 max-w-5xl"
+        bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden"
       >
-        <form onSubmit={handleGuardarProducto} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Nombre</label>
-            <input
-              type="text"
-              required
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
+        <form
+          id="producto-form"
+          onSubmit={handleGuardarProducto}
+          className="grid flex-1 min-h-0 grid-cols-1 gap-8 overflow-y-auto p-6 lg:grid-cols-2"
+        >
+          <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Precio</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Nombre</label>
               <input
-                type="number"
-                step="0.01"
+                type="text"
                 required
-                value={precio}
-                onChange={(e) => setPrecio(e.target.value)}
+                value={nombre}
+                onChange={(e) => setNombre(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Precio</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={precio}
+                  onChange={(e) => setPrecio(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Stock</label>
+                <input
+                  type="number"
+                  required
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Stock</label>
-              <input
-                type="number"
-                required
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
+              <label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label>
+              <select
+                value={categoriaId}
+                onChange={(e) => setCategoriaId(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Seleccionar categoría...</option>
+                {categorias.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                Descripción del Producto
+              </label>
+              <textarea
+                rows={4}
+                value={descripcion}
+                onChange={(e) => setDescripcion(e.target.value)}
+                placeholder="Detalles técnicos, características, materiales..."
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label>
-            <select
-              value={categoriaId}
-              onChange={(e) => setCategoriaId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Seleccionar categoría...</option>
-              {categorias.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre}
-                </option>
-              ))}
-            </select>
-          </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                Imágenes del Producto
+              </label>
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
-              Descripción del Producto
-            </label>
-            <textarea
-              rows={4}
-              value={descripcion}
-              onChange={(e) => setDescripcion(e.target.value)}
-              placeholder="Detalles técnicos, características, materiales..."
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+              {editandoProducto && (
+                <div className="mb-3">
+                  <p className="text-xs font-medium text-slate-500 mb-2">
+                    Imágenes actuales ({currentImages.length})
+                  </p>
+                  {currentImages.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-xs text-slate-400 text-center">
+                      No hay imágenes. Agregá nuevas abajo.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {currentImages.map((img, index) => (
+                        <div
+                          key={img.id}
+                          className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-50"
+                        >
+                          <img
+                            src={`${API_URL}${img.url}`}
+                            alt={`Imagen ${index + 1}`}
+                            className="h-24 w-full object-cover"
+                          />
+                          <div className="absolute top-1 left-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            {index + 1}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeCurrentImage(img.id)}
+                            aria-label={`Eliminar imagen ${index + 1}`}
+                            className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-red-700"
+                          >
+                            ✕
+                          </button>
+                          <div className="absolute inset-x-0 bottom-0 flex justify-center gap-1 bg-black/60 py-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => moveCurrentImage(index, -1)}
+                              disabled={index === 0}
+                              aria-label="Mover imagen hacia arriba"
+                              className="flex h-6 w-6 items-center justify-center rounded bg-white/15 text-xs font-bold text-white transition hover:bg-white/30 disabled:cursor-not-allowed disabled:opacity-30"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveCurrentImage(index, 1)}
+                              disabled={index === currentImages.length - 1}
+                              aria-label="Mover imagen hacia abajo"
+                              className="flex h-6 w-6 items-center justify-center rounded bg-white/15 text-xs font-bold text-white transition hover:bg-white/30 disabled:cursor-not-allowed disabled:opacity-30"
+                            >
+                              ↓
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
-              {editandoProducto ? 'Imágenes (reemplazan las actuales)' : 'Imágenes del Producto'}
-            </label>
-            <input
-              type="file"
-              multiple
-              accept="image/*"
-              onChange={handleImagenesChange}
-              className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-            />
-            {imagenes.length > 0 && (
-              <p className="mt-1 text-xs text-slate-500">
-                {imagenes.length} imagen(es) seleccionada(s)
+              <p className="text-xs font-medium text-slate-500 mb-1">
+                {editandoProducto ? 'Agregar nuevas imágenes' : 'Seleccioná las imágenes'}
               </p>
-            )}
-            {editandoProducto && imagenes.length === 0 && (
-              <p className="mt-1 text-xs text-slate-400">
-                Si no seleccionás imágenes, se mantienen las actuales.
-              </p>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setModalAbierto(false)}
-              className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={guardando}
-              className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-50"
-            >
-              {guardando ? 'Guardando...' : 'Guardar Cambios'}
-            </button>
+              <input
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleImagenesChange}
+                className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+              />
+              {imagenes.length > 0 && (
+                <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {imagenes.map((nueva, index) => (
+                    <div
+                      key={nueva.previewUrl}
+                      className="relative group rounded-xl overflow-hidden border border-blue-200 bg-blue-50"
+                    >
+                      <img
+                        src={nueva.previewUrl}
+                        alt={nueva.file.name}
+                        className="h-24 w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 left-1 rounded bg-blue-600/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        Nueva
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeNewImage(index)}
+                        aria-label={`Quitar imagen nueva ${index + 1}`}
+                        className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-red-700"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {editandoProducto && imagenes.length === 0 && currentImages.length > 0 && (
+                <p className="mt-1 text-xs text-slate-400">
+                  Las imágenes que no quites se conservan con el orden mostrado.
+                </p>
+              )}
+            </div>
           </div>
         </form>
+
+        <div className="flex shrink-0 justify-end gap-3 border-t border-slate-100 bg-white p-4">
+          <button
+            type="button"
+            onClick={() => setModalAbierto(false)}
+            className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={guardando}
+            form="producto-form"
+            className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-50"
+          >
+            {guardando ? 'Guardando...' : 'Guardar Cambios'}
+          </button>
+        </div>
       </Modal>
 
       {/* MODAL DETALLE DE ORDEN */}

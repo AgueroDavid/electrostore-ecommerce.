@@ -240,6 +240,55 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
     await fm.send_message(message)
 
 
+async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
+    """
+    Envía correo de alerta crítica cuando el stock llega exactamente a 0.
+    """
+    if not ALERT_EMAIL_RECEIVER:
+        return
+
+    contenido_html = f"""
+            <div style="background: #111827; border: 2px solid #000000; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
+                <p style="margin: 0; color: #f87171; font-size: 16px; font-weight: 700; text-align: center;">
+                    🛑 ¡PRODUCTO TOTALMENTE AGOTADO! 🛑
+                </p>
+                <p style="margin: 8px 0 0 0; color: #d1d5db; font-size: 14px; text-align: center;">
+                    El stock ha llegado a cero. El sistema ha desactivado el producto automáticamente para prevenir sobreventas.
+                </p>
+            </div>
+
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
+                <thead>
+                    <tr style="background: #f9fafb;">
+                        <th style="padding: 12px; text-align: left; color: #6b7280; font-size: 12px; text-transform: uppercase; border-bottom: 2px solid #e5e7eb;">Producto</th>
+                        <th style="padding: 12px; text-align: center; color: #6b7280; font-size: 12px; text-transform: uppercase; border-bottom: 2px solid #e5e7eb;">ID</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr style="background: #fef2f2; border: 1px solid #fca5a5;">
+                        <td style="padding: 12px; font-weight: 600; color: #991b1b;">{producto_nombre}</td>
+                        <td style="padding: 12px; text-align: center; font-family: monospace; color: #991b1b; font-weight: bold;">#{producto_id}</td>
+                    </tr>
+                </tbody>
+            </table>
+    """
+
+    mensaje_html = _render_email_html(
+        "🛑 Producto Agotado",
+        "#000000 0%, #374151 100%",
+        contenido_html,
+        "ElectroStore - Sistema de Seguridad y Alertas",
+    )
+
+    message = MessageSchema(
+        subject=f"🛑 AGOTADO: {producto_nombre} (ID: {producto_id}) - ElectroStore",
+        recipients=[ALERT_EMAIL_RECEIVER],  # type: ignore
+        body=mensaje_html,
+        subtype=MessageType.html
+    )
+    await fm.send_message(message)
+
+
 # ---------------------------------------------------------------------------
 # Modelos
 # ---------------------------------------------------------------------------
@@ -690,18 +739,6 @@ def crear_producto(
     return nuevo_producto
 
 
-@app.delete("/api/productos/{producto_id}", response_model=ProductoOut)
-@app.delete("/api/admin/productos/{producto_id}", response_model=ProductoOut)
-def desactivar_producto(producto_id: int, db: Session = Depends(get_db)):
-    producto = db.get(Producto, producto_id)
-    if not producto:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    producto.activo = False
-    db.commit()
-    db.refresh(producto)
-    return producto
-
-
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
 def actualizar_producto(
@@ -711,6 +748,7 @@ def actualizar_producto(
     stock: int | None = Form(None),
     categoria_id: int | None = Form(None),
     descripcion: str | None = Form(None),
+    imagenes_existentes: str = Form("[]"), # JSON array con IDs de imágenes a conservar, en orden
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ):
@@ -718,21 +756,55 @@ def actualizar_producto(
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    if nombre is not None:
-        producto.nombre = nombre
-    if precio is not None:
-        producto.precio = Decimal(str(precio))
-    if stock is not None:
-        producto.stock = stock
-    if categoria_id is not None:
-        producto.categoria_id = categoria_id
-    if descripcion is not None:
-        producto.descripcion = descripcion
+    if nombre is not None: producto.nombre = nombre
+    if precio is not None: producto.precio = Decimal(str(precio))
+    if stock is not None: producto.stock = stock
+    if categoria_id is not None: producto.categoria_id = categoria_id
+    if descripcion is not None: producto.descripcion = descripcion
 
+    # Procesar imágenes existentes
+    try:
+        ids_mantener = json.loads(imagenes_existentes)
+    except Exception:
+        # Fallback de seguridad: si no se envía el JSON correctamente, conservamos todo
+        ids_mantener = [img.id for img in producto.imagenes]
+
+    # Eliminar las imágenes que el usuario quitó y reordenar las que dejó
+    imagenes_actuales = list(producto.imagenes)
+    for img in imagenes_actuales:
+        if img.id not in ids_mantener:
+            ruta = os.path.join(STATIC_DIR, img.url.replace("/static/", ""))
+            existia = os.path.exists(ruta)
+            if existia:
+                os.remove(ruta)
+            logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, ruta)
+            db.delete(img)
+        else:
+            # Actualiza el orden basándose en la posición del ID en el array JSON
+            img.orden = ids_mantener.index(img.id)
+
+    db.flush()
+
+    # Guardar las NUEVAS imágenes a continuación de las existentes
+    orden_base = len(ids_mantener)
     if any(imagen.filename for imagen in images):
-        _eliminar_imagenes_producto(producto, db)
-        db.flush()
-        _guardar_imagenes_producto(producto, images, db)
+        for idx, imagen in enumerate(images):
+            if not imagen.filename:
+                continue
+            ext = os.path.splitext(imagen.filename)[1].lower()
+            if ext not in ALLOWED_IMAGE_EXTS:
+                continue
+            nombre_archivo = f"{uuid.uuid4().hex}{ext}"
+            destino = os.path.join(IMAGES_DIR, nombre_archivo)
+            with open(destino, "wb") as buffer:
+                shutil.copyfileobj(imagen.file, buffer)
+            db.add(
+                ProductoImagen(
+                    producto_id=producto.id,
+                    url=f"/static/images/{nombre_archivo}",
+                    orden=orden_base + idx,
+                )
+            )
 
     db.commit()
     db.refresh(producto)
@@ -799,6 +871,11 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
     items_para_guardar = []
     for item in payload.items:
         producto = productos_por_id[item.producto_id]
+        if producto.stock < item.cantidad:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Lo sentimos, el producto '{producto.nombre}' se acaba de agotar o no tiene stock suficiente."
+            )
         precio = Decimal(producto.precio)
         total += precio * item.cantidad
         items_para_guardar.append(ItemOrden(producto_id=producto.id, cantidad=item.cantidad, precio_unitario=precio))
@@ -976,7 +1053,16 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                     if producto:
                         producto.stock = max(0, producto.stock - item.cantidad)
 
-                        if producto.stock <= LOW_STOCK_THRESHOLD:
+                        if producto.stock == 0:
+
+                            background_tasks.add_task(
+                                enviar_alerta_stock_agotado,
+                                producto.id,
+                                producto.nombre
+                            )
+                            print(f"🚨 PRODUCTO AGOTADO Y DESACTIVADO: {producto.nombre} (ID: {producto.id})")
+
+                        elif producto.stock <= LOW_STOCK_THRESHOLD:
                             background_tasks.add_task(
                                 enviar_alerta_stock_bajo,
                                 producto.id,
