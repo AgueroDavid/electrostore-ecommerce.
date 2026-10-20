@@ -187,7 +187,13 @@ export default function CheckoutPage() {
       
       // Validación para envío a domicilio
       if (tipoEnvio === 'envio_domicilio') {
-        if (!provincia.trim() || !localidad.trim() || !calle.trim() || !numero.trim() || !codigoPostal.trim()) {
+        if (
+          !provincia.trim() ||
+          !(localidad.trim() || localidadInput.trim()) ||
+          !calle.trim() ||
+          !numero.trim() ||
+          !codigoPostal.trim()
+        ) {
           alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
           setProcesando(false);
           return;
@@ -348,12 +354,13 @@ export default function CheckoutPage() {
                     type="text"
                     placeholder="Localidad / Ciudad"
                     value={localidadInput}
-                    onChange={(e) => {
-                      const valor = e.target.value;
-                      setLocalidadInput(valor);
-                      setEnvioConfirmado(false);
-                      buscarLocalidades(valor);
-                    }}
+                     onChange={(e) => {
+                       const valor = e.target.value;
+                       setLocalidadInput(valor);
+                       setLocalidad(valor); // Limpiar localidad guardada si edita manualmente
+                       setEnvioConfirmado(false);
+                       buscarLocalidades(valor);
+                     }}
                     onFocus={() => {
                       if (sugerenciasLocalidades.length > 0) setMostrarSugerencias(true);
                     }}

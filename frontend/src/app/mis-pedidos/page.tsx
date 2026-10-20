@@ -120,9 +120,27 @@ export default function MisPedidosPage() {
                         </span>
                       </td>
                       <td className="px-6 py-4 align-middle text-center">
-                        <div className="flex justify-center w-full">
-                          <OrderStepper estadoPago={orden.estado} estadoEnvio={orden.estado_envio} />
-                        </div>
+                        {orden.tipo_envio === 'retiro_local' ? (
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              🛒 Retira en el local
+                            </span>
+                            {orden.estado_envio === 'Listo para Retiro' && (
+                              <span className="text-[11px] font-semibold text-emerald-600">
+                                ✓ Listo para retirar
+                              </span>
+                            )}
+                            {orden.estado_envio === 'Entregado' && (
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                ✓ Entregado
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex justify-center w-full">
+                            <OrderStepper estadoPago={orden.estado} estadoEnvio={orden.estado_envio} />
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-center">
                         {ESTADOS_PAGADOS.includes(orden.estado) && (

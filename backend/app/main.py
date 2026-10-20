@@ -15,7 +15,7 @@ from fpdf import FPDF
 from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, RedirectResponse
 
 from pydantic import BaseModel, Field, SecretStr
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
@@ -26,10 +26,12 @@ from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedl
 from app.db.session import Base, engine, get_db
 
 # Carga variables
-load_dotenv() 
+load_dotenv()
 
 mp_access_token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
 mp_sdk = mercadopago.SDK(mp_access_token)
+
+NGROK_PUBLIC_URL = "https://yelp-onset-endurance.ngrok-free.dev"
 
 # Configuración de email desde variables de entorno
 EMAIL_SENDER = os.getenv("SMTP_USERNAME", "")
@@ -52,6 +54,7 @@ conf = ConnectionConfig(
     VALIDATE_CERTS=True
 )
 fm = FastMail(conf)
+
 
 def _render_email_html(titulo: str, gradiente: str, contenido_html: str, pie: str) -> str:
     return f"""
@@ -236,6 +239,7 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
     )
     await fm.send_message(message)
 
+
 # ---------------------------------------------------------------------------
 # Modelos
 # ---------------------------------------------------------------------------
@@ -279,6 +283,7 @@ class ProductoImagen(Base):
     orden: Mapped[int] = mapped_column(Integer, default=0)
     producto: Mapped["Producto"] = relationship(back_populates="imagenes")
 
+
 class Usuario(Base):
     __tablename__ = "usuarios"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -303,6 +308,7 @@ class Orden(Base):
     cliente: Mapped["Usuario"] = relationship(back_populates="ordenes")
     items: Mapped[list["ItemOrden"]] = relationship(back_populates="orden", cascade="all, delete-orphan")
 
+
 class ItemOrden(Base):
     __tablename__ = "items_orden"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -313,7 +319,9 @@ class ItemOrden(Base):
     orden: Mapped["Orden"] = relationship(back_populates="items")
     producto: Mapped["Producto"] = relationship(back_populates="items_orden")
 
+
 Base.metadata.create_all(bind=engine)
+
 
 # ---------------------------------------------------------------------------
 # Esquemas
@@ -322,6 +330,7 @@ class ItemOrdenCreate(BaseModel):
     producto_id: int = Field(gt=0)
     cantidad: int = Field(gt=0)
     precio_unitario: float | None = None
+
 
 class OrdenCreate(BaseModel):
     total: float | None = None
@@ -335,6 +344,7 @@ class OrdenCreate(BaseModel):
     cliente_apellido: str | None = None
     cliente_email: str | None = None
     cliente_telefono: str | None = None
+
 
 class UsuarioOut(BaseModel):
     id: int
@@ -350,6 +360,7 @@ class ImagenOut(BaseModel):
     orden: int = 0
     model_config = {"from_attributes": True}
 
+
 class ProductoOut(BaseModel):
     id: int
     nombre: str
@@ -362,12 +373,14 @@ class ProductoOut(BaseModel):
     imagenes: list[ImagenOut] = []
     model_config = {"from_attributes": True}
 
+
 class ItemOrdenOut(BaseModel):
     producto_id: int
     cantidad: int
     precio_unitario: float
     producto: ProductoOut | None = None
-    model_config = {"from_attributes": True} 
+    model_config = {"from_attributes": True}
+
 
 class OrdenOut(BaseModel):
     id: int
@@ -382,11 +395,13 @@ class OrdenOut(BaseModel):
     cliente: UsuarioOut | None = None
     model_config = {"from_attributes": True}
 
+
 class CategoriaOut(BaseModel):
     id: int
     nombre: str
     orden: int
     model_config = {"from_attributes": True}
+
 
 # ---------------------------------------------------------------------------
 # App
@@ -416,9 +431,11 @@ logger.info("STATIC_DIR=%s (existe=%s)", STATIC_DIR, os.path.isdir(STATIC_DIR))
 logger.info("IMAGES_DIR=%s (existe=%s)", IMAGES_DIR, os.path.isdir(IMAGES_DIR))
 logger.info("Estáticos montados en /static -> %s", STATIC_DIR)
 
+
 @app.get("/")
 def root():
     return {"estado": "Servidor backend de e-commerce funcionando correctamente"}
+
 
 @app.get("/api/ordenes", response_model=list[OrdenOut])
 def listar_ordenes(db: Session = Depends(get_db)):
@@ -426,6 +443,7 @@ def listar_ordenes(db: Session = Depends(get_db)):
         joinedload(Orden.cliente),
         joinedload(Orden.items).joinedload(ItemOrden.producto)
     ).order_by(Orden.fecha_creacion.desc())).unique().all()
+
 
 class EstadoOrdenUpdate(BaseModel):
     estado: str
@@ -455,7 +473,6 @@ def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Sessi
     orden.estado = payload.estado
     db.commit()
 
-    # Recargar tras el commit (expire_on_commit) en una sola consulta con relaciones
     orden = db.scalars(
         select(Orden)
         .options(
@@ -495,12 +512,15 @@ def eliminar_orden(orden_id: int, db: Session = Depends(get_db)):
     db.delete(orden)
     db.commit()
 
+
 @app.get("/api/categorias", response_model=list[CategoriaOut])
 def listar_categorias(db: Session = Depends(get_db)):
     return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
 
+
 class CategoriaCreate(BaseModel):
     nombre: str = Field(min_length=1)
+
 
 @app.post("/api/categorias", response_model=CategoriaOut, status_code=status.HTTP_201_CREATED)
 def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
@@ -512,7 +532,6 @@ def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
     if categoria_existente:
         raise HTTPException(status_code=400, detail="La categoría ya existe")
     
-    # Asignar orden = máximo actual + 1 (aparece al final)
     max_orden = db.scalar(select(func.max(Categoria.orden))) or 0
     nueva = Categoria(nombre=nombre, orden=max_orden + 1)
     db.add(nueva)
@@ -520,12 +539,12 @@ def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
     db.refresh(nueva)
     return nueva
 
+
 @app.delete("/api/categorias/{categoria_id}", status_code=status.HTTP_204_NO_CONTENT)
 def eliminar_categoria(categoria_id: int, db: Session = Depends(get_db)):
     categoria = db.get(Categoria, categoria_id)
     if not categoria:
         raise HTTPException(status_code=404, detail="Categoría no encontrada")
-    # Verificar si hay productos usando esta categoría
     productos = db.scalars(select(Producto).where(Producto.categoria_id == categoria_id)).all()
     if productos:
         raise HTTPException(status_code=400, detail="No se puede eliminar: hay productos en esta categoría")
@@ -537,6 +556,7 @@ class CategoriaReordenarItem(BaseModel):
     id: int
     orden: int
 
+
 @app.put("/api/categorias/reordenar", response_model=list[CategoriaOut])
 def reordenar_categorias(items: list[CategoriaReordenarItem], db: Session = Depends(get_db)):
     for item in items:
@@ -544,8 +564,8 @@ def reordenar_categorias(items: list[CategoriaReordenarItem], db: Session = Depe
         if categoria:
             categoria.orden = item.orden
     db.commit()
-    # Devolver lista actualizada ordenada
     return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
+
 
 @app.get("/api/productos", response_model=list[ProductoOut])
 def obtener_productos(
@@ -565,20 +585,18 @@ def obtener_productos(
     if categoria_id:
         query = query.where(Producto.categoria_id == categoria_id)
 
-    # Vista pública oculta productos sin stock; el admin los ve con ver_todos=true
     if not ver_todos:
         query = query.where(Producto.stock > 0)
 
-    # Ordenamiento dinámico (default / 'relevancia' = sin order_by explícito)
     if sort == "price_asc":
         query = query.order_by(Producto.precio.asc())
     elif sort == "price_desc":
         query = query.order_by(Producto.precio.desc())
     elif sort == "newest":
-        # Producto no tiene fecha_creacion: el id autoincremental refleja el orden de ingreso
         query = query.order_by(Producto.id.desc())
 
     return db.scalars(query).all()
+
 
 @app.get("/api/productos/categoria/{categoria_id}", response_model=list[ProductoOut])
 def obtener_productos_por_categoria(categoria_id: int, db: Session = Depends(get_db)):
@@ -599,6 +617,7 @@ def obtener_producto(producto_id: int, db: Session = Depends(get_db)):
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     return producto
+
 
 def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db: Session) -> None:
     for idx, imagen in enumerate(images):
@@ -670,6 +689,7 @@ def crear_producto(
     db.refresh(nuevo_producto)
     return nuevo_producto
 
+
 @app.delete("/api/productos/{producto_id}", response_model=ProductoOut)
 @app.delete("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 def desactivar_producto(producto_id: int, db: Session = Depends(get_db)):
@@ -680,6 +700,7 @@ def desactivar_producto(producto_id: int, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(producto)
     return producto
+
 
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
@@ -717,6 +738,7 @@ def actualizar_producto(
     db.refresh(producto)
     return producto
 
+
 @app.patch("/api/productos/{producto_id}/stock", response_model=ProductoOut)
 def actualizar_stock(producto_id: int, stock: int = Form(ge=0), db: Session = Depends(get_db)):
     producto = db.get(Producto, producto_id)
@@ -727,6 +749,7 @@ def actualizar_stock(producto_id: int, stock: int = Form(ge=0), db: Session = De
     db.commit()
     db.refresh(producto)
     return producto
+
 
 def _eliminar_orden_huerfana(db: Session, orden_id: int) -> None:
     try:
@@ -750,6 +773,21 @@ def calcular_costo_envio(cp: str):
         return {"costo": 5500, "zona": "Buenos Aires, Centro y NOA"}
     return {"costo": 8000, "zona": "Resto del país"}
 
+
+# Puente de redirección desde Mercado Pago (vía Ngrok HTTPS) hacia el frontend local
+@app.get("/api/mp/retorno/{estado}")
+def retorno_mercadopago(estado: str, request: Request):
+    # Capturamos el ID de la orden que envía Mercado Pago
+    orden_id = request.query_params.get("external_reference")
+    
+    if estado == "success":
+        # Inyectamos el ID en la URL para que el frontend despliegue el botón
+        url = f"http://localhost:3000/pago-exitoso?orden={orden_id}" if orden_id else "http://localhost:3000/pago-exitoso"
+        return RedirectResponse(url=url, status_code=302)
+    elif estado == "failure":
+        return RedirectResponse(url="http://localhost:3000/checkout", status_code=302)
+    
+    return RedirectResponse(url="http://localhost:3000/mis-pedidos", status_code=302)
 
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
 def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
@@ -792,7 +830,7 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
     )
     db.add(nueva_orden)
     db.commit()
-    # Recargar con cliente e items (+ producto) para la respuesta y Mercado Pago
+
     nueva_orden = db.scalars(
         select(Orden)
         .options(
@@ -817,7 +855,6 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
             "currency_id": "ARS",
         })
 
-    # CORRECCIÓN: Agregar costo si existe, sin importar si es correo o domicilio
     if nueva_orden.costo_envio > 0:
         items_mp.append({
             "title": "Costo de Envío Logístico",
@@ -826,18 +863,48 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
             "currency_id": "ARS",
         })
 
+    # Preparar datos de dirección y comprador solo con campos válidos
+    dir_data = {}
+    if payload.direccion_envio:
+        try:
+            dir_data = json.loads(payload.direccion_envio) if isinstance(payload.direccion_envio, str) else payload.direccion_envio
+        except Exception:
+            pass
+
+    payer_data: dict = {
+        "email": payload.cliente_email if payload.cliente_email else "clientedeprueba@gmail.com",
+    }
+    if payload.cliente_nombre:
+        payer_data["name"] = payload.cliente_nombre
+    if payload.cliente_apellido:
+        payer_data["surname"] = payload.cliente_apellido
+    if payload.cliente_telefono:
+        payer_data["phone"] = {"number": str(payload.cliente_telefono)}
+    if dir_data.get("dni_destinatario"):
+        payer_data["identification"] = {
+            "type": "DNI",
+            "number": str(dir_data.get("dni_destinatario"))
+        }
+    if dir_data.get("calle") or dir_data.get("codigo_postal"):
+        payer_data["address"] = {
+            "zip_code": str(dir_data.get("codigo_postal", "")),
+            "street_name": str(dir_data.get("calle", "")),
+            "street_number": int(dir_data.get("numero", 0)) if str(dir_data.get("numero", "0")).isdigit() else 0
+        }
+
     preference_data = {
         "items": items_mp,
+        "payer": payer_data,
         "back_urls": {
-            "success": "http://localhost:3000/pago-exitoso",
-            "failure": "http://localhost:3000/carrito",
-            "pending": "http://localhost:3000/carrito"
+            "success": f"{NGROK_PUBLIC_URL}/api/mp/retorno/success",
+            "failure": f"{NGROK_PUBLIC_URL}/api/mp/retorno/failure",
+            "pending": f"{NGROK_PUBLIC_URL}/api/mp/retorno/pending"
         },
-        "notification_url": "https://yelp-onset-endurance.ngrok-free.dev/webhook/mercadopago",
-        #"auto_return": "approved", "auto_return": "approved",auto_return eliminado temporalmente para permitir pruebas locales sin HTTPS
+        "notification_url": f"{NGROK_PUBLIC_URL}/webhook/mercadopago",
+        "auto_return": "approved",
         "external_reference": str(nueva_orden.id)
     }
-    
+
     try:
         preference_response = mp_sdk.preference().create(preference_data)
     except Exception as exc:
@@ -869,13 +936,11 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
         body = await request.json()
         print("🔔 Webhook MP recibido:", body)
         
-        # Mercado Pago envía notificaciones de tipo "payment"
         if body.get("type") == "payment":
             payment_id = body.get("data", {}).get("id")
             if not payment_id:
                 return {"status": "ignored"}
             
-            # Obtener detalles del pago
             payment_response = mp_sdk.payment().get(payment_id)
             if payment_response.get("status") != 200:
                 print("❌ Error obteniendo pago:", payment_response)
@@ -890,7 +955,6 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
             
             orden_id = int(external_reference)
 
-            # Cargar la orden con todas sus relaciones en una sola consulta (evita N+1)
             orden = db.scalars(
                 select(Orden)
                 .options(
@@ -904,17 +968,14 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                 print(f"❌ Orden {orden_id} no encontrada")
                 return {"status": "not_found"}
 
-            # Solo procesar si el pago fue aprobado y la orden no está ya pagada
             if payment_status == "approved" and orden.estado != "pagado":
                 orden.estado = "pagado"
 
-                # ---- Descuento de stock automático + Alerta stock bajo ----
                 for item in orden.items:
                     producto = item.producto
                     if producto:
                         producto.stock = max(0, producto.stock - item.cantidad)
 
-                        # Verificar si stock cayó por debajo del umbral
                         if producto.stock <= LOW_STOCK_THRESHOLD:
                             background_tasks.add_task(
                                 enviar_alerta_stock_bajo,
@@ -924,7 +985,6 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                             )
                             print(f"⚠️ Alerta stock bajo: {producto.nombre} (ID: {producto.id}) - Stock: {producto.stock}")
 
-                # Precargar datos del email antes del commit (evita accesos lazy post-commit)
                 items_para_email = [
                     {
                         "cantidad": item.cantidad,
@@ -954,7 +1014,6 @@ async def mercadopago_webhook(request: Request, background_tasks: BackgroundTask
                 db.commit()
                 print(f"✅ Orden {orden_id} marcada como pagada y stock descontado")
 
-                # Enviar email en background
                 background_tasks.add_task(enviar_alerta_venta, detalles_venta)
         
         return {"status": "ok"}
@@ -1048,7 +1107,6 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
     if not orden:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
 
-    # direccion_envio guarda el JSON del checkout; se tolera string legacy no JSON
     dir_data: dict = {}
     dir_raw: str | None = None
     if orden.direccion_envio:
@@ -1063,7 +1121,6 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
 
     cliente = orden.cliente
     nombre_destinatario = (cliente.nombre if cliente else None) or str(dir_data.get("nombre_destinatario") or "") or "Sin destinatario"
-    email_destinatario = (cliente.email if cliente else None) or "Sin email"
 
     telefono_dest = dir_data.get("telefono_destinatario") or (cliente.telefono if cliente else None)
     telefono_destinatario = str(telefono_dest) if telefono_dest else "Sin telefono"
@@ -1097,59 +1154,78 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
 
     observaciones = str(dir_data.get("indicaciones") or "").strip() or "Sin observaciones."
 
-    pdf = FPDF()
+    pdf = FPDF(format=(100, 150))  # Etiqueta formato térmico
     pdf.add_page()
 
-    # Encabezado estilo remito
-    pdf.set_fill_color(30, 41, 59)
+    # Borde global
+    pdf.set_draw_color(15, 23, 42)
+    pdf.set_line_width(0.8)
+    pdf.rect(2, 2, pdf.w - 4, pdf.h - 4)
+
+    # Cabecera
+    pdf.set_fill_color(15, 23, 42)
     pdf.set_text_color(255, 255, 255)
-    pdf.set_font("helvetica", size=22, style="B")
-    pdf.cell(0, 14, text="ElectroStore", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("helvetica", size=12)
-    pdf.cell(0, 9, text="Etiqueta de Envío - Remito", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(5)
+    pdf.set_font("helvetica", size=9, style="B")
+    pdf.cell(0, 7, text="ELECTROSTORE - ETIQUETA DE ENVÍO", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
 
-    # Datos de la orden
-    fecha_txt = orden.fecha_creacion.strftime("%d/%m/%Y %H:%M") if orden.fecha_creacion else "-"
+    pdf.set_draw_color(148, 163, 184)
+    pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
+    pdf.ln(2)
+
+    # Datos orden
+    fecha_txt = orden.fecha_creacion.strftime("%d/%m/%Y") if orden.fecha_creacion else "-"
+    hora_txt = orden.fecha_creacion.strftime("%H:%M") if orden.fecha_creacion else ""
     tipo_envio_txt = orden.tipo_envio.replace("_", " ").title()
-    pdf.set_font("helvetica", size=11)
-    pdf.set_text_color(71, 85, 105)
-    pdf.cell(0, 7, text=f"Orden N° {orden.id}   |   Fecha: {fecha_txt}   |   Envío: {tipo_envio_txt}",
-             align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(4)
-
-    # Datos del destinatario en letra grande y legible
-    pdf.set_font("helvetica", size=11, style="B")
-    pdf.set_text_color(100, 116, 139)
-    pdf.cell(0, 8, text="DATOS DEL DESTINATARIO", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_text_color(0, 0, 0)
-
-    pdf.set_font("helvetica", size=18, style="B")
-    pdf.multi_cell(0, 10, text=nombre_destinatario, align="L", new_x="LMARGIN", new_y="NEXT")
-
-    pdf.set_font("helvetica", size=15)
-    pdf.multi_cell(0, 9, text=direccion_linea, align="L", new_x="LMARGIN", new_y="NEXT")
-    if ciudad_linea:
-        pdf.multi_cell(0, 9, text=ciudad_linea, align="L", new_x="LMARGIN", new_y="NEXT")
-
+    pdf.set_text_color(30, 41, 59)
+    pdf.set_font("helvetica", size=7)
+    pdf.cell(0, 4, text=f"ORDEN {orden.id} | {fecha_txt} {hora_txt} | {tipo_envio_txt}", new_x="LMARGIN", new_y="NEXT")
+    pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
     pdf.ln(3)
-    pdf.set_font("helvetica", size=12)
-    pdf.cell(0, 7, text=f"Teléfono: {telefono_destinatario}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 7, text=f"Email: {email_destinatario}", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(6)
 
-    # Cuadro destacado de observaciones (bordes combinados en un solo recuadro)
-    pdf.set_font("helvetica", size=12, style="B")
-    pdf.set_fill_color(254, 249, 195)
-    pdf.set_draw_color(217, 119, 6)
-    pdf.multi_cell(0, 8, text="OBSERVACIONES", border="LTR", fill=True, align="L",
-                   new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("helvetica", size=12)
-    pdf.multi_cell(0, 9, text=observaciones, border="LBR", fill=True, align="L",
-                   new_x="LMARGIN", new_y="NEXT")
-    pdf.set_draw_color(0, 0, 0)
+    # Destinatario
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("helvetica", size=8, style="B")
+    pdf.cell(0, 4, text="DESTINATARIO", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(1)
+
+    pdf.set_font("helvetica", size=15, style="B")
+    pdf.multi_cell(0, 8, text=nombre_destinatario, align="L", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("helvetica", size=13, style="B")
+    pdf.multi_cell(0, 7, text=direccion_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+
+    if ciudad_linea:
+        pdf.set_font("helvetica", size=12, style="B")
+        pdf.multi_cell(0, 7, text=ciudad_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(1)
+    pdf.set_font("helvetica", size=10, style="B")
+    pdf.cell(0, 5, text=f"TEL: {telefono_destinatario}", new_x="LMARGIN", new_y="NEXT")
+    if cp:
+        pdf.cell(0, 5, text=f"CP: {cp}", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(2)
+    pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
+    pdf.ln(2)
+
+    # Observaciones
+    if observaciones and observaciones.strip() and observaciones.lower() != "sin observaciones.":
+        pdf.set_draw_color(245, 158, 11)
+        pdf.set_fill_color(254, 251, 233)
+        pdf.set_line_width(0.4)
+        pdf.set_font("helvetica", size=7, style="B")
+        pdf.multi_cell(0, 4, text="INDICACIONES", border="LTR", fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("helvetica", size=8)
+        pdf.multi_cell(0, 5, text=observaciones, border="LBR", fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(1)
+        pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
+        pdf.ln(1)
+
+    # Código barras simulado
+    pdf.set_font("courier", size=13, style="B")
+    pdf.cell(0, 6, text=f"*ORDEN-{orden.id}*", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", size=6)
+    pdf.cell(0, 3, text="CONTROL DE ENVÍO", align="C", new_x="LMARGIN", new_y="NEXT")
 
     pdf_bytes = bytes(pdf.output())
     return StreamingResponse(
@@ -1168,7 +1244,6 @@ def obtener_metricas(db: Session = Depends(get_db)):
     
     fecha_limite = datetime.utcnow() - timedelta(days=30)
     
-    # Ingresos por día (últimos 30 días) - solo órdenes pagadas/en camino/entregadas
     query_ingresos = (
         select(
             func.date(Orden.fecha_creacion).label("fecha"),
@@ -1197,7 +1272,6 @@ def obtener_metricas(db: Session = Depends(get_db)):
             "total": float(row.total) if row.total is not None else 0
         })
     
-    # Top 3 productos más vendidos
     query_top = (
         select(
             Producto.nombre.label("nombre"),

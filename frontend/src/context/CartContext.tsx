@@ -1,11 +1,10 @@
 'use client';
 import { createContext, useContext, useState, ReactNode } from 'react';
-import { toast } from 'sonner';
 
-interface CartItem { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
+export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
 interface CartContextType {
-  cart: CartItem[];
-  addToCart: (p: CartItem) => void;
+  cart: Producto[];
+  addToCart: (p: Producto) => void;
   decreaseQuantity: (id: number) => void;
   removeFromCart: (id: number) => void;
   clearCart: () => void;
@@ -16,27 +15,21 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<Producto[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  const addToCart = (producto: CartItem) => {
-    const stockDisponible = producto.stock ?? 10;
-    const enCarrito = cart.find(p => p.id === producto.id);
-    const cantidadActual = enCarrito?.cantidad ?? 0;
-
-    if (stockDisponible === 0 || cantidadActual + 1 > stockDisponible) {
-      toast.error('No hay suficiente stock disponible');
-      return;
-    }
-
+  const addToCart = (producto: Producto) => {
     setCart((prev) => {
       const existe = prev.find(p => p.id === producto.id);
+      const stock = producto.stock ?? 10;
       if (existe) {
-        return prev.map(p => p.id === producto.id ? { ...p, cantidad: (p.cantidad || 1) + 1 } : p);
+        const nuevaCantidad = (existe.cantidad || 1) + 1;
+        if (nuevaCantidad > stock) return prev;
+        return prev.map(p => p.id === producto.id ? { ...p, cantidad: nuevaCantidad } : p);
       }
+      if (stock === 0) return prev;
       return [...prev, { ...producto, cantidad: 1 }];
     });
-
     setIsCartOpen(true);
   };
 
