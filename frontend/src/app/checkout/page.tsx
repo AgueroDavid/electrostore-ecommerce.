@@ -59,15 +59,16 @@ export default function CheckoutPage() {
         return;
       }
       setCalculandoEnvio(true);
-      fetch(`${API_URL}/api/envios/calcular?cp=${encodeURIComponent(cp)}`)
-        .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Error calculando el envío'))))
-        .then((data: { costo: number; zona: string }) => {
+      fetch(`${API_URL}/api/envios/cotizar?cp_destino=${encodeURIComponent(cp)}&peso=2000&valor=0`)
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Error cotizando el envío con Andreani'))))
+        .then((data: { proveedor: string; cotizacion: { tarifaConIva: number; diasEntrega: number; estado: string } }) => {
           if (cancelado) return;
-          setCostoEnvio(data.costo);
+          const tarifa = Number(data?.cotizacion?.tarifaConIva) || 0;
+          setCostoEnvio(tarifa);
           setCalculandoEnvio(false);
         })
         .catch((error) => {
-          console.error('Error al calcular el envío:', error);
+          console.error('Error al cotizar el envío:', error);
           if (!cancelado) {
             setCostoEnvio(0);
             setCalculandoEnvio(false);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   DndContext,
@@ -175,6 +175,10 @@ export default function AdminPanel() {
   const [imagenes, setImagenes] = useState<{ file: File; previewUrl: string }[]>([]);
   const [guardando, setGuardando] = useState(false);
 
+  // Importación masiva de productos desde Excel
+  const [importando, setImportando] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   // Categoría nueva
   const [nuevaCategoria, setNuevaCategoria] = useState('');
 
@@ -201,6 +205,47 @@ export default function AdminPanel() {
       setLoading(false);
     }
   }, []);
+
+  const handleImportarExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const archivo = e.target.files?.[0];
+    if (!archivo) return;
+
+    setImportando(true);
+    try {
+      const formData = new FormData();
+      // El backend espera el campo "archivo" (parámetro de File(...) en FastAPI)
+      formData.append('archivo', archivo);
+
+      const res = await fetch(`${API_URL}/api/productos/importar`, {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        toast.error(data?.detail ?? 'No se pudo importar el archivo.');
+        return;
+      }
+
+      const creados = Number(data?.creados) || 0;
+      const errores = Number(data?.errores) || 0;
+
+      if (errores > 0) {
+        toast.warning(`Importación completada: ${creados} creado(s), ${errores} fila(s) con errores.`);
+      } else {
+        toast.success(`Importación completada: ${creados} producto(s) creado(s).`);
+      }
+
+      await cargarDatos();
+    } catch (error) {
+      console.error('Error al importar el Excel:', error);
+      toast.error('Error de conexión al importar el Excel.');
+    } finally {
+      setImportando(false);
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
 
   const cargarMetricas = useCallback(async () => {
     try {
@@ -629,12 +674,30 @@ export default function AdminPanel() {
                       ))}
                     </select>
                   </div>
-                  <button
-                    onClick={abrirModalCrear}
-                    className="px-5 py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 transition-colors"
-                  >
-                    + Nuevo Producto
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <input
+                      ref={importInputRef}
+                      type="file"
+                      accept=".xlsx,.xls"
+                      className="hidden"
+                      onChange={handleImportarExcel}
+                      disabled={importando}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      disabled={importando}
+                      className="px-5 py-2.5 bg-emerald-600 text-white font-semibold text-sm rounded-xl hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {importando ? 'Cargando...' : 'Importar Excel'}
+                    </button>
+                    <button
+                      onClick={abrirModalCrear}
+                      className="px-5 py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 transition-colors"
+                    >
+                      + Nuevo Producto
+                    </button>
+                  </div>
                 </div>
 
                 <div className="w-full overflow-x-auto">

@@ -3,6 +3,8 @@ import json
 import shutil
 import uuid
 import logging
+import unicodedata
+import pandas as pd
 import mercadopago
 from io import BytesIO
 from datetime import datetime, timedelta
@@ -24,6 +26,10 @@ from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, Fore
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
 from app.db.session import Base, engine, get_db
+
+from app.andreani import cotizar_envio
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 # Carga variables
 load_dotenv()
@@ -739,6 +745,129 @@ def crear_producto(
     return nuevo_producto
 
 
+def _normalizar_columna_excel(valor) -> str:
+    """Normaliza cabeceras: minúsculas, sin espacios ni acentos."""
+    texto = unicodedata.normalize("NFKD", str(valor).strip().lower())
+    return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+# Importación masiva de productos desde un archivo Excel (.xlsx)
+@app.post("/api/productos/importar")
+async def importar_productos_excel(
+    archivo: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    if not archivo.filename or not archivo.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="El archivo debe ser un Excel con extensión .xlsx")
+
+    try:
+        contenido = await archivo.read()
+        if not contenido:
+            raise ValueError("el archivo está vacío")
+        df = pd.read_excel(BytesIO(contenido))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"No se pudo leer el archivo Excel: {exc}")
+
+    df.columns = [_normalizar_columna_excel(col) for col in df.columns]
+
+    faltantes = [col for col in ("nombre", "precio") if col not in df.columns]
+    if faltantes:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Faltan columnas obligatorias: {', '.join(faltantes)}. "
+                "Cabeceras esperadas: nombre, descripcion, precio, stock, categoria"
+            ),
+        )
+
+    creados = 0
+    errores: list[dict] = []
+    cache_categorias: dict[str, int] = {}
+
+    for numero_fila, (_, fila) in enumerate(df.iterrows(), start=2):
+        nombre_producto = ""
+        clave_categoria: str | None = None
+        categoria_id: int | None = None
+
+        try:
+            # Un savepoint por fila: si falla, solo se revierte esa fila.
+            with db.begin_nested():
+                nombre_val = fila.get("nombre", "")
+                nombre_producto = str(nombre_val).strip() if pd.notna(nombre_val) else ""
+                if not nombre_producto:
+                    raise ValueError("el nombre está vacío")
+
+                precio_val = fila.get("precio", 0.0)
+                if pd.isna(precio_val) or not str(precio_val).strip():
+                    raise ValueError("el precio está vacío")
+                precio_num = float(str(precio_val).strip())
+                if precio_num < 0:
+                    raise ValueError("el precio no puede ser negativo")
+                precio = Decimal(str(precio_num))
+
+                stock_val = fila.get("stock", 0)
+                stock = int(float(str(stock_val).strip())) if pd.notna(stock_val) and str(stock_val).strip() else 0
+                if stock < 0:
+                    raise ValueError("el stock no puede ser negativo")
+
+                descripcion_val = fila.get("descripcion", "")
+                descripcion: str | None = str(descripcion_val).strip() if pd.notna(descripcion_val) else ""
+                if not descripcion:
+                    descripcion = None
+
+                categoria_val = fila.get("categoria", "")
+                categoria_nombre = str(categoria_val).strip() if pd.notna(categoria_val) else ""
+                if categoria_nombre:
+                    clave_categoria = categoria_nombre.lower()
+
+                    if clave_categoria in cache_categorias:
+                        categoria_id = cache_categorias[clave_categoria]
+                    else:
+                        categoria = db.scalars(
+                            select(Categoria).where(func.lower(Categoria.nombre) == clave_categoria)
+                        ).first()
+                        if not categoria:
+                            categoria = Categoria(nombre=categoria_nombre)
+                            db.add(categoria)
+                            db.flush()
+                        categoria_id = categoria.id
+
+                producto = Producto(
+                    nombre=nombre_producto,
+                    precio=precio,
+                    stock=stock,
+                    categoria_id=categoria_id,
+                    descripcion=descripcion,
+                    activo=True,
+                )
+                db.add(producto)
+                db.flush()
+
+            if clave_categoria and categoria_id is not None:
+                cache_categorias.setdefault(clave_categoria, categoria_id)
+            creados += 1
+
+        except Exception as exc:
+            errores.append({
+                "fila": numero_fila,
+                "nombre": nombre_producto or None,
+                "error": str(exc),
+            })
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error al guardar los productos importados: {exc}")
+
+    return {
+        "total_filas": int(len(df)),
+        "creados": creados,
+        "errores": len(errores),
+        "detalle_errores": errores,
+    }
+
+
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
 def actualizar_producto(
@@ -844,6 +973,17 @@ def calcular_costo_envio(cp: str):
     if cp.startswith(("1", "2")) or cp.startswith(("42", "43", "44", "45", "46")):
         return {"costo": 5500, "zona": "Buenos Aires, Centro y NOA"}
     return {"costo": 8000, "zona": "Resto del país"}
+
+
+# Cotización de envío real vía API de Andreani
+@app.get("/api/envios/cotizar")
+async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float = 0.0):
+    """
+    Consulta el costo de envío.
+    Ejemplo de uso desde el frontend: /api/envios/cotizar?cp_destino=1000&peso=1500&valor=50000
+    """
+    tarifa = await cotizar_envio(cp_destino, peso, valor)
+    return {"proveedor": "Andreani", "cotizacion": tarifa}
 
 
 # Puente de redirección desde Mercado Pago (vía Ngrok HTTPS) hacia el frontend local
@@ -1319,6 +1459,93 @@ def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="etiqueta_envio_orden_{orden_id}.pdf"'},
     )
+
+
+# ============================================
+# PROGRAMACIÓN DE TAREAS (CRON)
+# ============================================
+async def revision_diaria_stock():
+    """
+    Escanea la base de datos en busca de productos con stock crítico y envía un reporte unificado.
+    """
+    if not ALERT_EMAIL_RECEIVER:
+        return
+
+    # Abrimos una sesión de base de datos manualmente para esta tarea en segundo plano
+    db_gen = get_db()
+    db = next(db_gen)
+
+    try:
+        productos_criticos = db.scalars(
+            select(Producto)
+            .where(Producto.stock <= LOW_STOCK_THRESHOLD, Producto.activo == True)
+            .order_by(Producto.stock.asc())
+        ).all()
+
+        if not productos_criticos:
+            return
+
+        items_html = ""
+        for p in productos_criticos:
+            color = "#991b1b" if p.stock == 0 else "#92400e"
+            fondo = "#fef2f2" if p.stock == 0 else "#fffbeb"
+            items_html += f'''
+            <tr style="border-bottom: 1px solid #e5e7eb; background: {fondo};">
+                <td style="padding: 12px; font-weight: 600; color: {color};">{p.nombre}</td>
+                <td style="padding: 12px; text-align: center; color: {color};">#{p.id}</td>
+                <td style="padding: 12px; text-align: right; font-weight: 700; color: {color};">{p.stock} u.</td>
+            </tr>
+            '''
+
+        contenido_html = f'''
+            <p style="color: #374151; font-size: 15px;">
+                Este es el reporte automático diario. Los siguientes artículos requieren reposición:
+            </p>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
+                <thead>
+                    <tr style="background: #f9fafb;">
+                        <th style="padding: 12px; text-align: left; color: #6b7280; font-size: 12px; text-transform: uppercase;">Producto</th>
+                        <th style="padding: 12px; text-align: center; color: #6b7280; font-size: 12px; text-transform: uppercase;">ID</th>
+                        <th style="padding: 12px; text-align: right; color: #6b7280; font-size: 12px; text-transform: uppercase;">Stock</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {items_html}
+                </tbody>
+            </table>
+        '''
+
+        mensaje_html = _render_email_html(
+            "📊 Reporte Diario de Stock Crítico",
+            "#4f46e5 0%, #7c3aed 100%",
+            contenido_html,
+            "ElectroStore - Sistema de Gestión Automática",
+        )
+
+        message = MessageSchema(
+            subject=f"📊 Reporte Diario de Stock - {len(productos_criticos)} artículos críticos",
+            recipients=[ALERT_EMAIL_RECEIVER], #type: ignore
+            body=mensaje_html,
+            subtype=MessageType.html
+        )
+        await fm.send_message(message)
+        print("✅ Reporte diario de stock enviado por correo.")
+
+    except Exception as e:
+        print(f"❌ Error al enviar reporte de stock diario: {e}")
+    finally:
+        db.close()
+
+
+# --- INICIALIZADOR DEL SCHEDULER ---
+scheduler = AsyncIOScheduler()
+
+@app.on_event("startup")
+def iniciar_tareas_programadas():
+    # Programar la revisión para todos los días a las 08:00 AM
+    scheduler.add_job(revision_diaria_stock, 'cron', hour=8, minute=0)
+    scheduler.start()
+    print("⏰ Reloj interno iniciado. Revisión de stock programada para las 08:00 AM todos los días.")
 
 
 # ============================================
