@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 
 export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
 interface CartContextType {
@@ -18,7 +18,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<Producto[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  const addToCart = (producto: Producto) => {
+  const addToCart = useCallback((producto: Producto) => {
     setCart((prev) => {
       const existe = prev.find(p => p.id === producto.id);
       const stock = producto.stock ?? 10;
@@ -31,21 +31,35 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return [...prev, { ...producto, cantidad: 1 }];
     });
     setIsCartOpen(true);
-  };
+  }, []);
 
-  const decreaseQuantity = (id: number) => {
+  const decreaseQuantity = useCallback((id: number) => {
     setCart((prev) => {
       const existe = prev.find(p => p.id === id);
       if (existe && (existe.cantidad || 1) > 1) return prev.map(p => p.id === id ? { ...p, cantidad: (p.cantidad || 1) - 1 } : p);
       return prev.filter(p => p.id !== id);
     });
-  };
+  }, []);
 
-  const removeFromCart = (id: number) => setCart(prev => prev.filter(p => p.id !== id));
-  const clearCart = () => setCart([]);
+  const removeFromCart = useCallback((id: number) => {
+    setCart(prev => prev.filter(p => p.id !== id));
+  }, []);
+
+  const clearCart = useCallback(() => setCart([]), []);
+  const handleSetCartOpen = useCallback((value: boolean) => setIsCartOpen(value), []);
+
+  const contextValue = useMemo(() => ({
+    cart,
+    addToCart,
+    decreaseQuantity,
+    removeFromCart,
+    clearCart,
+    isCartOpen,
+    setIsCartOpen: handleSetCartOpen,
+  }), [cart, addToCart, decreaseQuantity, removeFromCart, clearCart, isCartOpen, handleSetCartOpen]);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, decreaseQuantity, removeFromCart, clearCart, isCartOpen, setIsCartOpen }}>
+    <CartContext.Provider value={contextValue}>
       {children}
     </CartContext.Provider>
   );

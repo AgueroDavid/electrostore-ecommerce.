@@ -183,77 +183,99 @@ export default function CheckoutPage() {
   };
 
   const handleCheckout = async () => {
-    try {
-      setProcesando(true);
-      
-      // Validación para envío a domicilio
-      if (tipoEnvio === 'envio_domicilio') {
-        if (
-          !provincia.trim() ||
-          !(localidad.trim() || localidadInput.trim()) ||
-          !calle.trim() ||
-          !numero.trim() ||
-          !codigoPostal.trim()
-        ) {
-          alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
-          setProcesando(false);
-          return;
-        }
-        if (codigoPostal.trim().length !== 4 || calculandoEnvio || costoEnvio === 0) {
-          alert('Ingresa un código postal de 4 dígitos para calcular el costo de envío');
-          setProcesando(false);
-          return;
-        }
+    if (cart.length === 0) return;
+
+    // Validación para envío a domicilio
+    if (tipoEnvio === 'envio_domicilio') {
+      if (
+        !provincia.trim() ||
+        !(localidad.trim() || localidadInput.trim()) ||
+        !calle.trim() ||
+        !numero.trim() ||
+        !codigoPostal.trim()
+      ) {
+        alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
+        return;
       }
-      
-      const costoEnvioFinal = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
+      if (codigoPostal.trim().length !== 4 || calculandoEnvio || costoEnvio === 0) {
+        alert('Ingresa un código postal de 4 dígitos para calcular el costo de envío');
+        return;
+      }
+    }
 
-      // Preparar dirección de envío como objeto estructurado
-      const direccionEnvio = tipoEnvio === 'envio_domicilio' ? {
-        provincia,
-        localidad,
-        calle,
-        numero,
-        piso: piso || null,
-        codigo_postal: codigoPostal,
-        indicaciones: referencia || null,
-        nombre_destinatario: `${nombre} ${apellido}`,
-        dni_destinatario: dni,
-        telefono_destinatario: telefono,
-        email_destinatario: email
-      } : null;
+    // Preparar dirección de envío como objeto estructurado
+    const direccionEnvio = tipoEnvio === 'envio_domicilio' ? {
+      provincia,
+      localidad,
+      calle,
+      numero,
+      piso: piso || null,
+      codigo_postal: codigoPostal,
+      indicaciones: referencia || null,
+      nombre_destinatario: `${nombre} ${apellido}`,
+      dni_destinatario: dni,
+      telefono_destinatario: telefono,
+      email_destinatario: email
+    } : null;
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 20000);
+    setProcesando(true);
+
+    try {
       const respuesta = await fetch(`${API_URL}/api/ordenes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          items: cart.map(item => ({ 
-            producto_id: item.id, 
-            cantidad: item.cantidad, 
-            precio_unitario: item.precio 
-          })), 
-          costo_envio: costoEnvioFinal,
+        signal: controller.signal,
+        body: JSON.stringify({
+          // Precios, envío y total los calcula el backend.
+          items: cart.map(item => ({
+            producto_id: item.id,
+            cantidad: item.cantidad || 1,
+          })),
           tipo_envio: tipoEnvio,
-          codigo_postal: codigoPostal, 
           direccion_envio: direccionEnvio ? JSON.stringify(direccionEnvio) : null,
           cliente_nombre: nombre,
           cliente_apellido: apellido,
           cliente_email: email,
-          cliente_telefono: telefono
+          cliente_telefono: telefono,
         }),
       });
 
       if (!respuesta.ok) {
-      const errorBackend = await respuesta.json();
-      throw new Error(JSON.stringify(errorBackend));
-    }
+        let mensaje = `Error ${respuesta.status} al crear la orden`;
+        try {
+          const errorBackend = await respuesta.json();
+          if (typeof errorBackend?.detail === 'string') {
+            mensaje = errorBackend.detail;
+          } else if (Array.isArray(errorBackend?.detail)) {
+            const detalles = errorBackend.detail
+              .map((item: { msg?: string }) => item?.msg)
+              .filter(Boolean)
+              .join(' ');
+            if (detalles) mensaje = detalles;
+          }
+        } catch {
+          // La respuesta no era JSON; conservamos el mensaje por defecto.
+        }
+        throw new Error(mensaje);
+      }
+
       const orden = await respuesta.json();
-      
-      if (orden.init_point) window.location.href = orden.init_point;
-      else throw new Error("Sin enlace de pago");
+      if (!orden?.init_point) {
+        throw new Error("Mercado Pago no devolvió un enlace de pago válido");
+      }
+
+      window.location.assign(orden.init_point);
     } catch (error) {
-      console.error(error);
-      alert("Error al procesar pago");
+      console.error('Error al crear la orden:', error);
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        alert('El servidor tardó demasiado en responder. Intentá nuevamente.');
+      } else {
+        alert(error instanceof Error ? error.message : 'Error al procesar el pago');
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
       setProcesando(false);
     }
   };
@@ -443,9 +465,12 @@ export default function CheckoutPage() {
                 )}
               </div>
               <div className="flex justify-between font-extrabold text-xl pt-3 mt-3 border-t border-gray-200 text-slate-900">
-                <span>Total</span>
+                <span>Total estimado</span>
                 <span>{formatoARS(totalFinal)}</span>
               </div>
+              <p className="text-[11px] text-gray-500">
+                El precio final y el envío se confirman en el servidor al generar la orden.
+              </p>
             </div>
 
             <div className="mt-5">

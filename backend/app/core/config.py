@@ -1,0 +1,88 @@
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_DIR / ".env"
+
+load_dotenv(dotenv_path=ENV_FILE, override=False)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "ElectroStore API"
+    environment: str = "development"
+    debug: bool = False
+
+    database_url: str
+    database_echo: bool = False
+
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    allowed_hosts: str = "localhost,127.0.0.1"
+    frontend_url: str = "http://localhost:3000"
+    public_api_url: str = "http://localhost:8000"
+
+    mercadopago_access_token: SecretStr = SecretStr("")
+    mercadopago_webhook_secret: SecretStr | None = None
+    mercadopago_webhook_tolerance_seconds: int | None = Field(default=None, ge=1)
+
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_server: str = "smtp.gmail.com"
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_use_tls: bool = True
+    alert_email_receiver: str = ""
+    low_stock_threshold: int = Field(default=5, ge=0)
+
+    andreani_user: str | None = None
+    andreani_pass: SecretStr | None = None
+    andreani_contrato: str | None = None
+    andreani_base_url: str = "https://api.qa.andreani.com"
+
+    max_upload_mb: int = Field(default=5, ge=1, le=25)
+    max_excel_rows: int = Field(default=5000, ge=1, le=50_000)
+    max_order_items: int = Field(default=50, ge=1, le=200)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        allowed_schemes = (
+            "postgresql://",
+            "postgresql+psycopg://",
+            "postgresql+psycopg2://",
+            "mysql+pymysql://",
+            "mariadb+pymysql://",
+        )
+        if not value.startswith(allowed_schemes):
+            raise ValueError(
+                "DATABASE_URL debe usar un driver síncrono: "
+                "postgresql://, postgresql+psycopg://, "
+                "postgresql+psycopg2://, mysql+pymysql:// o mariadb+pymysql://"
+            )
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

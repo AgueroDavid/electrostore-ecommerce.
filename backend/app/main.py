@@ -3,13 +3,17 @@ import json
 import shutil
 import uuid
 import logging
+import asyncio
 import unicodedata
 import pandas as pd
 import mercadopago
+from collections import defaultdict
+from dataclasses import dataclass
 from io import BytesIO
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from fpdf import FPDF
@@ -25,7 +29,12 @@ from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
-from app.db.session import Base, engine, get_db
+from app.core.config import get_settings
+from app.db.session import Base, engine, get_db, SessionLocal
+from app.security.webhook_signature import (
+    WebhookSignatureError,
+    validate_webhook_signature,
+)
 
 from app.andreani import cotizar_envio
 
@@ -34,10 +43,10 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 # Carga variables
 load_dotenv()
 
-mp_access_token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+mp_access_token = (
+    get_settings().mercadopago_access_token.get_secret_value().strip()
+)
 mp_sdk = mercadopago.SDK(mp_access_token)
-
-NGROK_PUBLIC_URL = "https://yelp-onset-endurance.ngrok-free.dev"
 
 # Configuración de email desde variables de entorno
 EMAIL_SENDER = os.getenv("SMTP_USERNAME", "")
@@ -47,6 +56,7 @@ EMAIL_PORT = int(os.getenv("SMTP_PORT", "587"))
 EMAIL_USE_TLS = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 ALERT_EMAIL_RECEIVER = os.getenv("ALERT_EMAIL_RECEIVER", "")
 LOW_STOCK_THRESHOLD = int(os.getenv("LOW_STOCK_THRESHOLD", "5"))
+ORDEN_PENDIENTE_TTL_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_TTL_MINUTOS", "30"))
 
 conf = ConnectionConfig(
     MAIL_USERNAME=EMAIL_SENDER,
@@ -384,16 +394,12 @@ Base.metadata.create_all(bind=engine)
 class ItemOrdenCreate(BaseModel):
     producto_id: int = Field(gt=0)
     cantidad: int = Field(gt=0)
-    precio_unitario: float | None = None
 
 
 class OrdenCreate(BaseModel):
-    total: float | None = None
     items: list[ItemOrdenCreate] = Field(min_length=1)
     tipo_envio: str = "retiro_local"
-    costo_envio: float = 0.0
     direccion_envio: str | None = None
-    estado_envio: str = "Preparando"
     # Datos del cliente
     cliente_nombre: str | None = None
     cliente_apellido: str | None = None
@@ -472,7 +478,7 @@ app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecn
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1.nip.io:3000"],
+    allow_origins=get_settings().cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -498,6 +504,19 @@ def listar_ordenes(db: Session = Depends(get_db)):
         joinedload(Orden.cliente),
         joinedload(Orden.items).joinedload(ItemOrden.producto)
     ).order_by(Orden.fecha_creacion.desc())).unique().all()
+
+
+class EstadoPagoOut(BaseModel):
+    orden_id: int
+    estado: str
+
+
+@app.get("/api/ordenes/{orden_id}/estado-pago", response_model=EstadoPagoOut)
+def obtener_estado_pago(orden_id: int, db: Session = Depends(get_db)):
+    estado = db.scalar(select(Orden.estado).where(Orden.id == orden_id))
+    if estado is None:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+    return EstadoPagoOut(orden_id=orden_id, estado=estado)
 
 
 class EstadoOrdenUpdate(BaseModel):
@@ -952,16 +971,237 @@ def actualizar_stock(producto_id: int, stock: int = Form(ge=0), db: Session = De
     return producto
 
 
-def _eliminar_orden_huerfana(db: Session, orden_id: int) -> None:
+@dataclass(frozen=True)
+class ResultadoConfirmacionOrden:
+    orden: Orden | None
+    confirmada: bool
+    ya_estaba_pagada: bool = False
+    motivo: str | None = None
+
+
+def _parsear_direccion_envio(direccion_envio: str | None) -> dict:
+    if not direccion_envio:
+        return {}
     try:
+        direccion = json.loads(direccion_envio)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El campo direccion_envio debe contener un JSON válido.",
+        ) from exc
+    if not isinstance(direccion, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El campo direccion_envio debe contener un objeto JSON.",
+        )
+    return direccion
+
+
+def _extraer_costo_tarifa(tarifa: dict) -> Decimal:
+    if not isinstance(tarifa, dict):
+        raise HTTPException(status_code=502, detail="La cotización de envío no es válida")
+
+    for clave in ("tarifaConIva", "tarifaConIVA", "tarifa"):
+        valor = tarifa.get(clave)
+        if valor is None:
+            continue
+        try:
+            costo = Decimal(str(valor))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="La cotización de envío no es válida") from exc
+        if costo < 0:
+            raise HTTPException(status_code=502, detail="La cotización de envío no es válida")
+        return costo
+
+    raise HTTPException(status_code=502, detail="La cotización de envío no incluyó un costo válido")
+
+
+def cancelar_orden_y_restaurar_stock(
+    db: Session,
+    orden_id: int,
+    estados_permitidos: tuple[str, ...] = ("pendiente",),
+    nuevo_estado: str = "cancelado",
+) -> bool:
+    with db.begin():
+        orden = db.scalars(
+            select(Orden)
+            .options(selectinload(Orden.items))
+            .where(Orden.id == orden_id)
+            .with_for_update()
+        ).unique().first()
+
+        if orden is None or orden.estado not in estados_permitidos:
+            return False
+
+        cantidades: dict[int, int] = defaultdict(int)
+        for item in orden.items:
+            cantidades[item.producto_id] += item.cantidad
+
+        if cantidades:
+            productos = db.scalars(
+                select(Producto)
+                .where(Producto.id.in_(sorted(cantidades)))
+                .order_by(Producto.id)
+                .with_for_update()
+            ).all()
+            productos_por_id = {producto.id: producto for producto in productos}
+
+            for producto_id in sorted(cantidades):
+                producto = productos_por_id.get(producto_id)
+                if producto is None:
+                    logger.error(
+                        "No se pudo reponer stock del producto %s: no existe (orden %s)",
+                        producto_id,
+                        orden_id,
+                    )
+                    continue
+                producto.stock += cantidades[producto_id]
+
+        orden.estado = nuevo_estado
+        if nuevo_estado == "cancelado":
+            orden.estado_envio = None
+
+        logger.info("Orden %s compensada: stock restaurado y estado=%s", orden_id, nuevo_estado)
+        return True
+
+
+def _compensar_orden_por_fallo_pago(db: Session, orden_id: int, motivo: str) -> None:
+    try:
+        if not cancelar_orden_y_restaurar_stock(db, orden_id):
+            logger.warning("La orden %s no requirió compensación (%s)", orden_id, motivo)
+    except Exception:
         db.rollback()
-        orden = db.get(Orden, orden_id)
-        if orden is not None:
-            db.delete(orden)
-            db.commit()
-    except Exception as exc:
-        db.rollback()
-        print(f"⚠️ No se pudo eliminar la orden huérfana {orden_id}:", exc)
+        logger.exception("No se pudo compensar la orden %s (%s)", orden_id, motivo)
+
+
+def confirmar_orden_pagada(db: Session, orden_id: int) -> ResultadoConfirmacionOrden:
+    with db.begin():
+        orden = db.scalars(
+            select(Orden)
+            .options(
+                selectinload(Orden.cliente),
+                selectinload(Orden.items).joinedload(ItemOrden.producto),
+            )
+            .where(Orden.id == orden_id)
+            .with_for_update()
+        ).unique().first()
+
+        if orden is None:
+            return ResultadoConfirmacionOrden(orden=None, confirmada=False, motivo="no_encontrada")
+        if orden.estado == "pagado":
+            return ResultadoConfirmacionOrden(
+                orden=orden,
+                confirmada=False,
+                ya_estaba_pagada=True,
+            )
+        if orden.estado != "pendiente":
+            return ResultadoConfirmacionOrden(
+                orden=orden,
+                confirmada=False,
+                motivo=f"estado_{orden.estado}",
+            )
+
+        orden.estado = "pagado"
+        return ResultadoConfirmacionOrden(orden=orden, confirmada=True)
+
+
+def crear_orden_con_reserva(
+    db: Session,
+    payload: OrdenCreate,
+    costo_envio: Decimal | None = None,
+) -> Orden:
+    cantidades: dict[int, int] = defaultdict(int)
+    for item in payload.items:
+        cantidades[item.producto_id] += item.cantidad
+
+    direccion = _parsear_direccion_envio(payload.direccion_envio)
+    if payload.tipo_envio == "envio_domicilio":
+        cp = str(direccion.get("codigo_postal") or "").strip()
+        if not cp:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="El código postal es obligatorio para envíos a domicilio.",
+            )
+        if costo_envio is None:
+            costo_envio = Decimal(str(calcular_costo_envio(cp)["costo"]))
+        else:
+            costo_envio = max(Decimal("0"), Decimal(str(costo_envio)))
+    else:
+        costo_envio = Decimal("0")
+
+    with db.begin():
+        productos = db.scalars(
+            select(Producto)
+            .where(Producto.id.in_(sorted(cantidades)), Producto.activo == True)
+            .order_by(Producto.id)
+            .with_for_update()
+        ).all()
+        productos_por_id = {producto.id: producto for producto in productos}
+
+        no_disponibles = [producto_id for producto_id in sorted(cantidades) if producto_id not in productos_por_id]
+        if no_disponibles:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uno o más productos ya no están disponibles.",
+            )
+
+        total = Decimal("0")
+        items_para_guardar: list[ItemOrden] = []
+
+        for producto_id in sorted(cantidades):
+            cantidad = cantidades[producto_id]
+            producto = productos_por_id[producto_id]
+            if producto.stock < cantidad:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"Lo sentimos, el producto '{producto.nombre}' no tiene stock suficiente. "
+                        f"Disponible: {producto.stock}."
+                    ),
+                )
+
+            precio = Decimal(producto.precio)
+            producto.stock -= cantidad
+            total += precio * cantidad
+            items_para_guardar.append(
+                ItemOrden(
+                    producto_id=producto.id,
+                    cantidad=cantidad,
+                    precio_unitario=precio,
+                )
+            )
+
+        total += costo_envio
+
+        usuario = None
+        cliente_email = (payload.cliente_email or "").strip()
+        if cliente_email:
+            usuario = db.scalars(select(Usuario).where(Usuario.email == cliente_email)).first()
+            if usuario is None:
+                nombre_completo = f"{payload.cliente_nombre or ''} {payload.cliente_apellido or ''}".strip()
+                usuario = Usuario(
+                    nombre=nombre_completo,
+                    email=cliente_email,
+                    telefono=payload.cliente_telefono,
+                )
+                db.add(usuario)
+                db.flush()
+
+        nueva_orden = Orden(
+            total=total,
+            items=items_para_guardar,
+            tipo_envio=payload.tipo_envio,
+            costo_envio=costo_envio,
+            direccion_envio=payload.direccion_envio,
+            usuario_id=usuario.id if usuario else None,
+        )
+        db.add(nueva_orden)
+        db.flush()
+
+        for item in items_para_guardar:
+            item.producto = productos_por_id[item.producto_id]
+
+        return nueva_orden
 
 
 # Tarifas de envío dinámicas por prefijo de Código Postal argentino
@@ -986,91 +1226,124 @@ async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float
     return {"proveedor": "Andreani", "cotizacion": tarifa}
 
 
-# Puente de redirección desde Mercado Pago (vía Ngrok HTTPS) hacia el frontend local
+# Puente de redirección desde Mercado Pago hacia el frontend configurado.
+# El estado real se consulta en el backend; nunca se confía en el query string.
 @app.get("/api/mp/retorno/{estado}")
-def retorno_mercadopago(estado: str, request: Request):
-    # Capturamos el ID de la orden que envía Mercado Pago
-    orden_id = request.query_params.get("external_reference")
-    
-    if estado == "success":
-        # Inyectamos el ID en la URL para que el frontend despliegue el botón
-        url = f"http://localhost:3000/pago-exitoso?orden={orden_id}" if orden_id else "http://localhost:3000/pago-exitoso"
-        return RedirectResponse(url=url, status_code=302)
-    elif estado == "failure":
-        return RedirectResponse(url="http://localhost:3000/checkout", status_code=302)
-    
-    return RedirectResponse(url="http://localhost:3000/mis-pedidos", status_code=302)
+def retorno_mercadopago(
+    estado: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    frontend_url = settings.frontend_url.rstrip("/")
+
+    payment_id = (
+        request.query_params.get("payment_id")
+        or request.query_params.get("collection_id")
+        or ""
+    ).strip()
+
+    if payment_id.isdigit():
+        resultado = _procesar_pago_mercadopago(db, payment_id, background_tasks)
+
+        if resultado.resultado in {"ok", "already_paid"} and resultado.orden_id:
+            return RedirectResponse(
+                url=f"{frontend_url}/pago-exitoso?orden={resultado.orden_id}",
+                status_code=302,
+            )
+
+        if resultado.resultado in {"not_found", "refund_required"}:
+            logger.error(
+                "Retorno de Mercado Pago requiere revisión: pago=%s orden=%s resultado=%s",
+                payment_id,
+                resultado.orden_id,
+                resultado.resultado,
+            )
+            return RedirectResponse(
+                url=f"{frontend_url}/mis-pedidos",
+                status_code=302,
+            )
+
+        if resultado.payment_status in {"rejected", "cancelled", "expired"}:
+            return RedirectResponse(
+                url=f"{frontend_url}/checkout",
+                status_code=302,
+            )
+
+        if resultado.payment_status in {"refunded", "charged_back"}:
+            return RedirectResponse(
+                url=f"{frontend_url}/mis-pedidos",
+                status_code=302,
+            )
+
+        if resultado.resultado == "error":
+            logger.error(
+                "No se pudo verificar el pago %s al volver de Mercado Pago",
+                payment_id,
+            )
+
+    if estado == "failure":
+        return RedirectResponse(
+            url=f"{frontend_url}/checkout",
+            status_code=302,
+        )
+
+    return RedirectResponse(
+        url=f"{frontend_url}/mis-pedidos",
+        status_code=302,
+    )
 
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
-def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
-    ids = {item.producto_id for item in payload.items}
-    productos = db.scalars(select(Producto).where(Producto.id.in_(ids), Producto.activo == True)).all()
-    productos_por_id = {p.id: p for p in productos}
-
-    total = Decimal("0")
-    items_para_guardar = []
-    for item in payload.items:
-        producto = productos_por_id[item.producto_id]
-        if producto.stock < item.cantidad:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Lo sentimos, el producto '{producto.nombre}' se acaba de agotar o no tiene stock suficiente."
-            )
-        precio = Decimal(producto.precio)
-        total += precio * item.cantidad
-        items_para_guardar.append(ItemOrden(producto_id=producto.id, cantidad=item.cantidad, precio_unitario=precio))
-
-    total += Decimal(str(payload.costo_envio))
-
-    # ---- Find or Create Usuario ----
-    usuario = None
-    if payload.cliente_email:
-        usuario = db.scalars(select(Usuario).where(Usuario.email == payload.cliente_email)).first()
-        if not usuario:
-            nombre_completo = f"{payload.cliente_nombre or ''} {payload.cliente_apellido or ''}".strip()
-            usuario = Usuario(
-                nombre=nombre_completo,
-                email=payload.cliente_email,
-                telefono=payload.cliente_telefono
-            )
-            db.add(usuario)
-            db.commit()
-            db.refresh(usuario)
-
-    nueva_orden = Orden(
-        total=total,
-        items=items_para_guardar,
-        tipo_envio=payload.tipo_envio,
-        costo_envio=Decimal(str(payload.costo_envio)),
-        direccion_envio=payload.direccion_envio,
-        usuario_id=usuario.id if usuario else None,
-    )
-    db.add(nueva_orden)
-    db.commit()
-
-    nueva_orden = db.scalars(
-        select(Orden)
-        .options(
-            joinedload(Orden.cliente),
-            joinedload(Orden.items).joinedload(ItemOrden.producto),
+async def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
+    settings = get_settings()
+    public_api_url = settings.public_api_url.rstrip("/")
+    parsed_public_url = urlparse(public_api_url)
+    if (
+        parsed_public_url.scheme != "https"
+        or not parsed_public_url.hostname
+        or parsed_public_url.hostname in {"localhost", "127.0.0.1", "0.0.0.0"}
+    ):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "PUBLIC_API_URL debe ser una URL HTTPS pública accesible por "
+                "Mercado Pago; no puede ser localhost."
+            ),
         )
-        .where(Orden.id == nueva_orden.id)
-    ).unique().first()
 
-    if not nueva_orden:
-        raise HTTPException(status_code=500, detail="Error interno: No se pudo recargar la orden")
+    dir_data = _parsear_direccion_envio(payload.direccion_envio)
 
+    costo_envio = Decimal("0")
+    if payload.tipo_envio == "envio_domicilio":
+        cp = str(dir_data.get("codigo_postal") or "").strip()
+        if not cp:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="El código postal es obligatorio para envíos a domicilio.",
+            )
+        try:
+            tarifa = await cotizar_envio(cp, 2000, 0.0)
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("No se pudo cotizar el envío a domicilio para el CP %s", cp)
+            raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
+        costo_envio = _extraer_costo_tarifa(tarifa)
+
+    nueva_orden = crear_orden_con_reserva(db, payload, costo_envio=costo_envio)
     orden_id = nueva_orden.id
 
-    # ---- Preparar Mercado Pago ----
-    items_mp = []
-    for item in nueva_orden.items:
-        items_mp.append({
+    items_mp = [
+        {
+            "id": str(item.producto_id),
             "title": str(item.producto.nombre),
             "quantity": int(item.cantidad),
             "unit_price": float(item.precio_unitario),
             "currency_id": "ARS",
-        })
+        }
+        for item in nueva_orden.items
+    ]
 
     if nueva_orden.costo_envio > 0:
         items_mp.append({
@@ -1079,14 +1352,6 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
             "unit_price": float(nueva_orden.costo_envio),
             "currency_id": "ARS",
         })
-
-    # Preparar datos de dirección y comprador solo con campos válidos
-    dir_data = {}
-    if payload.direccion_envio:
-        try:
-            dir_data = json.loads(payload.direccion_envio) if isinstance(payload.direccion_envio, str) else payload.direccion_envio
-        except Exception:
-            pass
 
     payer_data: dict = {
         "email": payload.cliente_email if payload.cliente_email else "clientedeprueba@gmail.com",
@@ -1113,32 +1378,37 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
         "items": items_mp,
         "payer": payer_data,
         "back_urls": {
-            "success": f"{NGROK_PUBLIC_URL}/api/mp/retorno/success",
-            "failure": f"{NGROK_PUBLIC_URL}/api/mp/retorno/failure",
-            "pending": f"{NGROK_PUBLIC_URL}/api/mp/retorno/pending"
+            "success": f"{public_api_url}/api/mp/retorno/success",
+            "failure": f"{public_api_url}/api/mp/retorno/failure",
+            "pending": f"{public_api_url}/api/mp/retorno/pending",
         },
-        "notification_url": f"{NGROK_PUBLIC_URL}/webhook/mercadopago",
+        "notification_url": (
+            f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
+        ),
         "auto_return": "approved",
-        "external_reference": str(nueva_orden.id)
+        "external_reference": str(nueva_orden.id),
     }
 
     try:
         preference_response = mp_sdk.preference().create(preference_data)
-    except Exception as exc:
-        _eliminar_orden_huerfana(db, orden_id)
-        print("❌ ERROR MP (excepción):", exc)
+    except Exception:
+        _compensar_orden_por_fallo_pago(db, orden_id, "excepcion_creando_preferencia")
+        logger.exception("Error creando preferencia de Mercado Pago para la orden %s", orden_id)
         raise HTTPException(status_code=502, detail="No se pudo comunicar con Mercado Pago")
 
     if not isinstance(preference_response, dict) or preference_response.get("status") not in [200, 201]:
-        _eliminar_orden_huerfana(db, orden_id)
-        print("❌ ERROR MP:", preference_response)
+        _compensar_orden_por_fallo_pago(db, orden_id, "preferencia_rechazada")
+        logger.error("Mercado Pago rechazó la preferencia de la orden %s: %s", orden_id, preference_response)
         raise HTTPException(status_code=502, detail="Mercado Pago no aceptó la creación de la preferencia")
 
     respuesta_mp = preference_response.get("response") or {}
-    init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
+    if settings.environment.lower() == "production":
+        init_point = respuesta_mp.get("init_point")
+    else:
+        init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
     if not init_point:
-        _eliminar_orden_huerfana(db, orden_id)
-        print("❌ ERROR MP (sin init_point):", preference_response)
+        _compensar_orden_por_fallo_pago(db, orden_id, "preferencia_sin_init_point")
+        logger.error("Mercado Pago no devolvió init_point para la orden %s: %s", orden_id, preference_response)
         raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un enlace de pago válido")
 
     return {
@@ -1147,105 +1417,275 @@ def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
     }
 
 
+def _validar_firma_webhook(request: Request) -> str:
+    x_signature = (request.headers.get("x-signature") or "").strip()
+    x_request_id = (request.headers.get("x-request-id") or "").strip()
+    data_id = (request.query_params.get("data.id") or "").strip()
+
+    settings = get_settings()
+    secret_obj = settings.mercadopago_webhook_secret
+    secret = secret_obj.get_secret_value() if secret_obj else ""
+    if not secret:
+        logger.error("MERCADOPAGO_WEBHOOK_SECRET no está configurado")
+        raise HTTPException(
+            status_code=500,
+            detail="La validación de firma del webhook no está configurada",
+        )
+
+    try:
+        validate_webhook_signature(
+            x_signature or None,
+            x_request_id or None,
+            data_id or None,
+            secret,
+            tolerance_seconds=settings.mercadopago_webhook_tolerance_seconds,
+        )
+    except WebhookSignatureError as exc:
+        if exc.reason == "missing_headers":
+            logger.warning("Webhook rechazado: faltan x-signature o x-request-id")
+            raise HTTPException(status_code=403, detail="Firma de webhook ausente") from exc
+        logger.warning(
+            "Webhook rechazado: firma inválida (%s, request-id=%s)",
+            exc.reason,
+            x_request_id,
+        )
+        raise HTTPException(status_code=403, detail="Firma de webhook inválida") from exc
+
+    return data_id
+
+
+@dataclass(frozen=True)
+class ResultadoPago:
+    resultado: str
+    orden_id: int | None = None
+    payment_status: str | None = None
+    payment_id: str | None = None
+    error: bool = False
+
+
+def _procesar_pago_mercadopago(
+    db: Session,
+    payment_id: str,
+    background_tasks: BackgroundTasks,
+) -> ResultadoPago:
+    try:
+        payment_response = mp_sdk.payment().get(payment_id)
+    except Exception:
+        logger.exception("Error consultando el pago %s en Mercado Pago", payment_id)
+        return ResultadoPago(
+            resultado="error",
+            payment_id=payment_id,
+            error=True,
+        )
+
+    if not isinstance(payment_response, dict) or payment_response.get("status") != 200:
+        logger.error("Mercado Pago no devolvió el pago %s: %s", payment_id, payment_response)
+        return ResultadoPago(
+            resultado="error",
+            payment_id=payment_id,
+            error=True,
+        )
+
+    payment = payment_response.get("response") or {}
+    external_reference = payment.get("external_reference")
+    payment_status = payment.get("status")
+
+    if not external_reference or not str(external_reference).isdigit():
+        logger.warning("Pago %s sin external_reference válido: %s", payment_id, external_reference)
+        return ResultadoPago(
+            resultado="ignored",
+            payment_status=payment_status,
+            payment_id=payment_id,
+        )
+
+    orden_id = int(external_reference)
+
+    if payment_status == "approved":
+        resultado = confirmar_orden_pagada(db, orden_id)
+
+        if resultado.orden is None:
+            logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id)
+            return ResultadoPago(
+                resultado="not_found",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id,
+            )
+        if resultado.ya_estaba_pagada:
+            logger.info("El pago %s ya estaba aplicado a la orden %s", payment_id, orden_id)
+            return ResultadoPago(
+                resultado="already_paid",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id,
+            )
+        if not resultado.confirmada:
+            logger.error(
+                "Pago aprobado %s para orden %s no confirmable (%s). Se requiere reembolso.",
+                payment_id,
+                orden_id,
+                resultado.motivo,
+            )
+            return ResultadoPago(
+                resultado="refund_required",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id,
+            )
+
+        orden = resultado.orden
+
+        for item in orden.items:
+            producto = item.producto
+            if producto is None:
+                continue
+
+            if producto.stock == 0:
+                background_tasks.add_task(
+                    enviar_alerta_stock_agotado,
+                    producto.id,
+                    producto.nombre,
+                )
+                logger.warning("PRODUCTO AGOTADO: %s (ID: %s)", producto.nombre, producto.id)
+            elif producto.stock <= LOW_STOCK_THRESHOLD:
+                background_tasks.add_task(
+                    enviar_alerta_stock_bajo,
+                    producto.id,
+                    producto.nombre,
+                    producto.stock,
+                )
+                logger.warning(
+                    "Alerta stock bajo: %s (ID: %s) - Stock: %s",
+                    producto.nombre,
+                    producto.id,
+                    producto.stock,
+                )
+
+        items_para_email = [
+            {
+                "cantidad": item.cantidad,
+                "producto_nombre": item.producto.nombre if item.producto else "Producto eliminado",
+                "precio_unitario": float(item.precio_unitario),
+            }
+            for item in orden.items
+        ]
+
+        cliente = orden.cliente
+        cliente_data = {
+            "nombre": cliente.nombre if cliente else "",
+            "apellido": "",
+            "email": cliente.email if cliente else "",
+            "telefono": (cliente.telefono or "") if cliente else "",
+        }
+
+        detalles_venta = {
+            "orden_id": orden.id,
+            "total": float(orden.total),
+            "tipo_envio": orden.tipo_envio,
+            "items": items_para_email,
+            "cliente": cliente_data,
+            "direccion_envio": orden.direccion_envio,
+        }
+
+        background_tasks.add_task(enviar_alerta_venta, detalles_venta)
+        logger.info("Orden %s marcada como pagada sin volver a descontar stock", orden_id)
+        return ResultadoPago(
+            resultado="ok",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id,
+        )
+
+    if payment_status in {"rejected", "cancelled", "expired"}:
+        cancelada = cancelar_orden_y_restaurar_stock(db, orden_id)
+        logger.info(
+            "Pago %s con estado %s. Orden %s compensada=%s",
+            payment_id,
+            payment_status,
+            orden_id,
+            cancelada,
+        )
+        return ResultadoPago(
+            resultado="cancelled" if cancelada else "noop",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id,
+        )
+
+    if payment_status in {"refunded", "charged_back"}:
+        reembolsada = cancelar_orden_y_restaurar_stock(
+            db,
+            orden_id,
+            estados_permitidos=("pagado",),
+            nuevo_estado="reembolsado",
+        )
+        logger.info(
+            "Pago %s con estado %s. Orden %s reembolsada=%s",
+            payment_id,
+            payment_status,
+            orden_id,
+            reembolsada,
+        )
+        return ResultadoPago(
+            resultado="refunded" if reembolsada else "noop",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id,
+        )
+
+    logger.info(
+        "Pago %s en estado %s; la orden %s conserva la reserva de stock",
+        payment_id,
+        payment_status,
+        orden_id,
+    )
+    return ResultadoPago(
+        resultado="pending",
+        orden_id=orden_id,
+        payment_status=payment_status,
+        payment_id=payment_id,
+    )
+
+
 @app.post("/webhook/mercadopago")
-async def mercadopago_webhook(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+async def mercadopago_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    data_id_firmado = _validar_firma_webhook(request)
+
     try:
         body = await request.json()
-        print("🔔 Webhook MP recibido:", body)
-        
-        if body.get("type") == "payment":
-            payment_id = body.get("data", {}).get("id")
-            if not payment_id:
-                return {"status": "ignored"}
-            
-            payment_response = mp_sdk.payment().get(payment_id)
-            if payment_response.get("status") != 200:
-                print("❌ Error obteniendo pago:", payment_response)
-                return {"status": "error"}
-            
-            payment = payment_response["response"]
-            external_reference = payment.get("external_reference")
-            payment_status = payment.get("status")
-            
-            if not external_reference:
-                return {"status": "ignored"}
-            
-            orden_id = int(external_reference)
+    except Exception:
+        raise HTTPException(status_code=400, detail="El cuerpo del webhook no es JSON válido")
 
-            orden = db.scalars(
-                select(Orden)
-                .options(
-                    joinedload(Orden.cliente),
-                    joinedload(Orden.items).joinedload(ItemOrden.producto),
-                )
-                .where(Orden.id == orden_id)
-            ).unique().first()
+    if not isinstance(body, dict) or body.get("type") != "payment":
+        return {"status": "ignored"}
 
-            if not orden:
-                print(f"❌ Orden {orden_id} no encontrada")
-                return {"status": "not_found"}
+    if not data_id_firmado:
+        logger.warning("Webhook de pago rechazado: falta data.id firmado en el query string")
+        raise HTTPException(status_code=403, detail="Falta data.id firmado")
 
-            if payment_status == "approved" and orden.estado != "pagado":
-                orden.estado = "pagado"
+    data = body.get("data")
+    body_data_id = data.get("id") if isinstance(data, dict) else None
 
-                for item in orden.items:
-                    producto = item.producto
-                    if producto:
-                        producto.stock = max(0, producto.stock - item.cantidad)
+    if (
+        body_data_id
+        and str(body_data_id).lower() != data_id_firmado.lower()
+    ):
+        logger.warning(
+            "Webhook rechazado: data.id del cuerpo no coincide con el firmado (%s != %s)",
+            body_data_id,
+            data_id_firmado,
+        )
+        raise HTTPException(status_code=403, detail="data.id no coincide con la firma")
 
-                        if producto.stock == 0:
+    resultado = _procesar_pago_mercadopago(db, data_id_firmado, background_tasks)
+    if resultado.error:
+        raise HTTPException(status_code=502, detail="No se pudo consultar el pago")
 
-                            background_tasks.add_task(
-                                enviar_alerta_stock_agotado,
-                                producto.id,
-                                producto.nombre
-                            )
-                            print(f"🚨 PRODUCTO AGOTADO Y DESACTIVADO: {producto.nombre} (ID: {producto.id})")
-
-                        elif producto.stock <= LOW_STOCK_THRESHOLD:
-                            background_tasks.add_task(
-                                enviar_alerta_stock_bajo,
-                                producto.id,
-                                producto.nombre,
-                                producto.stock
-                            )
-                            print(f"⚠️ Alerta stock bajo: {producto.nombre} (ID: {producto.id}) - Stock: {producto.stock}")
-
-                items_para_email = [
-                    {
-                        "cantidad": item.cantidad,
-                        "producto_nombre": item.producto.nombre,
-                        "precio_unitario": float(item.precio_unitario),
-                    }
-                    for item in orden.items
-                ]
-
-                cliente = orden.cliente
-                cliente_data = {
-                    "nombre": cliente.nombre if cliente else "",
-                    "apellido": "",
-                    "email": cliente.email if cliente else "",
-                    "telefono": (cliente.telefono or "") if cliente else "",
-                }
-
-                detalles_venta = {
-                    "orden_id": orden.id,
-                    "total": float(orden.total),
-                    "tipo_envio": orden.tipo_envio,
-                    "items": items_para_email,
-                    "cliente": cliente_data,
-                    "direccion_envio": orden.direccion_envio,
-                }
-
-                db.commit()
-                print(f"✅ Orden {orden_id} marcada como pagada y stock descontado")
-
-                background_tasks.add_task(enviar_alerta_venta, detalles_venta)
-        
-        return {"status": "ok"}
-    except Exception as e:
-        print("❌ Error en webhook:", str(e))
-        return {"status": "error", "detail": str(e)}
+    return {"status": resultado.resultado}
 
 
 @app.get("/api/ordenes/{orden_id}/factura")
@@ -1537,6 +1977,41 @@ async def revision_diaria_stock():
         db.close()
 
 
+def _liberar_ordenes_pendientes_expiradas() -> int:
+    db = SessionLocal()
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
+        ordenes_ids = db.scalars(
+            select(Orden.id)
+            .where(Orden.estado == "pendiente", Orden.fecha_creacion < cutoff)
+            .order_by(Orden.id)
+        ).all()
+        db.rollback()
+
+        canceladas = 0
+        for orden_id in ordenes_ids:
+            try:
+                if cancelar_orden_y_restaurar_stock(db, orden_id):
+                    canceladas += 1
+            except Exception:
+                db.rollback()
+                logger.exception("No se pudo liberar la orden pendiente %s", orden_id)
+
+        return canceladas
+    except Exception:
+        db.rollback()
+        logger.exception("Error liberando órdenes pendientes expiradas")
+        return 0
+    finally:
+        db.close()
+
+
+async def liberar_ordenes_pendientes_expiradas():
+    canceladas = await asyncio.to_thread(_liberar_ordenes_pendientes_expiradas)
+    if canceladas:
+        logger.info("Órdenes pendientes expiradas compensadas: %s", canceladas)
+
+
 # --- INICIALIZADOR DEL SCHEDULER ---
 scheduler = AsyncIOScheduler()
 
@@ -1544,8 +2019,17 @@ scheduler = AsyncIOScheduler()
 def iniciar_tareas_programadas():
     # Programar la revisión para todos los días a las 08:00 AM
     scheduler.add_job(revision_diaria_stock, 'cron', hour=8, minute=0)
+    scheduler.add_job(
+        liberar_ordenes_pendientes_expiradas,
+        "interval",
+        minutes=5,
+        id="liberar_ordenes_pendientes_expiradas",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.start()
-    print("⏰ Reloj interno iniciado. Revisión de stock programada para las 08:00 AM todos los días.")
+    print("⏰ Reloj interno iniciado. Revisión de stock diaria y liberación de órdenes pendientes cada 5 minutos.")
 
 
 # ============================================
