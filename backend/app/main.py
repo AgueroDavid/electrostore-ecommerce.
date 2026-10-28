@@ -1451,10 +1451,10 @@ async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depe
 
     try:
         preference_response = mp_sdk.preference().create(preference_data)
-    except Exception:
+    except Exception as e:
         _compensar_orden_por_fallo_pago(db, orden_id, "excepcion_creando_preferencia")
         logger.exception("Error creando preferencia de Mercado Pago para la orden %s", orden_id)
-        raise HTTPException(status_code=502, detail="No se pudo comunicar con Mercado Pago")
+        raise HTTPException(status_code=503, detail='Error de comunicación con la pasarela de pagos. Por favor, intente nuevamente en unos minutos.')
 
     if not isinstance(preference_response, dict) or preference_response.get("status") not in [200, 201]:
         _compensar_orden_por_fallo_pago(db, orden_id, "preferencia_rechazada")
