@@ -29,6 +29,7 @@ def obtener_productos_bajo_stock():
         stmt = (
             select(Producto)
             .options(joinedload(Producto.categoria_rel))
+            .where(Producto.activo == True)
             .where(Producto.stock < LOW_STOCK_THRESHOLD)
             .order_by(Producto.stock.asc())
         )

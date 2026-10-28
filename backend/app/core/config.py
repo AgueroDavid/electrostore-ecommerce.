@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -5,15 +6,16 @@ from dotenv import load_dotenv
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Forzamos la ruta como string absoluto para que Pydantic no se confunda
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-ENV_FILE = BACKEND_DIR / ".env"
+ENV_FILENAME = os.getenv("ENV_FILE", ".env.development")
+ENV_PATH = str(BACKEND_DIR / ENV_FILENAME)
 
-load_dotenv(dotenv_path=ENV_FILE, override=False)
-
+load_dotenv(dotenv_path=ENV_PATH, override=False)
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=ENV_FILE,
+        env_file=ENV_PATH,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -85,4 +87,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings() #type: ignore
