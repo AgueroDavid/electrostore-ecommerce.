@@ -21,7 +21,9 @@ from fpdf import FPDF
 from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse, RedirectResponse
+import psycopg2
+from psycopg2.extras import RealDictCursor
+from fastapi.responses import StreamingResponse, RedirectResponse, Response
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -1706,44 +1708,91 @@ def _procesar_pago_mercadopago(
 
 
 @app.post("/webhook/mercadopago")
+@app.post("/api/webhooks/mercadopago")
 async def mercadopago_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    x_signature: str = Header(None),
 ):
-    data_id_firmado = _validar_firma_webhook(request)
-
+    settings = get_settings()
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="El cuerpo del webhook no es JSON válido")
 
-    if not isinstance(body, dict) or body.get("type") != "payment":
-        return {"status": "ignored"}
+    if not isinstance(body, dict):
+        return Response(status_code=200)
 
-    if not data_id_firmado:
-        logger.warning("Webhook de pago rechazado: falta data.id firmado en el query string")
-        raise HTTPException(status_code=403, detail="Falta data.id firmado")
+    topic_or_type = body.get("type") or body.get("topic") or ""
+    payment_id = None
+    if topic_or_type == "payment":
+        payment_id = (body.get("data") or {}).get("id") or body.get("id")
+    elif body.get("action") == "payment.created" or body.get("action") == "payment.updated":
+        payment_id = (body.get("data") or {}).get("id")
+    if not payment_id:
+        return Response(status_code=200)
 
-    data = body.get("data")
-    body_data_id = data.get("id") if isinstance(data, dict) else None
+    data_id = str(payment_id)
+    if x_signature is None:
+        raise HTTPException(status_code=403, detail="Firma inválida")
+    secret = getattr(settings, "MP_WEBHOOK_SECRET", "")
+    if not secret and hasattr(settings, "mercadopago_webhook_secret"):
+        try:
+            secret = settings.mercadopago_webhook_secret.get_secret_value()
+        except Exception:
+            secret = ""
+    if not verify_mp_signature(x_signature, data_id, secret):
+        raise HTTPException(status_code=403, detail="Firma inválida")
+    try:
+        data_id_firmado2 = _validar_firma_webhook(request)
+        if data_id_firmado2:
+            data_id = str(data_id_firmado2)
+    except WebhookSignatureError:
+        raise HTTPException(status_code=403, detail="Firma inválida")
+    except Exception:
+        pass
 
-    if (
-        body_data_id
-        and str(body_data_id).lower() != data_id_firmado.lower()
-    ):
-        logger.warning(
-            "Webhook rechazado: data.id del cuerpo no coincide con el firmado (%s != %s)",
-            body_data_id,
-            data_id_firmado,
-        )
-        raise HTTPException(status_code=403, detail="data.id no coincide con la firma")
+    try:
+        payment_info = mp_sdk.payment().get(int(payment_id))
+        response_mp = payment_info.get("response") if isinstance(payment_info, dict) else None
+        if isinstance(response_mp, dict):
+            status_pago = response_mp.get("status")
+            external_reference = response_mp.get("external_reference")
+            if external_reference:
+                conn = None
+                cur = None
+                try:
+                    db_url = settings.database_url
+                    conn = psycopg2.connect(db_url)
+                    cur = conn.cursor()
+                    cur.execute(
+                        "UPDATE ordenes SET estado = %s, payment_id = %s WHERE id = %s",
+                        (status_pago or "unknown", str(payment_id), int(external_reference)),
+                    )
+                    conn.commit()
+                except Exception:
+                    if conn:
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                    logger.exception("Error actualizando orden desde webhook MP")
+                finally:
+                    if cur:
+                        try:
+                            cur.close()
+                        except Exception:
+                            pass
+                    if conn:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+    except Exception:
+        logger.exception("Error consultando pago en Mercado Pago desde webhook")
 
-    resultado = _procesar_pago_mercadopago(db, data_id_firmado, background_tasks)
-    if resultado.error:
-        raise HTTPException(status_code=502, detail="No se pudo consultar el pago")
-
-    return {"status": resultado.resultado}
+    return Response(status_code=200)
 
 
 @app.get("/api/ordenes/{orden_id}/factura")
