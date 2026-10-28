@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fpdf import FPDF
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, RedirectResponse
@@ -46,6 +46,27 @@ from app.andreani import cotizar_envio
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 limiter = Limiter(key_func=get_remote_address)
+
+
+def verify_mp_signature(x_signature: str, data_id: str, secret: str) -> bool:
+    if not x_signature:
+        return False
+    try:
+        parts = {}
+        for part in x_signature.split(","):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                parts[k.strip()] = v.strip()
+        ts = parts.get("ts", "")
+        v1 = parts.get("v1", "")
+        if not ts or not v1:
+            return False
+        manifest = f"id:{data_id};request-id:;ts:{ts};"
+        digest = hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(digest, v1)
+    except Exception:
+        return False
+
 
 # Carga variables
 load_dotenv()
