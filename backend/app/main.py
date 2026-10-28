@@ -23,6 +23,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, RedirectResponse
 
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+
 from pydantic import BaseModel, Field, SecretStr
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
@@ -39,6 +44,8 @@ from app.security.webhook_signature import (
 from app.andreani import cotizar_envio
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+limiter = Limiter(key_func=get_remote_address)
 
 # Carga variables
 load_dotenv()
@@ -398,13 +405,25 @@ class ItemOrdenCreate(BaseModel):
 
 class OrdenCreate(BaseModel):
     items: list[ItemOrdenCreate] = Field(min_length=1)
-    tipo_envio: str = "retiro_local"
-    direccion_envio: str | None = None
+    tipo_envio: str = Field(default="retiro_local", max_length=20)
+    direccion_envio: str | None = Field(default=None, max_length=2000)
     # Datos del cliente
-    cliente_nombre: str | None = None
-    cliente_apellido: str | None = None
-    cliente_email: str | None = None
-    cliente_telefono: str | None = None
+    cliente_nombre: str | None = Field(
+        default=None,
+        max_length=100,
+        pattern=r"^[a-zA-Z0-9\s,.\-áéíóúÁÉÍÓÚñÑ]+$",
+    )
+    cliente_apellido: str | None = Field(
+        default=None,
+        max_length=100,
+        pattern=r"^[a-zA-Z0-9\s,.\-áéíóúÁÉÍÓÚñÑ]+$",
+    )
+    cliente_email: str | None = Field(default=None, max_length=254)
+    cliente_telefono: str | None = Field(
+        default=None,
+        max_length=30,
+        pattern=r"^[0-9+\-\s()]+$",
+    )
 
 
 class UsuarioOut(BaseModel):
@@ -476,9 +495,16 @@ ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecnología", version="1.0.0")
 
+app.state.limiter = limiter
+from slowapi.errors import RateLimitExceeded as _RateLimitExceeded
+from slowapi import _rate_limit_exceeded_handler
+
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore
+app.add_middleware(SlowAPIMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=get_settings().cors_origin_list,
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -888,15 +914,25 @@ async def importar_productos_excel(
 
 
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
+@app.delete("/api/productos/{producto_id}")
+def eliminar_producto(producto_id: int, db: Session = Depends(get_db)):
+    producto = db.get(Producto, producto_id)
+    if not producto:
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    producto.activo = False
+    db.commit()
+    return {"mensaje": "Producto eliminado correctamente"}
+
+
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
 def actualizar_producto(
     producto_id: int,
-    nombre: str | None = Form(None),
-    precio: float | None = Form(None),
-    stock: int | None = Form(None),
-    categoria_id: int | None = Form(None),
-    descripcion: str | None = Form(None),
-    imagenes_existentes: str = Form("[]"), # JSON array con IDs de imágenes a conservar, en orden
+    nombre: str = Form(None),
+    precio: float = Form(None),
+    stock: int = Form(None),
+    categoria_id: int = Form(None),
+    descripcion: str = Form(None),
+    activo: bool = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ):
@@ -1295,7 +1331,8 @@ def retorno_mercadopago(
     )
 
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
-async def crear_orden(payload: OrdenCreate, db: Session = Depends(get_db)):
+@limiter.limit("5/minute")
+async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depends(get_db)):
     settings = get_settings()
     public_api_url = settings.public_api_url.rstrip("/")
     parsed_public_url = urlparse(public_api_url)
