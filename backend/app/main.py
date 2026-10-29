@@ -7,8 +7,6 @@ import asyncio
 import unicodedata
 import pandas as pd
 import mercadopago
-import hmac
-import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
 from io import BytesIO
@@ -20,7 +18,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fpdf import FPDF
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import psycopg2
@@ -50,26 +48,6 @@ from app.andreani import cotizar_envio
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 limiter = Limiter(key_func=get_remote_address)
-
-
-def verify_mp_signature(x_signature: str, data_id: str, secret: str) -> bool:
-    if not x_signature:
-        return False
-    try:
-        parts = {}
-        for part in x_signature.split(","):
-            if "=" in part:
-                k, v = part.split("=", 1)
-                parts[k.strip()] = v.strip()
-        ts = parts.get("ts", "")
-        v1 = parts.get("v1", "")
-        if not ts or not v1:
-            return False
-        manifest = f"id:{data_id};request-id:;ts:{ts};"
-        digest = hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(digest, v1)
-    except Exception:
-        return False
 
 
 # Carga variables
@@ -659,6 +637,7 @@ class EstadoEnvioUpdate(BaseModel):
     estado_envio: str
 
 
+# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.put("/api/admin/ordenes/{orden_id}/estado", response_model=OrdenOut)
 def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Session = Depends(get_db)):
     estados_validos = ['pendiente', 'pagado', 'enviado', 'entregado', 'cancelado']
@@ -690,6 +669,7 @@ def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Sessi
     return orden
 
 
+# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.put("/api/admin/ordenes/{orden_id}/estado_envio")
 def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Session = Depends(get_db)):
     orden = db.get(Orden, orden_id)
@@ -708,6 +688,7 @@ def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Sessi
     return {"mensaje": "Estado de envío actualizado", "estado_envio": orden.estado_envio}
 
 
+# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.delete("/api/admin/ordenes/{orden_id}", status_code=status.HTTP_204_NO_CONTENT)
 def eliminar_orden(orden_id: int, db: Session = Depends(get_db)):
     orden = db.get(Orden, orden_id)
@@ -1217,7 +1198,11 @@ def _compensar_orden_por_fallo_pago(db: Session, orden_id: int, motivo: str) -> 
         logger.exception("No se pudo compensar la orden %s (%s)", orden_id, motivo)
 
 
-def confirmar_orden_pagada(db: Session, orden_id: int) -> ResultadoConfirmacionOrden:
+def confirmar_orden_pagada(
+    db: Session,
+    orden_id: int,
+    monto_pagado: Decimal,
+) -> ResultadoConfirmacionOrden:
     with db.begin():
         orden = db.scalars(
             select(Orden)
@@ -1242,6 +1227,12 @@ def confirmar_orden_pagada(db: Session, orden_id: int) -> ResultadoConfirmacionO
                 orden=orden,
                 confirmada=False,
                 motivo=f"estado_{orden.estado}",
+            )
+        if monto_pagado < orden.total:
+            return ResultadoConfirmacionOrden(
+                orden=orden,
+                confirmada=False,
+                motivo="pago_insuficiente",
             )
 
         orden.estado = "pagado"
@@ -1531,6 +1522,10 @@ async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depe
         ),
         "auto_return": "approved",
         "external_reference": str(nueva_orden.id),
+        "expires": True,
+        "expiration_date_to": (
+            datetime.now(timezone.utc) + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
+        ).isoformat(timespec="milliseconds"),
     }
 
     try:
@@ -1645,7 +1640,8 @@ def _procesar_pago_mercadopago(
     orden_id = int(external_reference)
 
     if payment_status == "approved":
-        resultado = confirmar_orden_pagada(db, orden_id)
+        monto_pagado = Decimal(str(payment.get("transaction_amount", 0)))
+        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado)
 
         if resultado.orden is None:
             logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id)
@@ -1797,9 +1793,7 @@ async def mercadopago_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    x_signature: str = Header(None),
 ):
-    settings = get_settings()
     try:
         body = await request.json()
     except Exception:
@@ -1817,71 +1811,13 @@ async def mercadopago_webhook(
     if not payment_id:
         return Response(status_code=200)
 
-    data_id = str(payment_id)
-    if x_signature is None:
-        raise HTTPException(status_code=403, detail="Firma inválida")
-    
-    secret = getattr(settings, "MP_WEBHOOK_SECRET", "")
-    if not secret and hasattr(settings, "mercadopago_webhook_secret"):
-        try:
-            webhook_obj = settings.mercadopago_webhook_secret
-            secret = webhook_obj.get_secret_value() if webhook_obj else ""
-        except Exception:
-            secret = ""
-            
-    if not verify_mp_signature(x_signature, data_id, secret):
-        raise HTTPException(status_code=403, detail="Firma inválida")
-    try:
-        data_id_firmado2 = _validar_firma_webhook(request)
-        if data_id_firmado2:
-            data_id = str(data_id_firmado2)
-    except WebhookSignatureError:
-        raise HTTPException(status_code=403, detail="Firma inválida")
-    except Exception:
-        pass
-
-    try:
-        payment_info = mp_sdk.payment().get(int(payment_id))
-        response_mp = payment_info.get("response") if isinstance(payment_info, dict) else None
-        if isinstance(response_mp, dict):
-            status_pago = response_mp.get("status")
-            external_reference = response_mp.get("external_reference")
-            if external_reference:
-                conn = None
-                cur = None
-                try:
-                    db_url = settings.database_url
-                    conn = psycopg2.connect(db_url)
-                    cur = conn.cursor()
-                    cur.execute(
-                        "UPDATE ordenes SET estado = %s, id_pago = %s WHERE id = %s",
-                        (status_pago or "unknown", str(payment_id), int(external_reference)),
-                    )
-                    conn.commit()
-                except Exception:
-                    if conn:
-                        try:
-                            conn.rollback()
-                        except Exception:
-                            pass
-                    logger.exception("Error actualizando orden desde webhook MP")
-                finally:
-                    if cur:
-                        try:
-                            cur.close()
-                        except Exception:
-                            pass
-                    if conn:
-                        try:
-                            conn.close()
-                        except Exception:
-                            pass
-    except Exception:
-        logger.exception("Error consultando pago en Mercado Pago desde webhook")
+    _validar_firma_webhook(request)
+    _procesar_pago_mercadopago(db, str(payment_id), background_tasks)
 
     return Response(status_code=200)
 
 
+# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.post("/api/ordenes/{orden_id}/reembolso")
 def reembolsar_orden(orden_id: int):
     settings = get_settings()
@@ -1917,6 +1853,9 @@ def reembolsar_orden(orden_id: int):
                 pass
             logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id)
             raise HTTPException(status_code=503, detail="Error de comunicación con la pasarela de pagos")
+
+        if refund_info.get("status") not in (200, 201):
+            raise HTTPException(status_code=502, detail="Mercado Pago rechazó el reembolso")
 
         try:
             cur.execute("UPDATE ordenes SET estado = %s WHERE id = %s", ("refunded", orden_id))
