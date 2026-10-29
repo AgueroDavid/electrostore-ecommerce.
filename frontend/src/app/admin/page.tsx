@@ -1237,8 +1237,39 @@ export default function AdminPanel() {
             <span>Total:</span>
             <span>{formatoARS(ordenSeleccionada?.total ?? 0)}</span>
           </div>
+          <div className="pt-4 mt-4 w-full flex justify-end">
+            <button
+              onClick={async () => {
+                if (!window.confirm('¿Confirmas el reembolso total vía Mercado Pago? Esta acción es irreversible.')) {
+                  return;
+                }
+                try {
+                  const res = await fetch(`http://localhost:8000/api/ordenes/${ordenSeleccionada?.id}/reembolso`, {
+                    method: 'POST',
+                  });
+                  if (res.ok) {
+                    setOrdenes((prev) =>
+                      prev.map((o) =>
+                        o.id === ordenSeleccionada?.id ? { ...o, estado: 'Reembolsado' } : o
+                      )
+                    );
+                    setOrdenSeleccionada((prev) => (prev ? { ...prev, estado: 'Reembolsado' } : prev));
+                    alert('Reembolso exitoso');
+                  } else {
+                    alert('Error al procesar el reembolso');
+                  }
+                } catch (error) {
+                  alert('Error al procesar el reembolso');
+                }
+              }}
+              className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
+            >
+              Procesar Reembolso
+            </button>
+          </div>
         </div>
       </Modal>
+      {(() => { console.log('Objeto orden en modal:', ordenSeleccionada); return null; })()}
     </div>
   );
 }

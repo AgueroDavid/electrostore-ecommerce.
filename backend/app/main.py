@@ -7,6 +7,8 @@ import asyncio
 import unicodedata
 import pandas as pd
 import mercadopago
+import hmac
+import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
 from io import BytesIO
@@ -73,9 +75,8 @@ def verify_mp_signature(x_signature: str, data_id: str, secret: str) -> bool:
 # Carga variables
 load_dotenv()
 
-mp_access_token = (
-    get_settings().mercadopago_access_token.get_secret_value().strip()
-)
+mp_token_obj = get_settings().mercadopago_access_token
+mp_access_token = mp_token_obj.get_secret_value().strip() if mp_token_obj else ""
 mp_sdk = mercadopago.SDK(mp_access_token)
 
 # Configuración de email desde variables de entorno
@@ -415,7 +416,18 @@ class ItemOrden(Base):
     producto: Mapped["Producto"] = relationship(back_populates="items_orden")
 
 
+logger = logging.getLogger(__name__)
+
 Base.metadata.create_all(bind=engine)
+try:
+    conn_patch = psycopg2.connect(get_settings().database_url)
+    cur_patch = conn_patch.cursor()
+    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS id_pago VARCHAR(100);")
+    conn_patch.commit()
+    cur_patch.close()
+    conn_patch.close()
+except Exception:
+    logger.exception("Error aplicando parche de esquema para ordenes.id_pago")
 
 
 # ---------------------------------------------------------------------------
@@ -536,10 +548,10 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-logger = logging.getLogger("uvicorn.error")
-logger.info("STATIC_DIR=%s (existe=%s)", STATIC_DIR, os.path.isdir(STATIC_DIR))
-logger.info("IMAGES_DIR=%s (existe=%s)", IMAGES_DIR, os.path.isdir(IMAGES_DIR))
-logger.info("Estáticos montados en /static -> %s", STATIC_DIR)
+logger_uvicorn = logging.getLogger("uvicorn.error")
+logger_uvicorn.info("STATIC_DIR=%s (existe=%s)", STATIC_DIR, os.path.isdir(STATIC_DIR))
+logger_uvicorn.info("IMAGES_DIR=%s (existe=%s)", IMAGES_DIR, os.path.isdir(IMAGES_DIR))
+logger_uvicorn.info("Estáticos montados en /static -> %s", STATIC_DIR)
 
 
 @app.get("/")
@@ -553,6 +565,77 @@ def listar_ordenes(db: Session = Depends(get_db)):
         joinedload(Orden.cliente),
         joinedload(Orden.items).joinedload(ItemOrden.producto)
     ).order_by(Orden.fecha_creacion.desc())).unique().all()
+
+
+@app.get("/api/pedidos/mis-pedidos")
+def mis_pedidos():
+    settings = get_settings()
+    conn = None
+    cur = None
+    try:
+        conn = psycopg2.connect(settings.database_url)
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """
+            SELECT o.id, o.total, o.fecha_creacion, o.tipo_envio, o.costo_envio, o.direccion_envio, o.estado
+            FROM ordenes o
+            ORDER BY o.fecha_creacion DESC
+            """
+        )
+        ordenes = cur.fetchall()
+        resultado = []
+        for orden in ordenes:
+            cur.execute(
+                """
+                SELECT io.producto_id, io.cantidad, io.precio_unitario, p.nombre
+                FROM items_orden io
+                JOIN productos p ON p.id = io.producto_id
+                WHERE io.orden_id = %s
+                """,
+                (orden["id"],),
+            )
+            items = cur.fetchall()
+            items_formateados = []
+            for item in items:
+                items_formateados.append(
+                    {
+                        "producto_id": item["producto_id"],
+                        "cantidad": item["cantidad"],
+                        "precio_unitario": float(item["precio_unitario"]) if item["precio_unitario"] is not None else 0.0,
+                        "nombre": item["nombre"],
+                        "producto": {
+                            "id": item["producto_id"],
+                            "nombre": item["nombre"],
+                        },
+                    }
+                )
+            resultado.append(
+                {
+                    "id": orden["id"],
+                    "total": float(orden["total"]) if orden["total"] is not None else 0.0,
+                    "fecha_creacion": orden["fecha_creacion"].isoformat() if orden["fecha_creacion"] else None,
+                    "tipo_envio": orden["tipo_envio"],
+                    "costo_envio": float(orden["costo_envio"]) if orden["costo_envio"] is not None else 0.0,
+                    "direccion_envio": orden["direccion_envio"],
+                    "estado": orden["estado"],
+                    "items": items_formateados,
+                }
+            )
+        return resultado
+    except Exception as e:
+        print(f"ERROR CRÍTICO MIS-PEDIDOS: {e}")
+        raise HTTPException(status_code=500, detail="Error al obtener pedidos")
+    finally:
+        if cur:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 class EstadoPagoOut(BaseModel):
@@ -956,6 +1039,7 @@ def actualizar_producto(
     categoria_id: int = Form(None),
     descripcion: str = Form(None),
     activo: bool = Form(None),
+    imagenes_existentes: str = Form(default="[]"),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
 ):
@@ -1736,12 +1820,15 @@ async def mercadopago_webhook(
     data_id = str(payment_id)
     if x_signature is None:
         raise HTTPException(status_code=403, detail="Firma inválida")
+    
     secret = getattr(settings, "MP_WEBHOOK_SECRET", "")
     if not secret and hasattr(settings, "mercadopago_webhook_secret"):
         try:
-            secret = settings.mercadopago_webhook_secret.get_secret_value()
+            webhook_obj = settings.mercadopago_webhook_secret
+            secret = webhook_obj.get_secret_value() if webhook_obj else ""
         except Exception:
             secret = ""
+            
     if not verify_mp_signature(x_signature, data_id, secret):
         raise HTTPException(status_code=403, detail="Firma inválida")
     try:
@@ -1767,7 +1854,7 @@ async def mercadopago_webhook(
                     conn = psycopg2.connect(db_url)
                     cur = conn.cursor()
                     cur.execute(
-                        "UPDATE ordenes SET estado = %s, payment_id = %s WHERE id = %s",
+                        "UPDATE ordenes SET estado = %s, id_pago = %s WHERE id = %s",
                         (status_pago or "unknown", str(payment_id), int(external_reference)),
                     )
                     conn.commit()
@@ -1793,6 +1880,77 @@ async def mercadopago_webhook(
         logger.exception("Error consultando pago en Mercado Pago desde webhook")
 
     return Response(status_code=200)
+
+
+@app.post("/api/ordenes/{orden_id}/reembolso")
+def reembolsar_orden(orden_id: int):
+    settings = get_settings()
+    conn = None
+    cur = None
+    try:
+        db_url = settings.database_url
+        conn = psycopg2.connect(db_url)
+        conn.autocommit = False
+        cur = conn.cursor()
+        payment_id = None
+        try:
+            cur.execute("SELECT id_pago FROM ordenes WHERE id = %s", (orden_id,))
+            row = cur.fetchone()
+            if row and row[0] is not None:
+                payment_id = row[0]
+        except Exception as e:
+            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise HTTPException(status_code=404, detail="Orden no encontrada o sin pago registrado")
+        if payment_id is None:
+            raise HTTPException(status_code=404, detail="Orden no encontrada o sin pago registrado")
+        try:
+            refund_info = mp_sdk.refund().create(int(payment_id))
+        except Exception as e:
+            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id)
+            raise HTTPException(status_code=503, detail="Error de comunicación con la pasarela de pagos")
+
+        try:
+            cur.execute("UPDATE ordenes SET estado = %s WHERE id = %s", ("refunded", orden_id))
+        except Exception as e:
+            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        conn.commit()
+        return {"mensaje": "Reembolso procesado", "status": "success"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"ERROR CRÍTICO REEMBOLSO: {e}")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        logger.exception("Error en proceso de reembolso para orden %s", orden_id)
+        raise HTTPException(status_code=500, detail="Error al procesar el reembolso")
+    finally:
+        if cur:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 @app.get("/api/ordenes/{orden_id}/factura")
