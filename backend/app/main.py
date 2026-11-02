@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fpdf import FPDF
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import psycopg2
@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field, SecretStr
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
 from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
 from app.core.config import get_settings
@@ -52,6 +53,13 @@ limiter = Limiter(key_func=get_remote_address)
 
 # Carga variables
 load_dotenv()
+
+
+def verificar_admin(x_admin_token: str = Header(None)):
+    token_real = os.getenv("ADMIN_TOKEN")
+    if not token_real or x_admin_token != token_real:
+        raise HTTPException(status_code=401, detail="No autorizado")
+
 
 mp_token_obj = get_settings().mercadopago_access_token
 mp_access_token = mp_token_obj.get_secret_value().strip() if mp_token_obj else ""
@@ -378,6 +386,12 @@ class Orden(Base):
     direccion_envio: Mapped[str | None] = mapped_column(String, nullable=True)
     estado: Mapped[str] = mapped_column(String, default="pendiente")
     estado_envio: Mapped[str | None] = mapped_column(String, nullable=True)
+    id_pago: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    preferencia_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(100), unique=True, nullable=True
+    )
+    init_point: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     cliente: Mapped["Usuario"] = relationship(back_populates="ordenes")
     items: Mapped[list["ItemOrden"]] = relationship(back_populates="orden", cascade="all, delete-orphan")
@@ -401,11 +415,21 @@ try:
     conn_patch = psycopg2.connect(get_settings().database_url)
     cur_patch = conn_patch.cursor()
     cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS id_pago VARCHAR(100);")
+    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS preferencia_id VARCHAR(100);")
+    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);")
+    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS init_point VARCHAR(2000);")
+    cur_patch.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_idempotency_key
+        ON ordenes(idempotency_key)
+        WHERE idempotency_key IS NOT NULL;
+        """
+    )
     conn_patch.commit()
     cur_patch.close()
     conn_patch.close()
 except Exception:
-    logger.exception("Error aplicando parche de esquema para ordenes.id_pago")
+    logger.exception("Error aplicando parche de esquema para ordenes e idempotencia")
 
 
 # ---------------------------------------------------------------------------
@@ -515,9 +539,14 @@ from slowapi import _rate_limit_exceeded_handler
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore
 app.add_middleware(SlowAPIMiddleware)
 
+_cors_env = os.getenv("FRONTEND_URL", "http://localhost:3000")
+_cors_origins = [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
+if not _cors_origins:
+    _cors_origins = ["http://localhost:3000"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -538,7 +567,10 @@ def root():
 
 
 @app.get("/api/ordenes", response_model=list[OrdenOut])
-def listar_ordenes(db: Session = Depends(get_db)):
+def listar_ordenes(
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     return db.scalars(select(Orden).options(
         joinedload(Orden.cliente),
         joinedload(Orden.items).joinedload(ItemOrden.producto)
@@ -546,7 +578,7 @@ def listar_ordenes(db: Session = Depends(get_db)):
 
 
 @app.get("/api/pedidos/mis-pedidos")
-def mis_pedidos():
+def mis_pedidos(_admin: None = Depends(verificar_admin)):
     settings = get_settings()
     conn = None
     cur = None
@@ -622,7 +654,11 @@ class EstadoPagoOut(BaseModel):
 
 
 @app.get("/api/ordenes/{orden_id}/estado-pago", response_model=EstadoPagoOut)
-def obtener_estado_pago(orden_id: int, db: Session = Depends(get_db)):
+def obtener_estado_pago(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     estado = db.scalar(select(Orden.estado).where(Orden.id == orden_id))
     if estado is None:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
@@ -639,12 +675,50 @@ class EstadoEnvioUpdate(BaseModel):
 
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.put("/api/admin/ordenes/{orden_id}/estado", response_model=OrdenOut)
-def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Session = Depends(get_db)):
-    estados_validos = ['pendiente', 'pagado', 'enviado', 'entregado', 'cancelado']
+def actualizar_estado_orden(
+    orden_id: int,
+    payload: EstadoOrdenUpdate,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    estados_validos = ["pendiente", "pagado", "enviado", "entregado", "cancelado"]
     if payload.estado not in estados_validos:
         raise HTTPException(status_code=400, detail=f"Estado inválido. Valores permitidos: {', '.join(estados_validos)}")
 
-    orden = db.scalars(
+    if payload.estado == "cancelado":
+        if not cancelar_orden_y_restaurar_stock(
+            db,
+            orden_id,
+            estados_permitidos=("pendiente",),
+        ):
+            raise HTTPException(409, "La orden ya no puede cancelarse")
+    else:
+        transiciones = {
+            "pendiente": {"pagado"},
+            "pagado": {"enviado"},
+            "enviado": {"entregado"},
+            "entregado": set(),
+            "cancelado": set(),
+            "reembolsado": set(),
+            "refunded": set(),
+        }
+
+        with db.begin():
+            orden = db.scalars(
+                select(Orden)
+                .where(Orden.id == orden_id)
+                .with_for_update()
+            ).first()
+            if orden is None:
+                raise HTTPException(404, "Orden no encontrada")
+            if payload.estado not in transiciones.get(orden.estado, set()):
+                raise HTTPException(
+                    409,
+                    f"Transición inválida: {orden.estado} -> {payload.estado}",
+                )
+            orden.estado = payload.estado
+
+    return db.scalars(
         select(Orden)
         .options(
             joinedload(Orden.cliente),
@@ -652,52 +726,53 @@ def actualizar_estado_orden(orden_id: int, payload: EstadoOrdenUpdate, db: Sessi
         )
         .where(Orden.id == orden_id)
     ).unique().first()
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-
-    orden.estado = payload.estado
-    db.commit()
-
-    orden = db.scalars(
-        select(Orden)
-        .options(
-            joinedload(Orden.cliente),
-            joinedload(Orden.items).joinedload(ItemOrden.producto),
-        )
-        .where(Orden.id == orden_id)
-    ).unique().first()
-    return orden
 
 
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.put("/api/admin/ordenes/{orden_id}/estado_envio")
-def actualizar_estado_envio(orden_id: int, payload: EstadoEnvioUpdate, db: Session = Depends(get_db)):
-    orden = db.get(Orden, orden_id)
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-    if orden.estado in ["pendiente", "cancelado"]:
-        raise HTTPException(status_code=400, detail="No se puede gestionar el envío de una orden no pagada")
-    
-    estados_envio_validos = ['Preparando', 'Listo para Retiro', 'Enviado', 'Entregado']
+def actualizar_estado_envio(
+    orden_id: int,
+    payload: EstadoEnvioUpdate,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    estados_envio_validos = ["Preparando", "Listo para Retiro", "Enviado", "Entregado"]
     if payload.estado_envio not in estados_envio_validos:
         raise HTTPException(status_code=400, detail=f"Estado de envío inválido. Valores permitidos: {', '.join(estados_envio_validos)}")
-    
-    orden.estado_envio = payload.estado_envio
-    db.commit()
-    db.refresh(orden)
+
+    with db.begin():
+        orden = db.scalars(
+            select(Orden)
+            .where(Orden.id == orden_id)
+            .with_for_update()
+        ).first()
+        if orden is None:
+            raise HTTPException(404, "Orden no encontrada")
+        if orden.estado not in {"pagado", "enviado"}:
+            raise HTTPException(409, "La orden no admite gestión logística")
+        orden.estado_envio = payload.estado_envio
+
     return {"mensaje": "Estado de envío actualizado", "estado_envio": orden.estado_envio}
 
 
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.delete("/api/admin/ordenes/{orden_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_orden(orden_id: int, db: Session = Depends(get_db)):
-    orden = db.get(Orden, orden_id)
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-    if orden.estado not in ["pendiente", "cancelado"]:
-        raise HTTPException(status_code=400, detail="Solo se pueden eliminar órdenes pendientes o canceladas")
-    db.delete(orden)
-    db.commit()
+def eliminar_orden(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    with db.begin():
+        orden = db.scalars(
+            select(Orden)
+            .where(Orden.id == orden_id)
+            .with_for_update()
+        ).first()
+        if orden is None:
+            raise HTTPException(404, "Orden no encontrada")
+        if orden.estado not in {"pendiente", "cancelado"}:
+            raise HTTPException(400, "Estado no eliminable")
+        db.delete(orden)
 
 
 @app.get("/api/categorias", response_model=list[CategoriaOut])
@@ -858,6 +933,7 @@ def crear_producto(
     descripcion: str | None = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
 ):
     nuevo_producto = Producto(
         nombre=nombre,
@@ -1002,7 +1078,11 @@ async def importar_productos_excel(
 
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.delete("/api/productos/{producto_id}")
-def eliminar_producto(producto_id: int, db: Session = Depends(get_db)):
+def eliminar_producto(
+    producto_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     producto = db.get(Producto, producto_id)
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
@@ -1023,6 +1103,7 @@ def actualizar_producto(
     imagenes_existentes: str = Form(default="[]"),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
 ):
     producto = db.get(Producto, producto_id)
     if not producto:
@@ -1084,7 +1165,12 @@ def actualizar_producto(
 
 
 @app.patch("/api/productos/{producto_id}/stock", response_model=ProductoOut)
-def actualizar_stock(producto_id: int, stock: int = Form(ge=0), db: Session = Depends(get_db)):
+def actualizar_stock(
+    producto_id: int,
+    stock: int = Form(ge=0),
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     producto = db.get(Producto, producto_id)
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
@@ -1145,6 +1231,7 @@ def cancelar_orden_y_restaurar_stock(
     orden_id: int,
     estados_permitidos: tuple[str, ...] = ("pendiente",),
     nuevo_estado: str = "cancelado",
+    payment_id: str | None = None,
 ) -> bool:
     with db.begin():
         orden = db.scalars(
@@ -1155,6 +1242,18 @@ def cancelar_orden_y_restaurar_stock(
         ).unique().first()
 
         if orden is None or orden.estado not in estados_permitidos:
+            return False
+
+        if (
+            payment_id is not None
+            and orden.id_pago is not None
+            and str(orden.id_pago) != str(payment_id)
+        ):
+            logger.info(
+                "Evento ignorado: pago %s no aplicado a orden %s",
+                payment_id,
+                orden_id,
+            )
             return False
 
         cantidades: dict[int, int] = defaultdict(int)
@@ -1172,18 +1271,11 @@ def cancelar_orden_y_restaurar_stock(
 
             for producto_id in sorted(cantidades):
                 producto = productos_por_id.get(producto_id)
-                if producto is None:
-                    logger.error(
-                        "No se pudo reponer stock del producto %s: no existe (orden %s)",
-                        producto_id,
-                        orden_id,
-                    )
-                    continue
-                producto.stock += cantidades[producto_id]
+                if producto is not None:
+                    producto.stock += cantidades[producto_id]
 
         orden.estado = nuevo_estado
-        if nuevo_estado == "cancelado":
-            orden.estado_envio = None
+        orden.estado_envio = None
 
         logger.info("Orden %s compensada: stock restaurado y estado=%s", orden_id, nuevo_estado)
         return True
@@ -1202,6 +1294,7 @@ def confirmar_orden_pagada(
     db: Session,
     orden_id: int,
     monto_pagado: Decimal,
+    payment_id: str,
 ) -> ResultadoConfirmacionOrden:
     with db.begin():
         orden = db.scalars(
@@ -1236,12 +1329,14 @@ def confirmar_orden_pagada(
             )
 
         orden.estado = "pagado"
+        orden.id_pago = payment_id
         return ResultadoConfirmacionOrden(orden=orden, confirmada=True)
 
 
 def crear_orden_con_reserva(
     db: Session,
     payload: OrdenCreate,
+    idempotency_key: str,
     costo_envio: Decimal | None = None,
 ) -> Orden:
     cantidades: dict[int, int] = defaultdict(int)
@@ -1328,6 +1423,7 @@ def crear_orden_con_reserva(
             costo_envio=costo_envio,
             direccion_envio=payload.direccion_envio,
             usuario_id=usuario.id if usuario else None,
+            idempotency_key=idempotency_key,
         )
         db.add(nueva_orden)
         db.flush()
@@ -1336,6 +1432,17 @@ def crear_orden_con_reserva(
             item.producto = productos_por_id[item.producto_id]
 
         return nueva_orden
+
+
+def _buscar_orden_idempotente(
+    db: Session,
+    idempotency_key: str,
+) -> Orden | None:
+    return db.scalars(
+        select(Orden)
+        .options(selectinload(Orden.items).joinedload(ItemOrden.producto))
+        .where(Orden.idempotency_key == idempotency_key)
+    ).first()
 
 
 # Tarifas de envío dinámicas por prefijo de Código Postal argentino
@@ -1360,77 +1467,51 @@ async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float
     return {"proveedor": "Andreani", "cotizacion": tarifa}
 
 
-# Puente de redirección desde Mercado Pago hacia el frontend configurado.
-# El estado real se consulta en el backend; nunca se confía en el query string.
+# El retorno solo redirige; el webhook firmado procesa los pagos.
 @app.get("/api/mp/retorno/{estado}")
-def retorno_mercadopago(
-    estado: str,
-    request: Request,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-):
-    settings = get_settings()
-    frontend_url = settings.frontend_url.rstrip("/")
-
-    payment_id = (
-        request.query_params.get("payment_id")
-        or request.query_params.get("collection_id")
-        or ""
-    ).strip()
-
-    if payment_id.isdigit():
-        resultado = _procesar_pago_mercadopago(db, payment_id, background_tasks)
-
-        if resultado.resultado in {"ok", "already_paid"} and resultado.orden_id:
-            return RedirectResponse(
-                url=f"{frontend_url}/pago-exitoso?orden={resultado.orden_id}",
-                status_code=302,
-            )
-
-        if resultado.resultado in {"not_found", "refund_required"}:
-            logger.error(
-                "Retorno de Mercado Pago requiere revisión: pago=%s orden=%s resultado=%s",
-                payment_id,
-                resultado.orden_id,
-                resultado.resultado,
-            )
-            return RedirectResponse(
-                url=f"{frontend_url}/mis-pedidos",
-                status_code=302,
-            )
-
-        if resultado.payment_status in {"rejected", "cancelled", "expired"}:
-            return RedirectResponse(
-                url=f"{frontend_url}/checkout",
-                status_code=302,
-            )
-
-        if resultado.payment_status in {"refunded", "charged_back"}:
-            return RedirectResponse(
-                url=f"{frontend_url}/mis-pedidos",
-                status_code=302,
-            )
-
-        if resultado.resultado == "error":
-            logger.error(
-                "No se pudo verificar el pago %s al volver de Mercado Pago",
-                payment_id,
-            )
-
-    if estado == "failure":
-        return RedirectResponse(
-            url=f"{frontend_url}/checkout",
-            status_code=302,
-        )
-
+def retorno_mercadopago(estado: str):
+    frontend_url = get_settings().frontend_url.rstrip("/")
+    destino = "/checkout" if estado == "failure" else "/mis-pedidos"
     return RedirectResponse(
-        url=f"{frontend_url}/mis-pedidos",
+        url=f"{frontend_url}{destino}",
         status_code=302,
     )
 
 @app.post("/api/ordenes", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
-async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depends(get_db)):
+async def crear_orden(
+    request: Request,
+    payload: OrdenCreate,
+    db: Session = Depends(get_db),
+    idempotency_key: str = Header(
+        ...,
+        alias="Idempotency-Key",
+        min_length=1,
+        max_length=100,
+    ),
+):
+    idempotency_key = idempotency_key.strip()
+    if not idempotency_key:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Idempotency-Key no puede estar vacío.",
+        )
+
+    with db.begin():
+        nueva_orden = _buscar_orden_idempotente(db, idempotency_key)
+
+    if nueva_orden is not None:
+        if nueva_orden.init_point:
+            return {
+                "id": nueva_orden.id,
+                "init_point": nueva_orden.init_point,
+            }
+        if nueva_orden.estado != "pendiente":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La operación asociada a esta Idempotency-Key ya no puede reanudarse.",
+            )
+
     settings = get_settings()
     public_api_url = settings.public_api_url.rstrip("/")
     parsed_public_url = urlparse(public_api_url)
@@ -1447,27 +1528,52 @@ async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depe
             ),
         )
 
-    dir_data = _parsear_direccion_envio(payload.direccion_envio)
+    if nueva_orden is None:
+        dir_data = _parsear_direccion_envio(payload.direccion_envio)
+        costo_envio = Decimal("0")
+        if payload.tipo_envio == "envio_domicilio":
+            cp = str(dir_data.get("codigo_postal") or "").strip()
+            if not cp:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="El código postal es obligatorio para envíos a domicilio.",
+                )
+            try:
+                tarifa = await cotizar_envio(cp, 2000, 0.0)
+            except HTTPException:
+                raise
+            except Exception:
+                logger.exception("No se pudo cotizar el envío a domicilio para el CP %s", cp)
+                raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
+            costo_envio = _extraer_costo_tarifa(tarifa)
 
-    costo_envio = Decimal("0")
-    if payload.tipo_envio == "envio_domicilio":
-        cp = str(dir_data.get("codigo_postal") or "").strip()
-        if not cp:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="El código postal es obligatorio para envíos a domicilio.",
-            )
         try:
-            tarifa = await cotizar_envio(cp, 2000, 0.0)
-        except HTTPException:
-            raise
-        except Exception:
-            logger.exception("No se pudo cotizar el envío a domicilio para el CP %s", cp)
-            raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
-        costo_envio = _extraer_costo_tarifa(tarifa)
+            nueva_orden = crear_orden_con_reserva(
+                db,
+                payload,
+                idempotency_key=idempotency_key,
+                costo_envio=costo_envio,
+            )
+        except IntegrityError:
+            db.rollback()
+            with db.begin():
+                nueva_orden = _buscar_orden_idempotente(db, idempotency_key)
 
-    nueva_orden = crear_orden_con_reserva(db, payload, costo_envio=costo_envio)
+            if nueva_orden is None:
+                raise
+            if nueva_orden.init_point:
+                return {
+                    "id": nueva_orden.id,
+                    "init_point": nueva_orden.init_point,
+                }
+            if nueva_orden.estado != "pendiente":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="La operación asociada a esta Idempotency-Key ya no puede reanudarse.",
+                )
+
     orden_id = nueva_orden.id
+    dir_data = _parsear_direccion_envio(nueva_orden.direccion_envio)
 
     items_mp = [
         {
@@ -1509,6 +1615,7 @@ async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depe
             "street_number": int(dir_data.get("numero", 0)) if str(dir_data.get("numero", "0")).isdigit() else 0
         }
 
+    fecha_creacion = nueva_orden.fecha_creacion or datetime.now(timezone.utc)
     preference_data = {
         "items": items_mp,
         "payer": payer_data,
@@ -1521,38 +1628,58 @@ async def crear_orden(request: Request, payload: OrdenCreate, db: Session = Depe
             f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
         ),
         "auto_return": "approved",
-        "external_reference": str(nueva_orden.id),
+        "external_reference": str(orden_id),
         "expires": True,
         "expiration_date_to": (
-            datetime.now(timezone.utc) + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
+            fecha_creacion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
         ).isoformat(timespec="milliseconds"),
     }
 
     try:
-        preference_response = mp_sdk.preference().create(preference_data)
-    except Exception as e:
-        _compensar_orden_por_fallo_pago(db, orden_id, "excepcion_creando_preferencia")
+        preference_response = mp_sdk.preference().create(
+            preference_data,
+            request_options={
+                "custom_headers": {
+                    "X-Idempotency-Key": f"orden-{orden_id}-{idempotency_key}"
+                }
+            },
+        )
+    except Exception:
         logger.exception("Error creando preferencia de Mercado Pago para la orden %s", orden_id)
-        raise HTTPException(status_code=503, detail='Error de comunicación con la pasarela de pagos. Por favor, intente nuevamente en unos minutos.')
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Error de comunicación con la pasarela de pagos. "
+                "Reintente con la misma Idempotency-Key."
+            ),
+        )
 
     if not isinstance(preference_response, dict) or preference_response.get("status") not in [200, 201]:
-        _compensar_orden_por_fallo_pago(db, orden_id, "preferencia_rechazada")
         logger.error("Mercado Pago rechazó la preferencia de la orden %s: %s", orden_id, preference_response)
         raise HTTPException(status_code=502, detail="Mercado Pago no aceptó la creación de la preferencia")
 
     respuesta_mp = preference_response.get("response") or {}
+    if not isinstance(respuesta_mp, dict):
+        logger.error("Respuesta inválida de Mercado Pago para la orden %s: %s", orden_id, preference_response)
+        raise HTTPException(status_code=502, detail="Mercado Pago devolvió una respuesta inválida")
+
+    preference_id = respuesta_mp.get("id")
     if settings.environment.lower() == "production":
         init_point = respuesta_mp.get("init_point")
     else:
         init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
     if not init_point:
-        _compensar_orden_por_fallo_pago(db, orden_id, "preferencia_sin_init_point")
         logger.error("Mercado Pago no devolvió init_point para la orden %s: %s", orden_id, preference_response)
         raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un enlace de pago válido")
 
+    if preference_id is not None:
+        nueva_orden.preferencia_id = str(preference_id)
+    nueva_orden.init_point = str(init_point)
+    db.commit()
+
     return {
         "id": orden_id,
-        "init_point": init_point,
+        "init_point": nueva_orden.init_point,
     }
 
 
@@ -1602,6 +1729,36 @@ class ResultadoPago:
     error: bool = False
 
 
+def _reembolsar_pago_no_aplicable(
+    payment_id: str,
+    orden_id: int,
+) -> ResultadoPago:
+    try:
+        refund = mp_sdk.refund().create(
+            int(payment_id),
+            request_options={
+                "custom_headers": {
+                    "X-Idempotency-Key": f"pago-no-aplicable-{payment_id}"
+                }
+            },
+        )
+        aceptado = (
+            isinstance(refund, dict)
+            and refund.get("status") in (200, 201)
+        )
+    except Exception:
+        logger.exception("No se pudo reembolsar pago no aplicable %s", payment_id)
+        aceptado = False
+
+    return ResultadoPago(
+        resultado="refunded" if aceptado else "error",
+        orden_id=orden_id,
+        payment_status="approved",
+        payment_id=payment_id,
+        error=not aceptado,
+    )
+
+
 def _procesar_pago_mercadopago(
     db: Session,
     payment_id: str,
@@ -1641,24 +1798,23 @@ def _procesar_pago_mercadopago(
 
     if payment_status == "approved":
         monto_pagado = Decimal(str(payment.get("transaction_amount", 0)))
-        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado)
+        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado, payment_id)
 
         if resultado.orden is None:
             logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id)
-            return ResultadoPago(
-                resultado="not_found",
-                orden_id=orden_id,
-                payment_status=payment_status,
-                payment_id=payment_id,
-            )
+            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
+
         if resultado.ya_estaba_pagada:
-            logger.info("El pago %s ya estaba aplicado a la orden %s", payment_id, orden_id)
-            return ResultadoPago(
-                resultado="already_paid",
-                orden_id=orden_id,
-                payment_status=payment_status,
-                payment_id=payment_id,
-            )
+            if str(resultado.orden.id_pago) == str(payment_id):
+                logger.info("El pago %s ya estaba aplicado a la orden %s", payment_id, orden_id)
+                return ResultadoPago(
+                    resultado="already_paid",
+                    orden_id=orden_id,
+                    payment_status=payment_status,
+                    payment_id=payment_id,
+                )
+            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
+
         if not resultado.confirmada:
             logger.error(
                 "Pago aprobado %s para orden %s no confirmable (%s). Se requiere reembolso.",
@@ -1666,12 +1822,7 @@ def _procesar_pago_mercadopago(
                 orden_id,
                 resultado.motivo,
             )
-            return ResultadoPago(
-                resultado="refund_required",
-                orden_id=orden_id,
-                payment_status=payment_status,
-                payment_id=payment_id,
-            )
+            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
 
         orden = resultado.orden
 
@@ -1737,7 +1888,11 @@ def _procesar_pago_mercadopago(
         )
 
     if payment_status in {"rejected", "cancelled", "expired"}:
-        cancelada = cancelar_orden_y_restaurar_stock(db, orden_id)
+        cancelada = cancelar_orden_y_restaurar_stock(
+            db,
+            orden_id,
+            payment_id=payment_id,
+        )
         logger.info(
             "Pago %s con estado %s. Orden %s compensada=%s",
             payment_id,
@@ -1756,8 +1911,9 @@ def _procesar_pago_mercadopago(
         reembolsada = cancelar_orden_y_restaurar_stock(
             db,
             orden_id,
-            estados_permitidos=("pagado",),
+            estados_permitidos=("pendiente", "pagado"),
             nuevo_estado="reembolsado",
+            payment_id=payment_id,
         )
         logger.info(
             "Pago %s con estado %s. Orden %s reembolsada=%s",
@@ -1811,89 +1967,123 @@ async def mercadopago_webhook(
     if not payment_id:
         return Response(status_code=200)
 
-    _validar_firma_webhook(request)
-    _procesar_pago_mercadopago(db, str(payment_id), background_tasks)
+    data_id_firmado = _validar_firma_webhook(request)
+    if data_id_firmado != str(payment_id):
+        raise HTTPException(status_code=403, detail="ID de firma no coincide con el cuerpo")
+
+    try:
+        resultado = _procesar_pago_mercadopago(db, str(payment_id), background_tasks)
+    except Exception as exc:
+        logger.exception("Error temporal procesando el pago %s desde el webhook", payment_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Error temporal procesando el pago",
+        ) from exc
+
+    if resultado.error or resultado.resultado == "error":
+        raise HTTPException(status_code=503, detail="Error temporal procesando el pago")
 
     return Response(status_code=200)
 
 
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.post("/api/ordenes/{orden_id}/reembolso")
-def reembolsar_orden(orden_id: int):
+def reembolsar_orden(
+    orden_id: int,
+    _admin: None = Depends(verificar_admin),
+):
     settings = get_settings()
     conn = None
     cur = None
     try:
-        db_url = settings.database_url
-        conn = psycopg2.connect(db_url)
+        conn = psycopg2.connect(settings.database_url)
         conn.autocommit = False
         cur = conn.cursor()
-        payment_id = None
-        try:
-            cur.execute("SELECT id_pago FROM ordenes WHERE id = %s", (orden_id,))
-            row = cur.fetchone()
-            if row and row[0] is not None:
-                payment_id = row[0]
-        except Exception as e:
-            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+
+        cur.execute(
+            "SELECT id_pago, estado FROM ordenes WHERE id = %s FOR UPDATE",
+            (orden_id,),
+        )
+        row = cur.fetchone()
+        if row is None or row[0] is None:
             raise HTTPException(status_code=404, detail="Orden no encontrada o sin pago registrado")
-        if payment_id is None:
-            raise HTTPException(status_code=404, detail="Orden no encontrada o sin pago registrado")
+
+        payment_id, estado_actual = row
+        if estado_actual in {"reembolsado", "refunded"}:
+            return {"mensaje": "La orden ya estaba reembolsada", "status": "success"}
+        if estado_actual != "pagado":
+            raise HTTPException(
+                status_code=409,
+                detail=f"No se puede reembolsar una orden en estado {estado_actual}",
+            )
+
         try:
-            refund_info = mp_sdk.refund().create(int(payment_id))
-        except Exception as e:
-            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            refund_info = mp_sdk.refund().create(
+                int(payment_id),
+                request_options={
+                    "custom_headers": {
+                        "X-Idempotency-Key": f"reembolso-orden-{orden_id}"
+                    }
+                },
+            )
+        except Exception:
             logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id)
             raise HTTPException(status_code=503, detail="Error de comunicación con la pasarela de pagos")
 
-        if refund_info.get("status") not in (200, 201):
+        if (
+            not isinstance(refund_info, dict)
+            or refund_info.get("status") not in (200, 201)
+        ):
             raise HTTPException(status_code=502, detail="Mercado Pago rechazó el reembolso")
 
-        try:
-            cur.execute("UPDATE ordenes SET estado = %s WHERE id = %s", ("refunded", orden_id))
-        except Exception as e:
-            print(f"ERROR CRÍTICO REEMBOLSO: {e}")
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-            raise
+        cur.execute(
+            """
+            SELECT producto_id, SUM(cantidad) AS cantidad
+            FROM items_orden
+            WHERE orden_id = %s
+            GROUP BY producto_id
+            ORDER BY producto_id
+            """,
+            (orden_id,),
+        )
+        for producto_id, cantidad in cur.fetchall():
+            cur.execute(
+                "UPDATE productos SET stock = stock + %s WHERE id = %s",
+                (cantidad, producto_id),
+            )
+
+        cur.execute(
+            """
+            UPDATE ordenes
+            SET estado = 'reembolsado', estado_envio = NULL
+            WHERE id = %s
+            """,
+            (orden_id,),
+        )
         conn.commit()
         return {"mensaje": "Reembolso procesado", "status": "success"}
     except HTTPException:
-        raise
-    except Exception as e:
-        print(f"ERROR CRÍTICO REEMBOLSO: {e}")
         if conn:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            conn.rollback()
+        raise
+    except Exception:
+        if conn:
+            conn.rollback()
         logger.exception("Error en proceso de reembolso para orden %s", orden_id)
         raise HTTPException(status_code=500, detail="Error al procesar el reembolso")
     finally:
         if cur:
-            try:
-                cur.close()
-            except Exception:
-                pass
+            cur.close()
         if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            conn.close()
 
 
 @app.get("/api/ordenes/{orden_id}/factura")
-def descargar_factura(orden_id: int, db: Session = Depends(get_db)):
+def descargar_factura(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     orden = db.scalars(
         select(Orden)
         .options(joinedload(Orden.items).joinedload(ItemOrden.producto))
@@ -1968,7 +2158,11 @@ def descargar_factura(orden_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/ordenes/{orden_id}/etiqueta-envio")
-def descargar_etiqueta_envio(orden_id: int, db: Session = Depends(get_db)):
+def descargar_etiqueta_envio(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     orden = db.scalars(
         select(Orden)
         .options(joinedload(Orden.cliente))
