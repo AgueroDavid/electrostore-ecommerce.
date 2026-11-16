@@ -75,10 +75,25 @@ async function obtenerDatosPanel(): Promise<{
   categorias: Categoria[];
   ordenes: Orden[];
 }> {
+  const adminToken =
+    (typeof window !== 'undefined' && localStorage.getItem('X_ADMIN_TOKEN')) ||
+    (process.env.NEXT_PUBLIC_ADMIN_TOKEN ?? '');
+
+  const headers: HeadersInit = adminToken
+    ? {
+        Accept: 'application/json',
+        'X-Admin-Token': adminToken,
+      }
+    : {
+        Accept: 'application/json',
+      };
+
   const [resProd, resCat, resOrd] = await Promise.all([
     fetch(`${API_URL}/api/productos?ver_todos=true`),
     fetch(`${API_URL}/api/categorias`),
-    fetch(`${API_URL}/api/ordenes`).catch(() => fetch(`${API_URL}/api/admin/ordenes`)),
+    fetch(`${API_URL}/api/ordenes`, { headers }).catch(() =>
+      fetch(`${API_URL}/api/admin/ordenes`, { headers })
+    ),
   ]);
 
   return {

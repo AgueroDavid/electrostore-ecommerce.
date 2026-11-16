@@ -6,6 +6,22 @@ import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { formatoARS } from '@/lib/format';
 
+function getAdminToken(): string {
+  if (typeof window === 'undefined') return '';
+  return localStorage.getItem('X_ADMIN_TOKEN') || process.env.NEXT_PUBLIC_ADMIN_TOKEN || '';
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 type Sugerencia = {
   id: string;
   nombre: string;
@@ -185,6 +201,8 @@ export default function CheckoutPage() {
   const handleCheckout = async () => {
     if (cart.length === 0) return;
 
+    const telefonoLimpio = telefono.replace(/\D/g, '');
+
     // Validación para envío a domicilio
     if (tipoEnvio === 'envio_domicilio') {
       if (
@@ -203,45 +221,58 @@ export default function CheckoutPage() {
       }
     }
 
-    // Preparar dirección de envío como objeto estructurado
-    const direccionEnvio = tipoEnvio === 'envio_domicilio' ? {
-      provincia,
-      localidad,
-      calle,
-      numero,
-      piso: piso || null,
-      codigo_postal: codigoPostal,
-      indicaciones: referencia || null,
-      nombre_destinatario: `${nombre} ${apellido}`,
-      dni_destinatario: dni,
-      telefono_destinatario: telefono,
-      email_destinatario: email
-    } : null;
+    const localidadFinal = (localidad.trim() || localidadInput.trim());
+    const linea1 = `${calle.trim()} ${numero.trim()}${piso.trim() ? `, ${piso.trim()}` : ''}`;
+
+    const direccionEnvio =
+      tipoEnvio === 'envio_domicilio'
+        ? {
+            linea1,
+            ciudad: localidadFinal,
+            region: provincia.trim(),
+            codigo_postal: codigoPostal.trim(),
+            pais: 'AR',
+            provincia,
+            localidad: localidadFinal,
+            calle: calle.trim(),
+            numero: numero.trim(),
+            piso: piso.trim() || null,
+            indicaciones: referencia.trim() || null,
+            nombre_destinatario: `${nombre.trim()} ${apellido.trim()}`.trim(),
+            dni_destinatario: dni.trim(),
+            telefono_destinatario: telefonoLimpio,
+            email_destinatario: email.trim(),
+          }
+        : null;
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 20000);
     setProcesando(true);
 
     try {
+      const adminToken = getAdminToken();
       const respuesta = await fetch(`${API_URL}/api/ordenes`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Admin-Token': adminToken,
+          'Idempotency-Key': generateIdempotencyKey(),
+        },
         signal: controller.signal,
         body: JSON.stringify({
-          // Precios, envío y total los calcula el backend.
-          items: cart.map(item => ({
+          items: cart.map((item) => ({
             producto_id: item.id,
             cantidad: item.cantidad || 1,
           })),
           tipo_envio: tipoEnvio,
           direccion_envio: direccionEnvio ? JSON.stringify(direccionEnvio) : null,
-          cliente_nombre: nombre,
-          cliente_apellido: apellido,
-          cliente_email: email,
-          cliente_telefono: telefono,
+          cliente_nombre: nombre.trim(),
+          cliente_apellido: apellido.trim(),
+          cliente_email: email.trim(),
+          cliente_telefono: telefonoLimpio,
         }),
       });
-
       if (!respuesta.ok) {
         let mensaje = `Error ${respuesta.status} al crear la orden`;
         try {
