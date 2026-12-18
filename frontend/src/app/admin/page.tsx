@@ -60,6 +60,14 @@ const normalizar = (texto: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
 
+function getAdminToken(): string {
+  return (
+    process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
+    (typeof window !== 'undefined' ? localStorage.getItem('X_ADMIN_TOKEN') : '') ||
+    ''
+  );
+}
+
 const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
 const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
 
@@ -75,9 +83,7 @@ async function obtenerDatosPanel(): Promise<{
   categorias: Categoria[];
   ordenes: Orden[];
 }> {
-  const adminToken =
-    (typeof window !== 'undefined' && localStorage.getItem('X_ADMIN_TOKEN')) ||
-    (process.env.NEXT_PUBLIC_ADMIN_TOKEN ?? '');
+  const adminToken = getAdminToken();
 
   const headers: HeadersInit = adminToken
     ? {
@@ -233,6 +239,7 @@ export default function AdminPanel() {
 
       const res = await fetch(`${API_URL}/api/productos/importar`, {
         method: 'POST',
+        headers: { 'X-Admin-Token': getAdminToken() },
         body: formData,
       });
 
@@ -265,7 +272,11 @@ export default function AdminPanel() {
   const cargarMetricas = useCallback(async () => {
     try {
       setCargandoMetricas(true);
-      const res = await fetch(`${API_URL}/api/metricas`, { credentials: 'include' });
+      const adminToken = getAdminToken();
+      const res = await fetch(`${API_URL}/api/metricas`, {
+        credentials: 'include',
+        headers: adminToken ? { 'X-Admin-Token': adminToken } : undefined,
+      });
       if (!res.ok) throw new Error(`Error ${res.status}`);
       const data = await res.json();
       setMetricas(data);
@@ -363,6 +374,7 @@ export default function AdminPanel() {
         formData.append('imagenes_existentes', JSON.stringify(currentImages.map((img) => img.id)));
         const res = await fetch(`${API_URL}/api/admin/productos/${editandoProducto.id}`, {
           method: 'PUT',
+          headers: { 'X-Admin-Token': getAdminToken() },
           body: formData,
         });
 
@@ -381,6 +393,7 @@ export default function AdminPanel() {
       } else {
         const res = await fetch(`${API_URL}/api/productos`, {
           method: 'POST',
+          headers: { 'X-Admin-Token': getAdminToken() },
           body: formData,
         });
 
@@ -409,6 +422,7 @@ export default function AdminPanel() {
     try {
       const res = await fetch(`${API_URL}/api/productos/${id}`, {
         method: 'DELETE',
+        headers: { 'X-Admin-Token': getAdminToken() },
       });
 
       if (!res.ok) throw new Error('Error al eliminar el producto');
@@ -424,7 +438,10 @@ export default function AdminPanel() {
     if (!window.confirm('¿Eliminar este intento de orden? Solo se pueden eliminar órdenes pendientes o canceladas.')) return;
 
     try {
-      const res = await fetch(`${API_URL}/api/admin/ordenes/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_URL}/api/admin/ordenes/${id}`, {
+        method: 'DELETE',
+        headers: { 'X-Admin-Token': getAdminToken() },
+      });
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => null);
@@ -444,7 +461,10 @@ export default function AdminPanel() {
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/estado_envio`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': getAdminToken(),
+        },
         body: JSON.stringify({ estado_envio: nuevoEstadoEnvio }),
       });
 
@@ -463,7 +483,9 @@ export default function AdminPanel() {
 
   const descargarEtiquetaEnvio = async (ordenId: number) => {
     try {
-      const res = await fetch(`${API_URL}/api/ordenes/${ordenId}/etiqueta-envio`);
+      const res = await fetch(`${API_URL}/api/ordenes/${ordenId}/etiqueta-envio`, {
+        headers: { 'X-Admin-Token': getAdminToken() },
+      });
       if (!res.ok) throw new Error(`Error ${res.status}`);
 
       const blob = await res.blob();
@@ -487,7 +509,10 @@ export default function AdminPanel() {
     try {
       const res = await fetch(`${API_URL}/api/categorias`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': getAdminToken(),
+        },
         body: JSON.stringify({ nombre: nuevaCategoria.trim() }),
       });
 
@@ -522,7 +547,10 @@ export default function AdminPanel() {
     try {
       await fetch(`${API_URL}/api/categorias/reordenar`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': getAdminToken(),
+        },
         body: JSON.stringify(nuevoOrden.map((c) => ({ id: c.id, orden: c.orden }))),
       });
     } catch (error) {
@@ -1261,6 +1289,7 @@ export default function AdminPanel() {
                 try {
                   const res = await fetch(`http://localhost:8000/api/ordenes/${ordenSeleccionada?.id}/reembolso`, {
                     method: 'POST',
+                    headers: { 'X-Admin-Token': getAdminToken() },
                   });
                   if (res.ok) {
                     setOrdenes((prev) =>
@@ -1273,7 +1302,7 @@ export default function AdminPanel() {
                   } else {
                     alert('Error al procesar el reembolso');
                   }
-                } catch (error) {
+                } catch {
                   alert('Error al procesar el reembolso');
                 }
               }}

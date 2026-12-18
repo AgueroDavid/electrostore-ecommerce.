@@ -8,7 +8,7 @@ from app.main import app
 from app.db.session import get_db
 
 
-ADMIN_TOKEN = "token_test_123"
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN") or "token_test_123"
 os.environ.setdefault("ADMIN_TOKEN", ADMIN_TOKEN)
 
 

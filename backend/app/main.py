@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import shutil
 import uuid
@@ -18,7 +19,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fpdf import FPDF
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header
+from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import psycopg2
@@ -55,9 +56,13 @@ limiter = Limiter(key_func=get_remote_address)
 load_dotenv()
 
 
-def verificar_admin(x_admin_token: str = Header(None)):
+def verificar_admin(
+    x_admin_token: str = Header(None, alias="X-Admin-Token"),
+    x_admin_token_url: str = Query(None, alias="x_admin_token"),
+):
     token_real = os.getenv("ADMIN_TOKEN")
-    if not token_real or x_admin_token != token_real:
+    token_recibido = x_admin_token or x_admin_token_url
+    if not token_real or token_recibido != token_real:
         raise HTTPException(status_code=401, detail="No autorizado")
 
 
@@ -286,7 +291,7 @@ async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
                     🛑 ¡PRODUCTO TOTALMENTE AGOTADO! 🛑
                 </p>
                 <p style="margin: 8px 0 0 0; color: #d1d5db; font-size: 14px; text-align: center;">
-                    El stock ha llegado a cero. El sistema ha desactivado el producto automáticamente para prevenir sobreventas.
+                    El stock ha llegado a cero. El producto permanecerá oculto en el catálogo público hasta que se reponga el stock (permanece activo en el panel de administración).
                 </p>
             </div>
 
@@ -410,26 +415,27 @@ class ItemOrden(Base):
 
 logger = logging.getLogger(__name__)
 
-Base.metadata.create_all(bind=engine)
-try:
-    conn_patch = psycopg2.connect(get_settings().database_url)
-    cur_patch = conn_patch.cursor()
-    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS id_pago VARCHAR(100);")
-    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS preferencia_id VARCHAR(100);")
-    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);")
-    cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS init_point VARCHAR(2000);")
-    cur_patch.execute(
-        """
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_idempotency_key
-        ON ordenes(idempotency_key)
-        WHERE idempotency_key IS NOT NULL;
-        """
-    )
-    conn_patch.commit()
-    cur_patch.close()
-    conn_patch.close()
-except Exception:
-    logger.exception("Error aplicando parche de esquema para ordenes e idempotencia")
+if "pytest" not in sys.modules:
+    Base.metadata.create_all(bind=engine)
+    try:
+        conn_patch = psycopg2.connect(get_settings().database_url)
+        cur_patch = conn_patch.cursor()
+        cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS id_pago VARCHAR(100);")
+        cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS preferencia_id VARCHAR(100);")
+        cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);")
+        cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS init_point VARCHAR(2000);")
+        cur_patch.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_idempotency_key
+            ON ordenes(idempotency_key)
+            WHERE idempotency_key IS NOT NULL;
+            """
+        )
+        conn_patch.commit()
+        cur_patch.close()
+        conn_patch.close()
+    except Exception:
+        logger.exception("Error aplicando parche de esquema para ordenes e idempotencia")
 
 
 # ---------------------------------------------------------------------------
@@ -651,18 +657,24 @@ def mis_pedidos(_admin: None = Depends(verificar_admin)):
 class EstadoPagoOut(BaseModel):
     orden_id: int
     estado: str
+    estado_envio: str | None = None
 
 
 @app.get("/api/ordenes/{orden_id}/estado-pago", response_model=EstadoPagoOut)
 def obtener_estado_pago(
     orden_id: int,
     db: Session = Depends(get_db),
-    _admin: None = Depends(verificar_admin),
 ):
-    estado = db.scalar(select(Orden.estado).where(Orden.id == orden_id))
-    if estado is None:
+    row = db.execute(
+        select(Orden.estado, Orden.estado_envio).where(Orden.id == orden_id)
+    ).first()
+    if row is None:
         raise HTTPException(status_code=404, detail="Orden no encontrada")
-    return EstadoPagoOut(orden_id=orden_id, estado=estado)
+    return EstadoPagoOut(
+        orden_id=orden_id,
+        estado=row[0],
+        estado_envio=row[1],
+    )
 
 
 class EstadoOrdenUpdate(BaseModel):
@@ -785,7 +797,11 @@ class CategoriaCreate(BaseModel):
 
 
 @app.post("/api/categorias", response_model=CategoriaOut, status_code=status.HTTP_201_CREATED)
-def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
+def crear_categoria(
+    payload: CategoriaCreate,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     nombre = payload.nombre.strip()
     if not nombre:
         raise HTTPException(status_code=400, detail="El nombre de la categoría no puede estar vacío")
@@ -803,7 +819,11 @@ def crear_categoria(payload: CategoriaCreate, db: Session = Depends(get_db)):
 
 
 @app.delete("/api/categorias/{categoria_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_categoria(categoria_id: int, db: Session = Depends(get_db)):
+def eliminar_categoria(
+    categoria_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     categoria = db.get(Categoria, categoria_id)
     if not categoria:
         raise HTTPException(status_code=404, detail="Categoría no encontrada")
@@ -820,7 +840,11 @@ class CategoriaReordenarItem(BaseModel):
 
 
 @app.put("/api/categorias/reordenar", response_model=list[CategoriaOut])
-def reordenar_categorias(items: list[CategoriaReordenarItem], db: Session = Depends(get_db)):
+def reordenar_categorias(
+    items: list[CategoriaReordenarItem],
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
     for item in items:
         categoria = db.get(Categoria, item.id)
         if categoria:
@@ -964,6 +988,7 @@ def _normalizar_columna_excel(valor) -> str:
 async def importar_productos_excel(
     archivo: UploadFile = File(...),
     db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
 ):
     if not archivo.filename or not archivo.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="El archivo debe ser un Excel con extensión .xlsx")
@@ -1076,7 +1101,6 @@ async def importar_productos_excel(
     }
 
 
-@app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.delete("/api/productos/{producto_id}")
 def eliminar_producto(
     producto_id: int,
@@ -1091,6 +1115,7 @@ def eliminar_producto(
     return {"mensaje": "Producto eliminado correctamente"}
 
 
+@app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
 def actualizar_producto(
     producto_id: int,
@@ -1114,6 +1139,7 @@ def actualizar_producto(
     if stock is not None: producto.stock = stock
     if categoria_id is not None: producto.categoria_id = categoria_id
     if descripcion is not None: producto.descripcion = descripcion
+    if activo is not None: producto.activo = activo
 
     # Procesar imágenes existentes
     try:
@@ -1469,9 +1495,14 @@ async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float
 
 # El retorno solo redirige; el webhook firmado procesa los pagos.
 @app.get("/api/mp/retorno/{estado}")
-def retorno_mercadopago(estado: str):
+def retorno_mercadopago(estado: str, external_reference: str | None = Query(default=None)):
     frontend_url = get_settings().frontend_url.rstrip("/")
-    destino = "/checkout" if estado == "failure" else "/mis-pedidos"
+    if estado == "success":
+        destino = f"/pago-exitoso?orden={external_reference}"
+    elif estado == "failure":
+        destino = "/checkout"
+    else:
+        destino = "/mis-pedidos"
     return RedirectResponse(
         url=f"{frontend_url}{destino}",
         status_code=302,
@@ -1490,6 +1521,14 @@ async def crear_orden(
         max_length=100,
     ),
 ):
+    # Verificación estricta del Token
+    if not mp_access_token:
+        logger.error("Token de MercadoPago vacío. Revisa la variable MERCADOPAGO_ACCESS_TOKEN en el archivo .env")
+        raise HTTPException(
+            status_code=500, 
+            detail="La pasarela de pagos no está configurada correctamente en el servidor (Token faltante)."
+        )
+
     idempotency_key = idempotency_key.strip()
     if not idempotency_key:
         raise HTTPException(
@@ -1597,17 +1636,27 @@ async def crear_orden(
     payer_data: dict = {
         "email": payload.cliente_email if payload.cliente_email else "clientedeprueba@gmail.com",
     }
+    
     if payload.cliente_nombre:
         payer_data["name"] = payload.cliente_nombre
     if payload.cliente_apellido:
         payer_data["surname"] = payload.cliente_apellido
+        
+    # Limpiar signos en el teléfono para Mercado Pago
     if payload.cliente_telefono:
-        payer_data["phone"] = {"number": str(payload.cliente_telefono)}
+        solo_numeros_tel = "".join(filter(str.isdigit, str(payload.cliente_telefono)))
+        if solo_numeros_tel:
+            payer_data["phone"] = {"number": solo_numeros_tel}
+            
+    # Limpiar DNI para Mercado Pago
     if dir_data.get("dni_destinatario"):
-        payer_data["identification"] = {
-            "type": "DNI",
-            "number": str(dir_data.get("dni_destinatario"))
-        }
+        solo_numeros_dni = "".join(filter(str.isdigit, str(dir_data.get("dni_destinatario"))))
+        if solo_numeros_dni:
+            payer_data["identification"] = {
+                "type": "DNI",
+                "number": solo_numeros_dni
+            }
+            
     if dir_data.get("calle") or dir_data.get("codigo_postal"):
         payer_data["address"] = {
             "zip_code": str(dir_data.get("codigo_postal", "")),
@@ -1635,17 +1684,11 @@ async def crear_orden(
         ).isoformat(timespec="milliseconds"),
     }
 
+    # Creación segura de preferencia retirando request_options dict para evitar AttributeError
     try:
-        preference_response = mp_sdk.preference().create(
-            preference_data,
-            request_options={
-                "custom_headers": {
-                    "X-Idempotency-Key": f"orden-{orden_id}-{idempotency_key}"
-                }
-            },
-        )
-    except Exception:
-        logger.exception("Error creando preferencia de Mercado Pago para la orden %s", orden_id)
+        preference_response = mp_sdk.preference().create(preference_data)
+    except Exception as e:
+        logger.exception("Error creando preferencia de Mercado Pago para la orden %s: %s", orden_id, str(e))
         raise HTTPException(
             status_code=503,
             detail=(
@@ -1668,6 +1711,7 @@ async def crear_orden(
         init_point = respuesta_mp.get("init_point")
     else:
         init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
+        
     if not init_point:
         logger.error("Mercado Pago no devolvió init_point para la orden %s: %s", orden_id, preference_response)
         raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un enlace de pago válido")
@@ -1734,14 +1778,7 @@ def _reembolsar_pago_no_aplicable(
     orden_id: int,
 ) -> ResultadoPago:
     try:
-        refund = mp_sdk.refund().create(
-            int(payment_id),
-            request_options={
-                "custom_headers": {
-                    "X-Idempotency-Key": f"pago-no-aplicable-{payment_id}"
-                }
-            },
-        )
+        refund = mp_sdk.refund().create(int(payment_id))
         aceptado = (
             isinstance(refund, dict)
             and refund.get("status") in (200, 201)
@@ -1838,7 +1875,7 @@ def _procesar_pago_mercadopago(
                     producto.nombre,
                 )
                 logger.warning("PRODUCTO AGOTADO: %s (ID: %s)", producto.nombre, producto.id)
-            elif producto.stock <= LOW_STOCK_THRESHOLD:
+            elif producto.stock < LOW_STOCK_THRESHOLD:
                 background_tasks.add_task(
                     enviar_alerta_stock_bajo,
                     producto.id,
@@ -2018,14 +2055,7 @@ def reembolsar_orden(
             )
 
         try:
-            refund_info = mp_sdk.refund().create(
-                int(payment_id),
-                request_options={
-                    "custom_headers": {
-                        "X-Idempotency-Key": f"reembolso-orden-{orden_id}"
-                    }
-                },
-            )
+            refund_info = mp_sdk.refund().create(int(payment_id))
         except Exception:
             logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id)
             raise HTTPException(status_code=503, detail="Error de comunicación con la pasarela de pagos")
@@ -2043,7 +2073,8 @@ def reembolsar_orden(
             WHERE orden_id = %s
             GROUP BY producto_id
             ORDER BY producto_id
-            """,
+            """
+            ,
             (orden_id,),
         )
         for producto_id, cantidad in cur.fetchall():
@@ -2316,7 +2347,7 @@ async def revision_diaria_stock():
     try:
         productos_criticos = db.scalars(
             select(Producto)
-            .where(Producto.stock <= LOW_STOCK_THRESHOLD, Producto.activo == True)
+            .where(Producto.stock < LOW_STOCK_THRESHOLD, Producto.activo == True)
             .order_by(Producto.stock.asc())
         ).all()
 
@@ -2434,8 +2465,11 @@ def iniciar_tareas_programadas():
 # DASHBOARD - MÉTRICAS
 # ============================================
 @app.get("/api/metricas")
-def obtener_metricas(db: Session = Depends(get_db)):
-    estados_incluidos = ("pagado", "en camino", "entregado")
+def obtener_metricas(
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    estados_incluidos = ("pagado", "enviado", "entregado")
     
     fecha_limite = datetime.utcnow() - timedelta(days=30)
     
@@ -2456,8 +2490,8 @@ def obtener_metricas(db: Session = Depends(get_db)):
     for row in resultados_ingresos:
         fecha_obj = row.fecha
         if fecha_obj:
-            if isinstance(fecha_obj, datetime):
-                fecha_str = fecha_obj.strftime("%d/%m")
+            if isinstance(fecha_obj, str):
+                fecha_str = datetime.strptime(fecha_obj, "%Y-%m-%d").strftime("%d/%m")
             else:
                 fecha_str = fecha_obj.strftime("%d/%m")
         else:

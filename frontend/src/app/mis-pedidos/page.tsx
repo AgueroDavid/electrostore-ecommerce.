@@ -17,7 +17,20 @@ export default function MisPedidosPage() {
 
   useEffect(() => {
     let ignore = false;
-    fetch(`${API_URL}/api/ordenes`, { cache: 'no-store' })
+    const adminToken =
+      (typeof window !== 'undefined' && localStorage.getItem('X_ADMIN_TOKEN')) ||
+      process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
+      '';
+    const headers: HeadersInit = adminToken
+      ? {
+          Accept: 'application/json',
+          'X-Admin-Token': adminToken,
+        }
+      : {
+          Accept: 'application/json',
+        };
+
+    fetch(`${API_URL}/api/ordenes`, { cache: 'no-store', headers })
       .then((respuesta) => {
         if (!respuesta.ok) throw new Error('Error al cargar las órdenes');
         return respuesta.json();
@@ -37,8 +50,12 @@ export default function MisPedidosPage() {
   }, []);
 
   const descargarFactura = (ordenId: number) => {
-    const url = `${API_URL}/api/ordenes/${ordenId}/factura`;
-    window.open(url, '_blank');
+    const adminToken =
+      (typeof window !== 'undefined' && localStorage.getItem('X_ADMIN_TOKEN')) ||
+      process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
+      '';
+    const url = `${API_URL}/api/ordenes/${ordenId}/factura?x_admin_token=${encodeURIComponent(adminToken)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -78,19 +95,18 @@ export default function MisPedidosPage() {
             </Link>
           </div>
         ) : (
-          <div className="w-full bg-white rounded-xl shadow-sm mb-6">
-            <div className="block w-full overflow-x-auto pb-4 px-1">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50">
-                  <tr>
-                    <th className="px-2 py-3 text-center whitespace-nowrap">FECHA</th>
-                    <th className="px-2 py-3 text-left min-w-[220px] whitespace-normal">PRODUCTOS</th>
-                    <th className="px-2 py-3 text-center whitespace-nowrap font-medium">TOTAL</th>
-                    <th className="px-2 py-3 text-center whitespace-nowrap">ESTADO</th>
-                    <th className="px-2 py-3 text-center">ENVÍO</th>
-                    <th className="px-2 py-3 text-center whitespace-nowrap">COMPROBANTE</th>
-                  </tr>
-                </thead>
+          <div className="max-w-5xl mx-auto w-full overflow-x-auto shadow-sm rounded-lg border border-gray-100">
+            <table className="w-full table-fixed text-sm text-left text-gray-700">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="w-[15%] py-4 pl-6 text-left">FECHA</th>
+                  <th className="w-[35%] py-4 text-left">PRODUCTOS</th>
+                  <th className="w-[12%] py-4 text-right pr-4 font-medium">TOTAL</th>
+                  <th className="w-[10%] py-4 text-center">ESTADO</th>
+                  <th className="w-[14%] py-4 text-center">ENVÍO</th>
+                  <th className="w-[14%] py-4 text-center pr-6">COMPROBANTE</th>
+                </tr>
+              </thead>
                 <tbody className="divide-y divide-slate-100">
                   {ordenes.map((orden) => {
                     const [fecha, hora] = formatearFecha(orden.fecha_creacion)
@@ -99,37 +115,31 @@ export default function MisPedidosPage() {
 
                     return (
                       <tr key={orden.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-2 py-3 text-center whitespace-nowrap">
+                        <td className="w-[15%] py-4 pl-6 text-left align-middle">
                           <div className="text-gray-600">
                             <div>{fecha}</div>
                             <div>{hora}</div>
                           </div>
                         </td>
-                        <td className="px-2 py-3 text-left min-w-[220px] whitespace-normal">
+                        <td className="w-[35%] py-4 text-left align-middle">
                           {orden.items.map((item: ItemOrden & { nombre?: string }, idx: number) => (
-                            <div key={idx} className="flex justify-between items-start gap-4 mb-1">
-                              <div className="flex-1 whitespace-normal break-words max-w-[220px]">
-                                {item.cantidad}x {item.producto?.nombre || item.nombre || 'Producto sin nombre'}
-                              </div>
-                              <div className="font-medium whitespace-nowrap">{formatoARS(item.precio_unitario * item.cantidad)}</div>
+                            <div key={idx} className="mb-1 break-words">
+                              {item.cantidad}x {item.producto?.nombre || item.nombre || 'Producto sin nombre'}
                             </div>
                           ))}
                           {orden.costo_envio > 0 && (
-                            <div className="flex justify-between items-start gap-4 mb-1">
-                              <div className="flex-1 whitespace-normal break-words max-w-[220px]">Envío</div>
-                              <div className="font-medium whitespace-nowrap">{formatoARS(orden.costo_envio)}</div>
-                            </div>
+                            <div className="mt-1 text-xs text-slate-500">Incluye envío</div>
                           )}
                         </td>
-                        <td className="px-2 py-3 text-center whitespace-nowrap font-medium">{formatoARS(orden.total)}</td>
-                        <td className="px-2 py-3 text-center whitespace-nowrap">
+                        <td className="w-[12%] py-4 text-right pr-4 font-medium align-middle">{formatoARS(orden.total)}</td>
+                        <td className="w-[10%] py-4 text-center align-middle">
                           <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${getEstadoBadgeClass(orden.estado)}`}>
                             {getEstadoLabel(orden.estado)}
                           </span>
                         </td>
-                        <td className="px-2 py-3 text-center">
+                        <td className="w-[14%] py-4 text-center align-middle">
                           {orden.tipo_envio === 'retiro_local' ? (
-                            <div className="flex flex-col items-center gap-1 min-w-[260px]">
+                            <div className="flex flex-col items-center gap-1">
                               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
                                 🛒 Retira en el local
                               </span>
@@ -141,21 +151,21 @@ export default function MisPedidosPage() {
                               )}
                             </div>
                           ) : (
-                            <div className="flex justify-center w-full min-w-[260px]">
+                            <div className="flex w-full justify-center overflow-hidden">
                               <OrderStepper estadoPago={orden.estado} estadoEnvio={orden.estado_envio} />
                             </div>
                           )}
                         </td>
-                        <td className="px-2 py-3 text-center whitespace-nowrap">
+                        <td className="w-[14%] py-4 text-center pr-6 align-middle">
                           {ESTADOS_PAGADOS.includes(orden.estado) ? (
                             <button
                               onClick={() => descargarFactura(orden.id)}
-                              className="bg-[#059669] hover:bg-[#047857] text-white px-4 py-2 rounded font-medium whitespace-nowrap shrink-0 flex items-center gap-2"
+                              className="bg-[#059669] hover:bg-[#047857] text-white px-2 py-2 rounded font-medium text-xs leading-tight inline-flex w-full items-center justify-center gap-1.5"
                             >
-                              ↓ Descargar PDF
+                              ↓ Descargar Comprobante
                             </button>
                           ) : (
-                            <span className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-slate-100 text-slate-400 text-sm font-medium rounded-lg cursor-not-allowed whitespace-nowrap">
+                            <span className="inline-flex w-full items-center justify-center gap-1.5 px-2 py-2 bg-slate-100 text-slate-400 text-xs font-medium rounded-lg cursor-not-allowed leading-tight">
                               No disponible
                             </span>
                           )}
@@ -164,8 +174,7 @@ export default function MisPedidosPage() {
                     );
                   })}
                 </tbody>
-              </table>
-            </div>
+            </table>
           </div>
         )}
       </div>

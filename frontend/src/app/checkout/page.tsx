@@ -292,12 +292,12 @@ export default function CheckoutPage() {
         throw new Error(mensaje);
       }
 
-      const orden = await respuesta.json();
-      if (!orden?.init_point) {
-        throw new Error("Mercado Pago no devolvió un enlace de pago válido");
+      const data = await respuesta.json();
+      if (!data?.init_point) {
+        throw new Error('Mercado Pago no devolvió un enlace de pago válido');
       }
 
-      window.location.assign(orden.init_point);
+      window.location.href = data.init_point;
     } catch (error) {
       console.error('Error al crear la orden:', error);
       if (error instanceof DOMException && error.name === 'AbortError') {

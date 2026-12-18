@@ -11,6 +11,14 @@ type EstadoPago = 'verificando' | 'aprobado' | 'pendiente' | 'cancelado' | 'erro
 const ESTADOS_PAGADOS = new Set(['pagado', 'enviado', 'entregado']);
 const ESTADOS_CANCELADOS = new Set(['cancelado', 'reembolsado']);
 
+function getAdminToken(): string {
+  return (
+    process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
+    (typeof window !== 'undefined' ? localStorage.getItem('X_ADMIN_TOKEN') : '') ||
+    ''
+  );
+}
+
 function PagoExitosoContent() {
   const searchParams = useSearchParams();
   const ordenId = searchParams.get('orden') ?? searchParams.get('external_reference');
@@ -26,7 +34,9 @@ function PagoExitosoContent() {
 
     let cancelado = false;
 
-    fetch(`${API_URL}/api/ordenes/${ordenId}/estado-pago`, { cache: 'no-store' })
+    fetch(`${API_URL}/api/ordenes/${ordenId}/estado-pago`, {
+      cache: 'no-store',
+    })
       .then((respuesta) => {
         if (!respuesta.ok) {
           throw new Error('No se pudo verificar el estado del pago');
@@ -57,7 +67,12 @@ function PagoExitosoContent() {
     };
   }, [ordenId, clearCart]);
 
-  const facturaUrl = ordenId ? `${API_URL}/api/ordenes/${ordenId}/factura` : '#';
+  const abrirComprobante = () => {
+    if (!ordenId) return;
+    const token = getAdminToken();
+    const url = `${API_URL}/api/ordenes/${ordenId}/factura?x_admin_token=${encodeURIComponent(token)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
 
   if (estadoPago === 'verificando') {
     return (
@@ -134,9 +149,13 @@ function PagoExitosoContent() {
 
         {ordenId && (
           <a
-            href={facturaUrl}
+            href="#"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              abrirComprobante();
+            }}
             className="bg-white text-green-700 border-2 border-green-600 px-6 py-3 rounded-lg font-bold hover:bg-green-50 transition-colors flex items-center justify-center gap-2 shadow-sm"
           >
             Descargar Comprobante
