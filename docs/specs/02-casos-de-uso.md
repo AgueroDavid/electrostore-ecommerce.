@@ -1,7 +1,7 @@
 # 02 — Especificación de Casos de Uso (ElectroStore)
 
-> **Metodología:** Spec-Driven Development (SDD) — Casos de Uso en formato completo según **Craig Larman**.  
-> **Principio de diseño:** Todas las especificaciones se redactan en lenguaje del negocio, independientes de la interfaz gráfica o tecnología de presentación.
+> **Metodología:** Spec-Driven Development (SDD) — Casos de Uso en estilo esencial según **Craig Larman** (*Applying UML and Patterns*).  
+> **Principio de diseño:** Todas las especificaciones se redactan en lenguaje del negocio, independientes de la interfaz gráfica, códigos de protocolo HTTP, cabeceras técnicas o detalles de librerías. Los contratos formales y detalles técnicos se documentan en [03-contratos-operacion.md](./03-contratos-operacion.md) y [04-estados-y-reglas.md](./04-estados-y-reglas.md).
 
 ---
 
@@ -20,28 +20,31 @@ flowchart LR
         CU02(["CU-02: Confirmar o Rechazar Pago vía Webhook"])
         CU03(["CU-03: Liberar Órdenes Pendientes Expiradas"])
         CU04(["CU-04: Gestionar Catálogo e Importación Masiva"])
-        CU05(["CU-05: Gestionar Logística y Emitir Comprobantes PDF"])
+        CU05(["CU-05: Gestionar Órdenes, Logística y Comprobantes PDF"])
         CU06(["CU-06: Procesar Reembolso"])
-        CU07(["CU-07: Monitorear y Alertar Stock Bajo / Agotado"])
+        CU07(["CU-07: Monitorear y Alertar Stock Bajo y Agotado"])
+        CU08(["CU-08: Consultar Catálogo Público"])
+        CU09(["CU-09: Consultar Métricas de Ventas"])
     end
 
-    subgraph AS["Actores Secundarios"]
+    subgraph AS["Actores Secundarios / Externos"]
         MP["Mercado Pago"]
         AND["Andreani"]
-        SMTP["Servicio de Correo (SMTP)"]
+        SMTP["Servicio de Correo SMTP"]
         GEO["API Georef"]
     end
 
+    CLI --> CU08
     CLI --> CU01
-    CLI --> CU05
 
     ADM --> CU04
     ADM --> CU05
     ADM --> CU06
+    ADM --> CU09
 
     SYS --> CU03
     SYS --> CU07
-    MP -.->|notifica evento| CU02
+    MP -.->|inicia asíncronamente| CU02
 
     CU01 --> MP
     CU01 --> AND
@@ -49,7 +52,7 @@ flowchart LR
 
     CU02 --> MP
     CU02 --> SMTP
-    CU02 -.->|dispara verificación| CU07
+    CU02 -.->|dispara evaluación| CU07
 
     CU06 --> MP
     CU07 --> SMTP
@@ -59,17 +62,17 @@ flowchart LR
 
 | Categoría | Actor | Rol en el sistema |
 | :--- | :--- | :--- |
-| **Primario** | **Cliente** | Consulta el catálogo, cotiza envío, completa el proceso de compra, efectúa el pago y consulta sus pedidos/comprobantes. |
-| **Primario** | **Administrador** | Administra el inventario, categorías, importación masiva de productos, estados comerciales y logísticos de órdenes, emisión de etiquetas/facturas y reembolsos. |
-| **Primario** | **Temporizador / Sistema** | Ejecuta tareas automatizadas periódicas: liberación de reservas vencidas (cada 5 minutos) y monitoreo de stock bajo. |
-| **Secundario** | **Mercado Pago** | Crea preferencias de cobro, procesa pagos, emite notificaciones webhook firmadas, responde consultas de verificación de pago y ejecuta reembolsos. |
-| **Secundario** | **Andreani** | Cotiza tarifas y plazos de envío a domicilio a partir del código postal de destino. |
-| **Secundario** | **Servicio de Correo (SMTP)** | Entrega correos electrónicos transaccionales y de alerta (nueva venta, stock bajo, stock agotado, reporte diario). |
-| **Secundario** | **API Georef** | Provee normalización y búsqueda de localidades y municipios argentinos por provincia durante la carga del domicilio. |
+| **Primario** | **Cliente** | Explora el catálogo público, cotiza envío, completa el proceso de compra, realiza el pago en la pasarela y consulta el estado resumido de su orden al retornar. |
+| **Primario** | **Administrador** | Administra el catálogo, categorías e importaciones masivas, gestiona órdenes, seguimiento logístico, emisión de comprobantes PDF, reembolsos y consulta métricas comerciales. |
+| **Primario** | **Temporizador / Sistema** | Ejecuta procesos automatizados periódicos: liberación de reservas vencidas cada 5 minutos y revisión diaria de inventario crítico. |
+| **Secundario / Externo** | **Mercado Pago** | Provee la pasarela de cobro, verificación oficial de pagos y ejecución de reembolsos; además actúa como **iniciador asíncrono** en `CU-02` al emitir notificaciones de eventos de pago. |
+| **Secundario / Externo** | **Andreani** | Cotiza tarifas y plazos estimados de envío a domicilio a partir del código postal de destino. |
+| **Secundario / Externo** | **Servicio de Correo SMTP** | Entrega notificaciones electrónicas de nueva venta, stock bajo, producto agotado y reporte diario de inventario. |
+| **Secundario / Externo** | **API Georef** | Asiste en la normalización y búsqueda de localidades y municipios argentinos por provincia durante la carga del domicilio de entrega. |
 
 ---
 
-## 2. Especificaciones en Formato Completo
+## 2. Casos de Uso en Formato Completo
 
 ---
 
@@ -78,74 +81,76 @@ flowchart LR
 - **Actor principal:** Cliente.
 - **Actores secundarios:** Andreani, API Georef, Mercado Pago.
 - **Precondiciones:**
-  1. Existen productos activos con stock disponible en el catálogo.
-  2. El Cliente seleccionó al menos un producto con cantidad positiva.
-  3. La pasarela de pagos (Mercado Pago) y la URL pública HTTPS del sistema están configuradas.
+  1. Existen productos vigentes con existencias disponibles en el catálogo.
+  2. El Cliente ha seleccionado al menos un producto con cantidad positiva.
+  3. La pasarela de pagos y la dirección pública segura del sistema para notificaciones están configuradas.
 - **Garantías de éxito (Postcondiciones):**
-  1. Se crea una `Orden` en estado `pendiente` junto con sus `ItemOrden` con los precios vigentes del servidor.
-  2. El stock de cada producto incluido queda reservado/descontado de forma atómica.
-  3. Se registra o reutiliza el perfil del `Cliente` identificado por correo electrónico.
-  4. Se genera una preferencia de pago con vencimiento a 30 minutos (`TTL`) y se entrega al Cliente el enlace de pago (`init_point`) junto con el identificador de la orden.
-  5. La solicitud queda registrada bajo su clave de idempotencia única para evitar cobros u órdenes duplicadas.
+  1. Se registra una orden en estado pendiente junto con sus líneas de detalle congelando los precios vigentes del servidor.
+  2. El inventario de cada producto solicitado queda reservado y descontado de forma atómica.
+  3. Se crea o reutiliza el perfil del Cliente identificado por su correo electrónico.
+  4. Se genera una solicitud de cobro en Mercado Pago con vencimiento a 30 minutos y se entrega al Cliente el enlace de pago correspondiente.
+  5. La operación queda protegida contra duplicados mediante una clave única de idempotencia.
+  6. Al retornar desde la pasarela, el Cliente puede consultar el estado resumido de su orden (identificador, estado comercial y estado logístico) sin requerir credenciales administrativas ni exponer datos personales.
 
 #### Escenario principal de éxito
 1. El Cliente selecciona uno o más productos con sus cantidades e inicia el proceso de compra.
-2. El Cliente ingresa sus datos de contacto (nombre, apellido, documento, teléfono y correo electrónico) y elige la modalidad de entrega (`retiro_local` o `envio_domicilio`).
-3. Si elige `envio_domicilio`, el Cliente indica su provincia, localidad (asistida mediante consulta a **API Georef**), domicilio y código postal; el sistema consulta a **Andreani** la cotización del costo y plazo estimado de envío.
-4. El Cliente confirma la compra y el sistema recibe la solicitud acompañada de una clave de idempotencia única y sujeta a control de tasa máxima (`5 solicitudes/minuto` por origen).
-5. El sistema verifica que no exista una orden previa para la clave de idempotencia recibida.
-6. Si la modalidad es `envio_domicilio`, el sistema valida el código postal y recalcula en el servidor el costo de envío con **Andreani**; si es `retiro_local`, fija el costo de envío en `0`.
-7. El sistema inicia una transacción atómica, bloquea los registros de los productos solicitados en orden determinista, verifica que todos estén activos y tengan stock suficiente, descuenta las cantidades del stock disponible y calcula el monto total oficial a partir de los precios vigentes en base de datos más el costo de envío.
-8. El sistema busca o crea al `Cliente` por correo electrónico, persiste la `Orden` en estado `pendiente` con sus `ItemOrden`, y confirma la transacción.
-9. El sistema solicita a **Mercado Pago** la creación de la preferencia de pago incluyendo ítems, costo de envío (si aplica), datos del pagador, URLs de retorno, URL de notificación webhook, referencia externa igual al identificador de la orden y fecha de expiración (`fechaCreacion + 30 min`).
-10. El sistema guarda el identificador de preferencia y el enlace de pago en la orden y entrega dicho enlace al Cliente para completar el abono en **Mercado Pago**. Al retornar del pago, el Cliente puede consultar el estado resumido de su orden (`orden_id`, `estado`, `estado_envio`, sin datos sensibles) sin requerir credenciales administrativas.
+2. El Cliente suministra sus datos de contacto (nombre, apellido, documento, teléfono y correo electrónico) y elige la modalidad de entrega (retiro en local o envío a domicilio).
+3. Si elige envío a domicilio, el Cliente informa su provincia, localidad (asistida mediante consulta a **API Georef**), domicilio y código postal; el sistema consulta a **Andreani** la cotización del costo y plazo estimado de entrega.
+4. El Cliente confirma la compra; el sistema recibe la solicitud identificada por una clave de idempotencia única y verifica que no se haya superado el límite de solicitudes permitidas por minuto desde el mismo origen.
+5. El sistema comprueba que no exista una orden previa asociada a esa clave de idempotencia.
+6. Si la modalidad es envío a domicilio, el sistema valida el código postal y recalcula en el servidor la tarifa oficial con **Andreani**; si es retiro en local, fija el costo de envío en cero.
+7. El sistema inicia una transacción atómica, adquiere bloqueo exclusivo sobre los productos solicitados en orden determinista, verifica que todos estén vigentes y cuenten con existencias suficientes, descuenta las cantidades reservadas y calcula el monto total oficial a partir de los precios vigentes en catálogo más el costo de envío.
+8. El sistema identifica o registra al Cliente por su correo electrónico, persiste la orden en estado pendiente con sus líneas de detalle y confirma la transacción.
+9. El sistema solicita a **Mercado Pago** la creación de la solicitud de cobro con el detalle de artículos, el costo de envío (si corresponde), los datos del pagador, las direcciones de retorno y notificación, la referencia a la orden y un vencimiento a 30 minutos desde la creación.
+10. El sistema vincula el enlace de cobro generado a la orden y lo entrega al Cliente para efectuar el pago en **Mercado Pago**.
+11. Al regresar de la pasarela, el Cliente consulta el estado resumido de su orden y recibe únicamente su identificador, estado comercial y estado logístico, sin revelar datos personales ni financieros.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **4a. Exceso de solicitudes por minuto:** Si el Cliente supera el límite de `5/min`, el sistema rechaza la operación temporalmente sin crear orden ni descontar stock.
-- **5a. Reintento con clave de idempotencia existente:**
-  - Si la orden previa ya posee enlace de pago, el sistema devuelve inmediatamente la misma orden y enlace sin crear duplicados ni descontar stock nuevamente.
-  - Si la orden previa existe sin enlace y sigue `pendiente`, el sistema retoma directamente el paso 9 para crear la preferencia.
-  - Si la orden previa ya no está `pendiente`, el sistema rechaza la reanudación indicando conflicto (`409`).
-- **6a. Dirección inválida o error en cotización de envío:** Si el formato de dirección es inválido, falta el código postal para envío a domicilio o **Andreani** no devuelve una tarifa válida, el sistema rechaza la solicitud sin crear orden ni descontar stock.
-- **7a. Producto inactivo, inexistente o stock insuficiente:** El sistema aborta y revierte íntegramente la transacción, manteniendo intacto el inventario de todos los productos e informando la falta de disponibilidad.
-- **8a. Concurrencia sobre la misma clave de idempotencia:** Si dos solicitudes idénticas compiten simultáneamente y se produce violación de unicidad, el sistema revierte la segunda y consulta la orden existente aplicando el flujo **5a**.
-- **9a. Falla o rechazo de Mercado Pago al crear preferencia:** El sistema responde error temporal (`503`) o error de pasarela (`502`) indicando que puede reintentarse con la misma clave de idempotencia; la orden permanece `pendiente` con su stock reservado hasta su reintento o liberación por expiración (ver **CU-03**).
+- **4a. Exceso de solicitudes por minuto:** El sistema rechaza temporalmente la solicitud sin crear la orden ni alterar el inventario.
+- **5a. Reintento con clave de idempotencia ya registrada:**
+  - Si la orden previa ya cuenta con enlace de cobro, el sistema devuelve la misma orden y enlace sin duplicar registros ni descontar inventario nuevamente.
+  - Si la orden previa aún no tiene enlace de cobro y continúa pendiente, el sistema retoma directamente el paso 9.
+  - Si la orden previa ya no está pendiente, el sistema rechaza la reanudación por conflicto de estado.
+- **6a. Dirección inválida o falla al cotizar envío:** Si falta el código postal para envío a domicilio, el domicilio tiene formato inválido o **Andreani** no devuelve una tarifa válida, el sistema rechaza la compra sin crear la orden ni descontar existencias.
+- **7a. Producto no vigente, inexistente o con existencias insuficientes:** El sistema revierte íntegramente la transacción manteniendo intacto el inventario e informa la falta de disponibilidad.
+- **8a. Solicitudes concurrentes con la misma clave de idempotencia:** Ante una colisión simultánea por unicidad, el sistema descarta la segunda creación y resuelve la respuesta aplicando el flujo **5a**.
+- **9a. Falla o rechazo de Mercado Pago al crear la solicitud de cobro:** El sistema informa un error temporal e indica que el Cliente puede reintentar con la misma clave de idempotencia; la orden conserva su reserva hasta su reanudación o liberación automática por vencimiento (ver **CU-03**).
 
 ---
 
 ### CU-02: Confirmar o Rechazar Pago vía Webhook de Mercado Pago
 
-- **Actor principal:** Mercado Pago *(notificación asíncrona de evento externo)*.
-- **Actores secundarios:** Mercado Pago (API de verificación y reembolsos), Servicio SMTP.
+- **Actor iniciador (externo/secundario):** Mercado Pago *(notificación asíncrona de evento de pago)*.
+- **Actores secundarios de apoyo:** Mercado Pago *(verificación oficial del pago y reembolsos)*, Servicio de Correo SMTP.
 - **Precondiciones:**
-  1. Se ha configurado el secreto de firma de webhooks y el token de acceso de Mercado Pago.
-  2. Existe una notificación de evento de pago (`type=payment`, `topic=payment`, o `action=payment.created|payment.updated`) enviada por Mercado Pago.
+  1. El secreto de verificación criptográfica de notificaciones y las credenciales de acceso a Mercado Pago están configurados.
+  2. Mercado Pago emite una notificación correspondiente a un evento de pago.
 - **Garantías de éxito (Postcondiciones):**
-  1. Se valida la autenticidad e integridad criptográfica de la notificación.
-  2. El estado real del pago se verifica directamente contra la API de Mercado Pago (nunca confiando únicamente en el payload recibido ni en la redirección del navegador).
-  3. Según el estado del pago, la orden pasa de forma idempotente a `pagado`, `cancelado` (con restitución de stock), `reembolsado` (con restitución de stock) o permanece `pendiente`.
-  4. Ante un pago aprobado recién confirmado, se despachan en segundo plano la notificación de nueva venta y, de corresponder, las alertas de stock bajo o agotado.
+  1. Se valida criptográficamente la autenticidad e integridad de la notificación y su correspondencia con el pago informado.
+  2. El estado real del cobro se consulta directamente en Mercado Pago (el retorno del navegador nunca confirma pagos).
+  3. La orden transiciona de forma idempotente a pagada, cancelada (restituyendo existencias), reembolsada (restituyendo existencias) o permanece pendiente.
+  4. Ante una confirmación efectiva de pago, se despachan en segundo plano la notificación de nueva venta y, cuando corresponda, las alertas de stock bajo o agotado.
 
 #### Escenario principal de éxito
-1. **Mercado Pago** envía una notificación webhook indicando un evento sobre un pago (`payment_id`).
-2. El sistema valida la estructura del cuerpo y extrae el identificador del pago.
-3. El sistema verifica la firma HMAC (`x-signature`, `x-request-id` y parámetro `data.id`) usando el secreto configurado y la tolerancia temporal (si aplica), y comprueba que el `data.id` firmado coincida exactamente con el `payment_id` del cuerpo.
-4. El sistema consulta el detalle oficial del pago directamente en la API de **Mercado Pago** y extrae `external_reference` (identificador de la orden), `status` y `transaction_amount`.
-5. Al verificar `status == "approved"`, el sistema inicia una transacción atómica con bloqueo exclusivo sobre la `Orden`, comprueba que se encuentre en estado `pendiente` y que `montoAbonado >= orden.montoTotal`.
-6. El sistema actualiza la `Orden` a estado `pagado`, registra la referencia del pago confirmado sin volver a descontar stock, y confirma la transacción.
-7. El sistema evalúa el stock remanente de cada producto de la orden: si un producto quedó agotado (`stock == 0`) o en stock bajo (`stock < 5`, regla oficial), programa las alertas correspondientes (ver **CU-07**).
-8. El sistema programa el envío del correo de notificación de nueva venta al administrador vía **Servicio SMTP** y responde aceptación (`200 OK`) a **Mercado Pago**.
+1. **Mercado Pago** envía una notificación asíncrona sobre una actualización de pago.
+2. El sistema analiza el contenido recibido y extrae la identificación del pago notificado.
+3. El sistema verifica la firma criptográfica de autenticidad, la integridad del mensaje, su vigencia temporal (cuando esté configurada) y la coincidencia exacta entre el identificador firmado y el pago informado.
+4. El sistema consulta el estado oficial del pago directamente en **Mercado Pago** y obtiene la referencia de la orden asociada, el estado actual del cobro y el importe abonado.
+5. Al comprobar que el cobro fue aprobado, el sistema inicia una transacción atómica con bloqueo exclusivo sobre la orden, verifica que continúe en estado pendiente y que el importe abonado sea al menos igual al monto total de la orden.
+6. El sistema marca la orden como pagada, registra la referencia del pago confirmado sin volver a descontar existencias y confirma la transacción.
+7. El sistema evalúa las existencias remanentes de cada producto incluido en la orden y, si corresponde, dispara las alertas de stock bajo o producto agotado (ver **CU-07**).
+8. El sistema programa el envío del correo de nueva venta al buzón de administración mediante **Servicio de Correo SMTP** y confirma la recepción de la notificación a **Mercado Pago**.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **2a. Evento irrelevante o sin identificador de pago:** El sistema ignora la notificación y responde `200 OK` para evitar reintentos innecesarios.
-- **3a. Firma ausente, inválida, expirada o `data.id` inconsistente:** El sistema rechaza la notificación con error de autorización (`403`) y no modifica ningún dato.
-- **4a. Error consultando a Mercado Pago:** El sistema responde error temporal (`503`) para que **Mercado Pago** reintente la entrega del webhook.
-- **4b. Pago sin referencia externa válida:** El sistema registra una advertencia, ignora el evento y responde `200 OK`.
-- **5a. Notificación duplicada sobre orden ya pagada con el mismo pago:** El sistema reconoce la idempotencia (`already_paid`), no modifica datos ni reenvía correos y responde `200 OK`.
-- **5b. Pago aprobado no aplicable** *(orden inexistente, monto abonado menor al total, orden ya cancelada/expirada, o segundo pago distinto sobre una orden ya pagada)*: El sistema solicita automáticamente el reembolso de ese pago a **Mercado Pago** para no retener fondos del cliente; si el reembolso falla, responde `503` para reintento.
-- **5c. Pago rechazado, cancelado o expirado (`rejected`, `cancelled`, `expired`):** Si la orden sigue `pendiente` (y el pago coincide o aún no había pago aplicado), el sistema la transiciona a `cancelado`, limpia cualquier estado logístico y restituye atómicamente el stock reservado.
-- **5d. Pago reembolsado o con contracargo (`refunded`, `charged_back`):** Si la orden está `pendiente` o `pagado` y corresponde al pago registrado, el sistema la transiciona a `reembolsado`, limpia el estado logístico y restituye atómicamente el stock.
-- **5e. Pago en curso (`pending`, `in_process`, `authorized`):** El sistema mantiene la orden en estado `pendiente` conservando la reserva de stock y responde `200 OK`.
+- **2a. Notificación sin evento de pago reconocible:** El sistema ignora el mensaje y confirma recepción para evitar reintentos innecesarios.
+- **3a. Firma ausente, inválida, vencida o identificador inconsistente:** El sistema rechaza la notificación por falta de autenticidad sin modificar ningún registro.
+- **4a. Error de comunicación al consultar el pago en Mercado Pago:** El sistema informa un error temporal para que **Mercado Pago** reintente la notificación posteriormente.
+- **4b. Pago sin referencia válida a una orden:** El sistema registra una advertencia, descarta el evento y confirma recepción.
+- **5a. Notificación duplicada de un pago ya aplicado a la orden:** El sistema reconoce que el pago ya fue procesado, no altera datos ni reenvía correos y confirma recepción.
+- **5b. Pago aprobado no aplicable** *(orden inexistente, importe abonado insuficiente, orden ya cancelada/vencida o segundo pago distinto sobre una orden ya pagada)*: El sistema solicita automáticamente el reembolso de ese cobro a **Mercado Pago** para no retener fondos indebidamente; si el reembolso falla, responde error temporal para reintento.
+- **5c. Pago rechazado, cancelado o expirado:** Si la orden continúa pendiente y el evento corresponde a su cobro, el sistema la marca como cancelada, limpia cualquier seguimiento logístico previo y restituye atómicamente las existencias reservadas.
+- **5d. Pago reembolsado o con contracargo:** Si la orden está pendiente o pagada y corresponde al pago registrado, el sistema la marca como reembolsada, limpia el seguimiento logístico y restituye atómicamente las existencias.
+- **5e. Pago aún en proceso, pendiente o autorizado sin liquidar:** El sistema mantiene la orden en estado pendiente conservando la reserva de inventario y confirma recepción.
 
 ---
 
@@ -154,24 +159,24 @@ flowchart LR
 - **Actor principal:** Temporizador / Sistema.
 - **Actores secundarios:** Ninguno.
 - **Precondiciones:**
-  1. El planificador interno de tareas del sistema está activo y ejecuta el proceso cada `5 minutos` sin solapamiento (`max_instances=1`, `coalesce=True`).
+  1. El planificador interno de tareas periódicas está activo y ejecuta el proceso cada 5 minutos sin solapamiento entre ejecuciones simultáneas.
 - **Garantías de éxito (Postcondiciones):**
-  1. Todas las órdenes que permanecieron en estado `pendiente` por más de `30 minutos` desde su creación pasan a estado `cancelado`.
-  2. El stock reservado por cada orden expirada queda restituido íntegra y atómicamente a sus productos correspondientes.
-  3. Las órdenes ya confirmadas como `pagado` durante la ventana de ejecución no se ven afectadas.
+  1. Todas las órdenes que permanecieron pendientes por más de 30 minutos desde su creación pasan a estado cancelado.
+  2. Las existencias reservadas por cada orden vencida quedan restituidas íntegra y atómicamente.
+  3. Las órdenes confirmadas como pagadas antes de adquirir el bloqueo no resultan afectadas.
 
 #### Escenario principal de éxito
-1. El **Temporizador / Sistema** dispara la ejecución periódica de liberación de reservas.
-2. El sistema calcula el instante de corte (`instanteActual - 30 minutos`).
-3. El sistema identifica todas las órdenes cuyo estado sea `pendiente` y cuya `fechaCreacion` sea anterior al instante de corte, ordenadas por identificador.
-4. Para cada orden expirada, el sistema ejecuta una transacción atómica independiente con bloqueo exclusivo sobre la orden y los productos involucrados (en orden determinista).
-5. El sistema revalida dentro del bloqueo que la orden continúe en estado `pendiente`, suma nuevamente las cantidades de sus `ItemOrden` al `stock` de cada producto, actualiza `Orden.estado = "cancelado"` y establece `Orden.estadoLogistico = nulo`.
-6. El sistema registra la cantidad total de órdenes compensadas.
+1. El **Temporizador / Sistema** inicia el ciclo periódico de liberación de reservas vencidas.
+2. El sistema determina el instante límite restando 30 minutos al horario actual.
+3. El sistema identifica todas las órdenes en estado pendiente cuya fecha de creación sea anterior al instante límite, ordenadas cronológicamente por identificador.
+4. Para cada orden expirada, el sistema ejecuta una transacción atómica independiente adquiriendo bloqueo exclusivo sobre la orden y los productos involucrados en orden determinista.
+5. Dentro del bloqueo, el sistema revalida que la orden siga pendiente, suma nuevamente las cantidades reservadas al inventario de cada producto, actualiza la orden a estado cancelado y limpia cualquier estado logístico.
+6. El sistema registra en el historial operativo el total de órdenes compensadas.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **3a. No existen órdenes pendientes expiradas:** El proceso finaliza normalmente sin modificar registros.
-- **5a. La orden fue pagada o cancelada concurrentemente antes de adquirir el bloqueo:** Al revalidar el estado bajo bloqueo exclusivo, el sistema detecta que ya no está `pendiente`, omite la compensación y continúa con la siguiente orden.
-- **5b. Falla técnica al compensar una orden puntual:** El sistema revierte únicamente la transacción fallida, registra el error en el log y continúa procesando el resto de las órdenes expiradas.
+- **3a. No existen órdenes pendientes vencidas:** El ciclo concluye normalmente sin modificar registros.
+- **5a. La orden fue pagada o cancelada concurrentemente antes del bloqueo:** Al revalidar su estado, el sistema detecta que ya no está pendiente, omite la compensación y continúa con la siguiente orden.
+- **5b. Error técnico al compensar una orden puntual:** El sistema revierte únicamente la transacción fallida, registra el incidente y continúa procesando el resto de las órdenes vencidas.
 
 ---
 
@@ -180,73 +185,102 @@ flowchart LR
 - **Actor principal:** Administrador.
 - **Actores secundarios:** Ninguno.
 - **Precondiciones:**
-  1. El Administrador cuenta con credenciales válidas de administración (`X-Admin-Token`) para todas las operaciones de escritura sobre productos, importación masiva y categorías.
+  1. El Administrador cuenta con credenciales válidas de administración para todas las operaciones de escritura sobre productos, importación masiva y categorías.
 - **Garantías de éxito (Postcondiciones):**
-  1. El catálogo refleja las altas, modificaciones, ajustes de stock, bajas lógicas, gestión de imágenes o cambios de categorías solicitados.
-  2. En importaciones masivas, todas las filas válidas quedan persistidas como productos activos con sus categorías resueltas o creadas automáticamente, y se reporta el detalle de cualquier fila con error sin abortar las válidas.
+  1. El catálogo refleja fielmente las altas, modificaciones, ajustes de existencias, bajas lógicas, cambios en galería de imágenes o administración de categorías ejecutados.
+  2. En importaciones masivas, todas las filas válidas quedan persistidas como productos vigentes con sus categorías resueltas o creadas automáticamente, informando el detalle de cada fila rechazada sin descartar las filas correctas.
 
-#### Escenario principal de éxito (Gestión individual y categorías)
-1. El Administrador selecciona la operación de catálogo deseada:
-   - **Alta de producto:** Suministra nombre, precio, stock inicial (por defecto `10`), categoría opcional, descripción e imágenes con extensiones permitidas (`.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`). El sistema crea el producto con `activo = verdadero` y guarda las imágenes ordenadas.
-   - **Modificación de producto:** Actualiza atributos de negocio del producto, define qué imágenes existentes se conservan y en qué orden, elimina las descartadas (registro y archivo físico) y agrega nuevas imágenes a continuación.
-   - **Ajuste directo de stock:** Actualiza el stock del producto a un valor entero no negativo (`>= 0`).
-   - **Baja lógica de producto:** El sistema marca `activo = falso` sin eliminar físicamente el registro para conservar la integridad histórica de ventas.
-   - **Gestión de categorías:** Crea una nueva categoría con nombre único (asignándole el siguiente orden), reordena las categorías existentes o elimina una categoría que no tenga productos asociados.
-2. El sistema persiste los cambios y devuelve el estado actualizado del recurso.
+#### Escenario principal de éxito
+1. El Administrador se autentica con credenciales válidas y selecciona la operación de gestión de catálogo deseada (ejecutando uno de los **Subflujos A–F** detallados a continuación).
+2. El sistema valida las reglas de negocio aplicables a la operación elegida.
+3. El sistema persiste los cambios y devuelve el estado actualizado del catálogo o el resumen de la operación ejecutada.
 
-#### Escenario alternativo principal — Importación masiva desde planilla `.xlsx`
-1. El Administrador suministra un archivo en formato `.xlsx`.
-2. El sistema verifica que la extensión sea `.xlsx`, que el archivo no esté vacío y normaliza las cabeceras (minúsculas, sin acentos ni espacios).
-3. El sistema verifica la presencia obligatoria de las columnas `nombre` y `precio` (siendo opcionales `descripcion`, `stock` y `categoria`).
-4. El sistema recorre cada fila utilizando un punto de guardado transaccional independiente (*savepoint*) por fila:
-   - Valida que `nombre` no esté vacío, `precio >= 0` y `stock >= 0` (por defecto `0` si se omite).
-   - Si se indica `categoria`, busca una coincidencia insensible a mayúsculas/minúsculas; si no existe, la crea automáticamente y la almacena en caché para filas subsiguientes.
-   - Inserta el `Producto` con `activo = verdadero`.
-5. Al concluir el archivo, el sistema confirma todas las filas válidas y retorna un resumen con total de filas procesadas, cantidad de productos creados, cantidad de errores y el detalle (número de fila, nombre y motivo) de cada fila rechazada.
+#### Subflujos de gestión del catálogo
+
+- **Subflujo A — Alta individual de producto:**
+  1. El Administrador proporciona nombre, precio, existencias iniciales (10 por defecto), categoría opcional, descripción y archivos de imagen en formatos gráficos admitidos.
+  2. El sistema registra el producto como vigente y almacena sus imágenes en el orden recibido.
+
+- **Subflujo B — Modificación de producto y galería de imágenes:**
+  1. El Administrador selecciona un producto existente y suministra los atributos a actualizar (nombre, precio, existencias, categoría, descripción o estado de vigencia), la lista ordenada de imágenes existentes a conservar y eventuales imágenes nuevas.
+  2. El sistema actualiza los atributos del producto, elimina las imágenes descartadas (tanto registro como archivo almacenado), reordena las conservadas y añade las nuevas a continuación.
+
+- **Subflujo C — Ajuste directo de existencias:**
+  1. El Administrador selecciona un producto e indica la nueva cantidad de inventario disponible (entero mayor o igual a cero).
+  2. El sistema actualiza el inventario del producto.
+
+- **Subflujo D — Baja lógica de producto:**
+  1. El Administrador solicita retirar un producto del catálogo.
+  2. El sistema marca el producto como no vigente sin destruir su registro físico, ocultándolo de la tienda pública y preservando la integridad histórica de las órdenes pasadas.
+
+- **Subflujo E — Gestión de categorías:**
+  1. El Administrador crea una nueva categoría con nombre único (asignándole la siguiente posición de visualización), reordena las categorías existentes o elimina una categoría que no agrupe productos.
+  2. El sistema persiste el cambio en la estructura de categorías.
+
+- **Subflujo F — Importación masiva desde planilla `.xlsx`:**
+  1. El Administrador suministra un archivo de hoja de cálculo en formato `.xlsx`.
+  2. El sistema valida que el archivo tenga extensión `.xlsx`, no esté vacío, normaliza las cabeceras y comprueba la presencia obligatoria de las columnas de nombre y precio (siendo opcionales descripción, stock y categoría).
+  3. El sistema procesa cada fila con aislamiento transaccional independiente por fila: valida que el nombre no esté vacío, que precio y stock no sean negativos (asumiendo stock cero si se omite), busca o crea automáticamente la categoría indicada sin distinguir mayúsculas ni minúsculas, y da de alta el producto como vigente.
+  4. Al concluir, el sistema confirma todas las filas válidas y devuelve un resumen con total de filas leídas, productos creados, cantidad de errores y el detalle de cada fila rechazada (número de fila, nombre y motivo).
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **Alta/Edición 1a. Extensión de imagen no permitida:** El sistema omite el archivo no permitido, registra advertencia y procesa el resto de la operación.
-- **Edición/Stock/Baja 1b. Producto inexistente:** El sistema rechaza la operación informando recurso no encontrado (`404`).
-- **Stock 1c. Stock negativo:** El sistema rechaza la actualización de stock por violar la restricción `stock >= 0`.
-- **Categorías 1d. Categoría duplicada o con productos asociados al eliminar:** El sistema rechaza la operación (`400`) preservando la integridad del catálogo.
-- **Importación 2a/3a. Archivo inválido, vacío o sin columnas obligatorias (`nombre`, `precio`):** El sistema rechaza la importación completa (`400`) sin modificar la base de datos.
-- **Importación 4a. Fila con datos inválidos (nombre vacío, precio o stock negativo/no numérico):** El sistema revierte únicamente el *savepoint* de esa fila, acumula el error en el reporte y continúa con las filas siguientes.
+- **A1/B1. Imagen con formato no admitido:** El sistema ignora únicamente los archivos cuya extensión no corresponda a los formatos gráficos permitidos, registra una advertencia y completa el resto de la operación.
+- **B2/C1/D1. Producto inexistente:** El sistema rechaza la operación informando que el producto no existe.
+- **C2. Existencias negativas:** El sistema rechaza el ajuste por violar la regla de inventario no negativo.
+- **E1. Categoría duplicada o con productos asociados al eliminar:** El sistema rechaza la creación duplicada o la eliminación de una categoría que aún contenga productos.
+- **F1. Archivo inválido, vacío o sin columnas obligatorias:** El sistema rechaza toda la importación sin modificar la base de datos.
+- **F2. Fila individual con datos inválidos (nombre vacío, precio o stock negativo/no numérico):** El sistema revierte únicamente esa fila, registra el error en el reporte y continúa con las filas restantes.
 
 ---
 
-### CU-05: Gestionar Logística y Emitir Comprobantes PDF (Factura y Etiqueta Térmica 100×150 mm)
+### CU-05: Gestionar Órdenes, Logística y Comprobantes PDF
 
-- **Actor principal:** Administrador *(y Cliente en el subflujo de consulta de pedidos y descarga de factura)*.
+- **Actor principal:** Administrador.
 - **Actores secundarios:** Ninguno.
 - **Precondiciones:**
-  1. Existe al menos una `Orden` registrada en el sistema.
-  2. El solicitante cuenta con autorización válida para la operación requerida.
+  1. El Administrador cuenta con credenciales válidas de administración.
+  2. Existe al menos una orden registrada en el sistema.
 - **Garantías de éxito (Postcondiciones):**
-  1. El estado comercial o logístico de la orden queda actualizado respetando las transiciones válidas (y restituyendo stock si se canceló una orden pendiente).
-  2. Se generan y entregan dinámicamente los documentos PDF solicitados (comprobante de compra o etiqueta térmica de despacho de 100×150 mm) con los datos fieles de la orden.
+  1. Las transiciones comerciales y logísticas aplicadas respetan el ciclo de vida válido de la orden (restituyendo existencias cuando se cancela manualmente una orden pendiente).
+  2. Los comprobantes de compra y etiquetas térmicas de despacho se generan dinámicamente en formato PDF con la información fiel de la orden.
+  3. Las órdenes no concretadas eliminadas físicamente dejan de existir en el sistema garantizando la restitución previa de sus existencias reservadas cuando aún se encontraban pendientes (sin duplicar la devolución si ya estaban canceladas).
 
 #### Escenario principal de éxito
-1. **Actualización de estado comercial (Administrador):**
-   - El Administrador solicita cambiar `Orden.estado` a un nuevo estado permitido (`pagado`, `enviado`, `entregado` o `cancelado`).
-   - El sistema bloquea la orden exclusivamente, valida que la transición sea legal (`pendiente -> pagado`, `pendiente -> cancelado`, `pagado -> enviado`, `enviado -> entregado`) y aplica el cambio.
-   - Si el nuevo estado es `cancelado` desde `pendiente`, el sistema además restituye atómicamente el stock reservado y limpia `estadoLogistico`.
-2. **Actualización de estado logístico (Administrador):**
-   - Para una orden en estado comercial `pagado` o `enviado`, el Administrador registra el avance logístico (`Preparando`, `Listo para Retiro`, `Enviado` o `Entregado`).
-   - El sistema valida la elegibilidad comercial de la orden y persiste el nuevo `estadoLogistico`.
-3. **Emisión de comprobante de compra / Factura PDF (Cliente o Administrador):**
-   - El solicitante requiere el comprobante de una orden.
-   - El sistema recupera la orden, sus `ItemOrden` (con nombres de producto y precios históricos), el costo de envío y la dirección formateada (si aplica), y genera un archivo PDF con el detalle completo y el total.
-4. **Emisión de etiqueta térmica de envío PDF 100×150 mm (Administrador):**
-   - El Administrador solicita la etiqueta logística de una orden.
-   - El sistema construye un PDF en formato térmico `100 × 150 mm` conteniendo: número y fecha de orden, modalidad de envío, nombre y teléfono del destinatario, domicilio completo (o leyenda `"Retiro en local"`), código postal, indicaciones de entrega y código de control `*ORDEN-{id}*`.
-5. **Eliminación física de intentos no concretados (Administrador):**
-   - Para una orden en estado `pendiente` o `cancelado`, el Administrador puede eliminar definitivamente el registro y sus ítems asociados.
+1. El Administrador se autentica con credenciales válidas, consulta el listado de órdenes registradas y selecciona una orden específica.
+2. El Administrador ejecuta alguno de los **Subflujos A–E** según la operación administrativa o logística requerida.
+3. El sistema valida las reglas de negocio correspondientes, ejecuta la operación y entrega el resultado o documento generado.
+
+#### Subflujos de gestión de órdenes y comprobantes
+
+- **Subflujo A — Actualización de estado comercial de la orden:**
+  1. El Administrador solicita cambiar el estado comercial de la orden a uno de los valores permitidos (pagada, enviada, entregada o cancelada).
+  2. El sistema bloquea exclusivamente la orden, verifica que la transición solicitada sea válida (pendiente a pagada, pendiente a cancelada, pagada a enviada o enviada a entregada) y aplica el cambio.
+  3. Si la transición es de pendiente a cancelada, el sistema además restituye atómicamente las existencias reservadas y limpia cualquier seguimiento logístico previo.
+
+- **Subflujo B — Actualización de estado logístico de envío:**
+  1. Para una orden en estado comercial pagada o enviada, el Administrador registra el avance logístico (Preparando, Listo para Retiro, Enviado o Entregado).
+  2. El sistema verifica la elegibilidad comercial de la orden bajo bloqueo exclusivo y actualiza su seguimiento logístico.
+
+- **Subflujo C — Emisión de comprobante de compra (Factura PDF):**
+  1. El Administrador solicita el comprobante de compra de una orden.
+  2. El sistema recupera la orden, sus líneas de detalle con precios históricos congelados, el costo de envío y la dirección formateada (si aplica), y genera dinámicamente un documento PDF descargable con el detalle completo y el total.
+
+- **Subflujo D — Emisión de etiqueta térmica de envío (PDF 100 × 150 mm):**
+  1. El Administrador solicita la etiqueta logística de despacho para una orden.
+  2. El sistema genera dinámicamente un documento PDF en formato térmico de 100 × 150 mm con número y fecha de orden, modalidad de entrega, destinatario, teléfono, domicilio completo (o leyenda de retiro en local), código postal, indicaciones y código de control de envío.
+
+- **Subflujo E — Eliminación física de órdenes no concretadas:**
+  1. El Administrador solicita eliminar definitivamente una orden en estado pendiente o cancelado.
+  2. El sistema adquiere bloqueo exclusivo sobre la orden y verifica que su estado sea pendiente o cancelado.
+  3. Si la orden se encuentra en estado pendiente, el sistema restituye atómicamente las existencias reservadas a cada producto involucrado antes de eliminarla.
+  4. Si la orden ya se encontraba en estado cancelado, el sistema omite la devolución de inventario (ya realizada al cancelarse) para evitar una doble restitución.
+  5. El sistema elimina físicamente la orden junto con sus líneas de detalle en cascada dentro de la misma transacción.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **1a. Estado inválido o transición prohibida** *(ej. cancelar una orden ya pagada, retroceder de `entregado` a `enviado`, o modificar una orden `cancelado`/`reembolsado`)*: El sistema rechaza la operación (`400` o `409`) sin modificar la orden.
-- **2a. Gestión logística sobre orden no pagada/enviada** *(ej. `pendiente`, `cancelado`, `reembolsado`, `entregado`)*: El sistema rechaza el cambio (`409`) indicando que la orden no admite gestión logística.
-- **3a/4a. Orden inexistente:** El sistema responde error `404`.
-- **5a. Intento de eliminar orden en estado distinto a `pendiente` o `cancelado`:** El sistema rechaza la eliminación (`400`) para preservar la auditoría contable de ventas pagadas, enviadas, entregadas o reembolsadas.
+- **A1. Estado desconocido o transición prohibida** *(ej. cancelar una orden ya pagada, retroceder desde entregada o modificar una orden cancelada o reembolsada)*: El sistema rechaza el cambio sin alterar la orden.
+- **B1. Estado logístico inválido u orden no elegible** *(orden pendiente, cancelada, reembolsada o entregada)*: El sistema rechaza la actualización indicando que la orden no admite gestión logística.
+- **C1/D1/E1. Orden inexistente:** El sistema informa que la orden solicitada no existe.
+- **E2. Intento de eliminar una orden pagada, enviada, entregada o reembolsada:** El sistema rechaza la eliminación para preservar la integridad contable y de auditoría.
 
 ---
 
@@ -255,51 +289,64 @@ flowchart LR
 - **Actor principal:** Administrador.
 - **Actores secundarios:** Mercado Pago.
 - **Precondiciones:**
-  1. El Administrador está autenticado con credenciales válidas.
-  2. La `Orden` existe, posee un identificador de pago registrado en **Mercado Pago** y se encuentra en estado comercial `pagado`.
+  1. El Administrador cuenta con credenciales válidas de administración.
+  2. La orden existe, posee un pago registrado en Mercado Pago y se encuentra en estado comercial pagada.
 - **Garantías de éxito (Postcondiciones):**
-  1. **Mercado Pago** aprueba y registra el reembolso total del pago asociado.
-  2. El stock de todos los productos incluidos en la orden es restituido atómicamente.
-  3. La orden transiciona a estado `reembolsado` y su `estadoLogistico` se restablece a nulo.
+  1. Mercado Pago aprueba y ejecuta el reembolso total del cobro asociado.
+  2. Las existencias de todos los productos incluidos en la orden quedan restituidas atómicamente.
+  3. La orden pasa a estado reembolsada y su seguimiento logístico se limpia.
 
 #### Escenario principal de éxito
-1. El Administrador solicita el reembolso de una orden específica.
-2. El sistema inicia una transacción y adquiere bloqueo exclusivo (`FOR UPDATE`) sobre la `Orden`.
-3. El sistema verifica que la orden exista, cuente con un pago registrado y se encuentre en estado `pagado`.
-4. El sistema invoca la API de reembolsos de **Mercado Pago** para el pago registrado y verifica respuesta exitosa (`200` o `201`).
-5. El sistema agrupa las cantidades por producto de todos los `ItemOrden` de la orden (en orden determinista) y suma cada cantidad de vuelta al `stock` de los productos correspondientes.
-6. El sistema actualiza la orden a `estado = "reembolsado"` y `estadoLogistico = nulo`, confirma la transacción y devuelve confirmación de éxito al Administrador.
+1. El Administrador solicita el reembolso de una orden pagada.
+2. El sistema inicia una transacción atómica y adquiere bloqueo exclusivo sobre la orden.
+3. El sistema verifica que la orden exista, tenga un pago asociado registrado y se encuentre en estado pagada.
+4. El sistema solicita el reembolso total del cobro a **Mercado Pago** y verifica su aceptación.
+5. El sistema agrupa las cantidades por producto de todas las líneas de la orden en orden determinista y restituye dichas cantidades al inventario disponible de cada producto.
+6. El sistema marca la orden como reembolsada, limpia cualquier seguimiento logístico, confirma la transacción e informa al Administrador que el reembolso fue procesado.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **3a. Orden no encontrada o sin pago registrado:** El sistema revierte y responde `404`.
-- **3b. Orden ya reembolsada (`reembolsado` / `refunded`):** El sistema responde éxito idempotente sin invocar nuevamente a Mercado Pago ni volver a sumar stock.
-- **3c. Orden en estado no reembolsable** *(ej. `pendiente`, `enviado`, `entregado`, `cancelado`)*: El sistema rechaza la solicitud con conflicto (`409`).
-- **4a. Error de comunicación con Mercado Pago o rechazo del reembolso:** El sistema revierte la transacción sin alterar el estado de la orden ni el stock, y responde `503` (falla de comunicación) o `502` (rechazo de la pasarela).
+- **3a. Orden inexistente o sin pago registrado:** El sistema revierte la transacción e informa que no es posible reembolsar la orden.
+- **3b. Orden ya reembolsada anteriormente:** El sistema responde de manera idempotente confirmando que la orden ya estaba reembolsada, sin invocar nuevamente a **Mercado Pago** ni sumar existencias por duplicado.
+- **3c. Orden en estado no reembolsable** *(pendiente, enviada, entregada o cancelada)*: El sistema rechaza la operación por conflicto de estado.
+- **4a. Falla de comunicación o rechazo del reembolso por Mercado Pago:** El sistema revierte íntegramente la transacción manteniendo intactos tanto el estado de la orden como el inventario e informa el error de la pasarela.
 
 ---
 
-### CU-07: Monitorear y Alertar Stock Bajo / Agotado
+### CU-07: Monitorear y Alertar Stock Bajo (`< 5`) y Agotado (`== 0`)
 
-- **Actor principal:** Temporizador / Sistema *(y disparo reactivo tras la confirmación de pago en **CU-02**)*.
-- **Actores secundarios:** Servicio SMTP.
+- **Actor principal:** Temporizador / Sistema *(y evaluación reactiva tras confirmar un pago en **CU-02**)*.
+- **Actores secundarios:** Servicio de Correo SMTP.
 - **Precondiciones:**
-  1. El buzón destinatario de alertas (`ALERT_EMAIL_RECEIVER`) y las credenciales SMTP están configurados.
-  2. El umbral oficial de stock bajo está definido (`LOW_STOCK_THRESHOLD = 5`, regla oficial: `stock < 5` y `stock == 0` para agotado).
+  1. Existen credenciales válidas de correo electrónico y un buzón destinatario de alertas configurado.
+  2. El umbral mínimo oficial de inventario está definido en 5 unidades (stock bajo estrictamente menor a 5 unidades; producto agotado exactamente en 0 unidades).
 - **Garantías de éxito (Postcondiciones):**
-  1. Todos los productos activos por debajo del umbral oficial de inventario son detectados.
-  2. El Administrador recibe un correo de alerta (individual en tiempo real o consolidado en barrido periódico) detallando los productos afectados y sus existencias actuales.
+  1. Se identifican todos los productos vigentes cuyas existencias se encuentren por debajo del umbral oficial.
+  2. El Administrador recibe la notificación electrónica correspondiente (reporte consolidado diario o alerta individual en tiempo real) sin alterar el inventario ni el estado de vigencia de los productos.
 
-#### Escenario principal de éxito (Modo periódico — Barrido programado)
-1. El **Temporizador / Sistema** inicia el control periódico de inventario (ejecución diaria programada a las `08:00` o invocación vía cron externo de monitoreo).
-2. El sistema consulta todos los productos con `activo = verdadero` cuyo `stock < 5` (regla oficial), ordenados ascendentemente por stock disponible.
-3. Al detectar uno o más productos críticos, el sistema compone un reporte consolidado con el identificador, nombre, categoría y stock actual de cada producto (destacando especialmente aquellos con `stock == 0`).
-4. El sistema transmite el correo al buzón configurado mediante **Servicio SMTP** y registra el resultado del envío.
+#### Escenario principal de éxito (Modo periódico — Revisión diaria)
+1. El **Temporizador / Sistema** inicia el control diario de existencias (programado a las 08:00 o ejecutado mediante tarea programada externa).
+2. El sistema consulta todos los productos vigentes cuyas existencias sean estrictamente menores a 5 unidades (abarcando tanto productos con 1 a 4 unidades como productos agotados con 0 unidades), ordenados de menor a mayor disponibilidad.
+3. Al detectar uno o más productos críticos, el sistema compone un reporte consolidado con identificador, nombre, categoría y existencias actuales, resaltando como críticos aquellos sin existencias.
+4. El sistema envía el reporte al buzón de alertas mediante **Servicio de Correo SMTP** y registra el resultado.
 
 #### Escenario alternativo principal (Modo reactivo — Tras confirmación de pago en CU-02)
-1. Al confirmarse un pago aprobado en **CU-02**, el sistema inspecciona el stock remanente de cada producto perteneciente a los ítems de la orden.
-2. Si `producto.stock == 0`, el sistema despacha en segundo plano una alerta crítica de **Producto Agotado** mediante **Servicio de Correo (SMTP)** indicando que el producto permanece oculto del catálogo público hasta reponer inventario (sin modificar `activo = False`).
-3. Si `0 < producto.stock < 5`, el sistema despacha en segundo plano una alerta de **Stock Bajo** mediante **Servicio de Correo (SMTP)**.
+1. Al confirmarse un pago aprobado en **CU-02**, el sistema inspecciona las existencias remanentes de cada producto de la orden.
+2. Si un producto quedó con 0 unidades disponibles, el sistema despacha en segundo plano una alerta crítica de **Producto Agotado** mediante **Servicio de Correo SMTP**, informando que el artículo permanecerá oculto del catálogo público hasta reponer existencias sin darlo de baja lógica.
+3. Si un producto quedó entre 1 y 4 unidades disponibles, el sistema despacha en segundo plano una alerta individual de **Stock Bajo** mediante **Servicio de Correo SMTP**.
+4. Si el producto conserva 5 o más unidades, no se emite ninguna alerta.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **2a. Ningún producto activo por debajo del umbral:** El sistema finaliza el barrido sin enviar correo electrónico.
-- **4a. Credenciales SMTP ausentes o error de conexión con el servidor de correo:** El sistema registra el error en los logs (o devuelve código de salida `1` en el script cron) sin afectar la disponibilidad de las ventas ni el estado de la base de datos.
+- **2a. Ningún producto vigente por debajo del umbral:** El control finaliza normalmente sin emitir correo electrónico.
+- **4a. Credenciales de correo ausentes o falla de entrega SMTP:** El sistema registra el error operativo sin interrumpir el procesamiento de ventas ni modificar datos del catálogo.
+
+---
+
+## 3. Casos de Uso en Formato Breve
+
+### CU-08: Consultar Catálogo Público
+- **Actor principal:** Cliente.
+- **Descripción breve:** El Cliente consulta públicamente el catálogo de ElectroStore para explorar productos vigentes con existencias disponibles. Puede filtrar el listado por categoría o término de búsqueda en el nombre, ordenar los resultados por precio (ascendente o descendente) o por últimos ingresos, y consultar la ficha detallada de un producto específico con su descripción, precio, disponibilidad y galería ordenada de imágenes. Los productos dados de baja lógica nunca se exhiben y los productos sin existencias permanecen ocultos en la vista estándar de tienda.
+
+### CU-09: Consultar Métricas de Ventas
+- **Actor principal:** Administrador.
+- **Descripción breve:** El Administrador autenticado consulta los indicadores comerciales del negocio para evaluar el desempeño de ventas. El sistema agrega únicamente las órdenes en estados comerciales efectivos (pagadas, enviadas o entregadas) y devuelve dos resúmenes: la evolución de ingresos diarios durante los últimos 30 días y el ranking de los 3 productos más vendidos por cantidad de unidades acumuladas, excluyendo órdenes pendientes, canceladas o reembolsadas.
