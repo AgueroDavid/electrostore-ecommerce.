@@ -767,6 +767,28 @@ def actualizar_estado_envio(
     return {"mensaje": "Estado de envío actualizado", "estado_envio": orden.estado_envio}
 
 
+def _restaurar_stock_items(db: Session, items: list[ItemOrden]) -> None:
+    cantidades: dict[int, int] = defaultdict(int)
+    for item in items:
+        cantidades[item.producto_id] += item.cantidad
+
+    if not cantidades:
+        return
+
+    productos = db.scalars(
+        select(Producto)
+        .where(Producto.id.in_(sorted(cantidades)))
+        .order_by(Producto.id)
+        .with_for_update()
+    ).all()
+    productos_por_id = {producto.id: producto for producto in productos}
+
+    for producto_id in sorted(cantidades):
+        producto = productos_por_id.get(producto_id)
+        if producto is not None:
+            producto.stock += cantidades[producto_id]
+
+
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.delete("/api/admin/ordenes/{orden_id}", status_code=status.HTTP_204_NO_CONTENT)
 def eliminar_orden(
@@ -777,13 +799,16 @@ def eliminar_orden(
     with db.begin():
         orden = db.scalars(
             select(Orden)
+            .options(selectinload(Orden.items))
             .where(Orden.id == orden_id)
             .with_for_update()
-        ).first()
+        ).unique().first()
         if orden is None:
             raise HTTPException(404, "Orden no encontrada")
         if orden.estado not in {"pendiente", "cancelado"}:
             raise HTTPException(400, "Estado no eliminable")
+        if orden.estado == "pendiente":
+            _restaurar_stock_items(db, orden.items)
         db.delete(orden)
 
 
@@ -1282,23 +1307,7 @@ def cancelar_orden_y_restaurar_stock(
             )
             return False
 
-        cantidades: dict[int, int] = defaultdict(int)
-        for item in orden.items:
-            cantidades[item.producto_id] += item.cantidad
-
-        if cantidades:
-            productos = db.scalars(
-                select(Producto)
-                .where(Producto.id.in_(sorted(cantidades)))
-                .order_by(Producto.id)
-                .with_for_update()
-            ).all()
-            productos_por_id = {producto.id: producto for producto in productos}
-
-            for producto_id in sorted(cantidades):
-                producto = productos_por_id.get(producto_id)
-                if producto is not None:
-                    producto.stock += cantidades[producto_id]
+        _restaurar_stock_items(db, orden.items)
 
         orden.estado = nuevo_estado
         orden.estado_envio = None

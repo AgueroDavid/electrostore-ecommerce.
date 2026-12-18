@@ -460,3 +460,92 @@ class TestAlertasStockUmbral:
         mensaje = mock_send.await_args.args[0]
         assert "oculto en el catálogo público" in mensaje.body
         assert "desactivado el producto automáticamente" not in mensaje.body
+
+
+# ---------------------------------------------------------------------------
+# 6. Eliminación física de órdenes y restitución atómica de stock
+# ---------------------------------------------------------------------------
+class TestEliminarOrdenStock:
+    def test_eliminar_orden_pendiente_borra_orden_y_restituye_stock(self, client, db_session):
+        prod_a = Producto(nombre="Notebook Pro", precio=Decimal("800000.00"), stock=3, activo=True)
+        prod_b = Producto(nombre="Funda 15", precio=Decimal("20000.00"), stock=5, activo=True)
+        db_session.add_all([prod_a, prod_b])
+        db_session.flush()
+
+        orden = Orden(
+            total=Decimal("1640000.00"),
+            estado="pendiente",
+            items=[
+                ItemOrden(producto_id=prod_a.id, cantidad=2, precio_unitario=Decimal("800000.00")),
+                ItemOrden(producto_id=prod_b.id, cantidad=2, precio_unitario=Decimal("20000.00")),
+            ],
+        )
+        db_session.add(orden)
+        db_session.commit()
+        orden_id, prod_a_id, prod_b_id = orden.id, prod_a.id, prod_b.id
+
+        res = client.delete(
+            f"/api/admin/ordenes/{orden_id}",
+            headers={"X-Admin-Token": ADMIN_TOKEN},
+        )
+        assert res.status_code == 204
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden_id) is None
+        assert db_session.get(Producto, prod_a_id).stock == 5
+        assert db_session.get(Producto, prod_b_id).stock == 7
+
+    def test_eliminar_orden_cancelada_borra_orden_sin_duplicar_stock(self, client, db_session):
+        prod = Producto(nombre="SSD 1TB", precio=Decimal("90000.00"), stock=10, activo=True)
+        db_session.add(prod)
+        db_session.flush()
+
+        orden = Orden(
+            total=Decimal("270000.00"),
+            estado="cancelado",
+            items=[
+                ItemOrden(producto_id=prod.id, cantidad=3, precio_unitario=Decimal("90000.00")),
+            ],
+        )
+        db_session.add(orden)
+        db_session.commit()
+        orden_id, prod_id = orden.id, prod.id
+
+        res = client.delete(
+            f"/api/admin/ordenes/{orden_id}",
+            headers={"X-Admin-Token": ADMIN_TOKEN},
+        )
+        assert res.status_code == 204
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden_id) is None
+        assert db_session.get(Producto, prod_id).stock == 10
+
+    def test_eliminar_orden_pagada_es_rechazado_y_preserva_datos(self, client, db_session):
+        prod = Producto(nombre="Placa de Video", precio=Decimal("600000.00"), stock=4, activo=True)
+        db_session.add(prod)
+        db_session.flush()
+
+        orden = Orden(
+            total=Decimal("600000.00"),
+            estado="pagado",
+            id_pago="MP-777",
+            items=[
+                ItemOrden(producto_id=prod.id, cantidad=1, precio_unitario=Decimal("600000.00")),
+            ],
+        )
+        db_session.add(orden)
+        db_session.commit()
+        orden_id, prod_id = orden.id, prod.id
+
+        res = client.delete(
+            f"/api/admin/ordenes/{orden_id}",
+            headers={"X-Admin-Token": ADMIN_TOKEN},
+        )
+        assert res.status_code == 400
+
+        db_session.expire_all()
+        orden_bd = db_session.get(Orden, orden_id)
+        assert orden_bd is not None
+        assert orden_bd.estado == "pagado"
+        assert db_session.get(Producto, prod_id).stock == 4
