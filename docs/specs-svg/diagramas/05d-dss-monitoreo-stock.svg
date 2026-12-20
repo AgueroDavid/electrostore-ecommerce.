@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1089 571" width="1089" height="571" role="img" aria-label="DSS-03.2 — Barrido Diario de Stock Bajo (CU-07 / CO-06)">
+  <defs>
+    <style>
+      .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .diag-subtitle { font-family: DejaVu Sans, Arial, sans-serif; font-size: 12px; fill: #475569; }
+    </style>
+    <marker id="uml-open-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#1E293B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polyline points="2,2 10,6 2,10" fill="none" stroke="#1D4ED8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="-42" y="-39" width="1089" height="571" fill="#FFFFFF"/>
+  <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
+<line x1="140.0" y1="170.0" x2="140.0" y2="490.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="520.0" y1="137.0" x2="520.0" y2="490.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="920.0" y1="170.0" x2="920.0" y2="490.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+  <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
+  <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
+<g class="uml-lifeline-head">
+  <rect x="70.0" y="92.0" width="140.0" height="78.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="140.0" y="114.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="140.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Temporizador /</text>
+  <text x="140.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Sistema</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="422.5" y="100.0" width="195.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="520.0" y="122.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="841.3" y="92.0" width="157.3" height="78.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="920.0" y="114.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="920.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Servicio de Correo</text>
+  <text x="920.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">SMTP</text>
+</g>
+<rect x="514.0" y="266.0" width="12.0" height="194.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+  <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
+<g class="uml-seq-frame">
+  <rect x="395.0" y="292.0" width="610.0" height="122.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+</g>
+  <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
+<g class="uml-seq-tab">
+  <polygon points="395.0,292.0 451.0,292.0 451.0,308.0 445.0,314.0 395.0,314.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="405.0" y="307.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="456.0" y="296.0" width="386.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="461.0" y="307.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Existen productos activos con stock &lt; 5 (incluye stock == 0)]</text>
+  <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
+<line x1="140.0" y1="270.0" x2="514.0" y2="270.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="212.4" y="250.5" width="229.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="327.0" y="262.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">verificarStockBajo(umbralMinimo = 5)</text>
+<line x1="526.0" y1="348.0" x2="920.0" y2="348.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="565.0" y="328.5" width="316.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="723.0" y="340.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarReporteConsolidadoStock(productosCriticos)</text>
+<line x1="920.0" y1="390.0" x2="526.0" y2="390.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="663.6" y="370.5" width="118.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="723.0" y="382.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">confirmacionEnvio</text>
+<line x1="514.0" y1="456.0" x2="140.0" y2="456.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="262.4" y="436.5" width="129.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="327.0" y="448.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">resultadoMonitoreo</text>
+<text x="0.0" y="22.0" class="diag-title">DSS-03.2 — Barrido Diario de Stock Bajo (CU-07 / CO-06)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Ejecución diaria programada a las 08:00 — Umbral oficial estricto stock &lt; 5 (incluye stock == 0)</text>
+<g class="uml-note">
+  <polygon points="170.0,196.0 478.0,196.0 490.0,208.0 490.0,231.6 170.0,231.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="478.0,196.0 478.0,208.0 490.0,208.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="182.0" y="216.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Barrido global diario a las 08:00 (umbral stock &lt; 5)</text>
+</g>
+</svg>

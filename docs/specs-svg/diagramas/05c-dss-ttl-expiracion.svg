@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1024 555" width="1024" height="555" role="img" aria-label="DSS-03.1 — Liberación de Órdenes Pendientes Expiradas (CU-03 / CO-03)">
+  <defs>
+    <style>
+      .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .diag-subtitle { font-family: DejaVu Sans, Arial, sans-serif; font-size: 12px; fill: #475569; }
+    </style>
+    <marker id="uml-open-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#1E293B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polyline points="2,2 10,6 2,10" fill="none" stroke="#1D4ED8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="-42" y="-39" width="1024" height="555" fill="#FFFFFF"/>
+  <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
+<line x1="150.0" y1="170.0" x2="150.0" y2="474.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="560.0" y1="137.0" x2="560.0" y2="474.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+  <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
+  <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
+<g class="uml-lifeline-head">
+  <rect x="80.0" y="92.0" width="140.0" height="78.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="150.0" y="114.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="150.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Temporizador /</text>
+  <text x="150.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Sistema</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="462.5" y="100.0" width="195.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="560.0" y="122.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
+</g>
+<rect x="554.0" y="266.0" width="12.0" height="178.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+  <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
+<g class="uml-seq-frame">
+  <rect x="60.0" y="292.0" width="880.0" height="106.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+</g>
+  <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
+<g class="uml-seq-tab">
+  <polygon points="60.0,292.0 116.0,292.0 116.0,308.0 110.0,314.0 60.0,314.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="70.0" y="307.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">loop</text>
+</g>
+<rect x="121.0" y="296.0" width="328.6" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="126.0" y="307.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Para cada orden pendiente con antigüedad &gt; 30 min]</text>
+  <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
+<line x1="150.0" y1="270.0" x2="554.0" y2="270.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="223.9" y="250.5" width="256.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="352.0" y="262.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">liberarOrdenesExpiradas(instanteActual)</text>
+<line x1="554.0" y1="440.0" x2="150.0" y2="440.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="238.1" y="420.5" width="227.8" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="352.0" y="432.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">resumenOrdenesLiberadas(cantidad)</text>
+<text x="0.0" y="22.0" class="diag-title">DSS-03.1 — Liberación de Órdenes Pendientes Expiradas (CU-03 / CO-03)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Ejecución periódica automática cada 5 minutos — TTL de 30 minutos y restitución atómica de inventario</text>
+<g class="uml-note">
+  <polygon points="200.0,196.0 498.0,196.0 510.0,208.0 510.0,231.6 200.0,231.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="498.0,196.0 498.0,208.0 510.0,208.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="212.0" y="216.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Ejecución periódica cada 5 minutos (TTL 30 min)</text>
+</g>
+<g class="uml-note">
+  <polygon points="584.0,330.0 862.0,330.0 874.0,342.0 874.0,381.2 584.0,381.2" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="862.0,330.0 862.0,342.0 874.0,342.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="596.0" y="350.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Revalida pendiente, restituye stock,</text>
+  <text x="596.0" y="366.1" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">marca cancelado y limpia estado logístico</text>
+</g>
+</svg>

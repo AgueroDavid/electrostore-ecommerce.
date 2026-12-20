@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1523 851" width="1523" height="851" role="img" aria-label="ElectroStore — Máquina de Estados: Ciclo Comercial (Orden.estado)">
+  <defs>
+    <style>
+      .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .diag-subtitle { font-family: DejaVu Sans, Arial, sans-serif; font-size: 12px; fill: #475569; }
+    </style>
+    <marker id="uml-open-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#1E293B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polyline points="2,2 10,6 2,10" fill="none" stroke="#1D4ED8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="-42" y="-39" width="1523" height="851" fill="#FFFFFF"/>
+  <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
+  <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
+<polyline points="34.0,232.0 313.0,232.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<path d="M 355.0 200.0 C 355.0 130, 431.0 130, 431.0 197.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="471.0,218.0 823.0,218.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="471.0,242.0 823.0,242.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="981.0,229.0 1193.0,229.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="1273.0,258.0 1273.0,423.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="1273.0,483.0 1273.0,593.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="340.0,258.0 340.0,365.0 90.0,365.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="393.0,258.0 393.0,573.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="393.0,633.0 393.0,737.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="446.0,258.0 446.0,505.0 735.0,505.0 735.0,604.0 823.0,604.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="903.0,258.0 903.0,573.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+<polyline points="903.0,633.0 903.0,737.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#uml-open-arrow)"/>
+  <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
+<circle cx="24.0" cy="232.0" r="10.0" fill="#1E293B"/>
+<g class="uml-final-state"><circle cx="75.0" cy="365.0" r="13.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/><circle cx="75.0" cy="365.0" r="8.1" fill="#1E293B"/></g>
+<g class="uml-final-state"><circle cx="393.0" cy="752.0" r="13.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/><circle cx="393.0" cy="752.0" r="8.1" fill="#1E293B"/></g>
+<g class="uml-final-state"><circle cx="903.0" cy="752.0" r="13.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/><circle cx="903.0" cy="752.0" r="8.1" fill="#1E293B"/></g>
+<g class="uml-final-state"><circle cx="1273.0" cy="608.0" r="13.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/><circle cx="1273.0" cy="608.0" r="8.1" fill="#1E293B"/></g>
+  <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
+  <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
+  <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
+<text x="0.0" y="22.0" class="diag-title">ElectroStore — Máquina de Estados: Ciclo Comercial (Orden.estado)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Notación UML 2.0 estricta: evento [guarda] / acción (con reserva atómica y restitución única de stock)</text>
+<rect x="54.9" y="196.5" width="239.1" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="174.5" y="212.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Crear orden</text>
+<text x="174.5" y="227.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ reserva atómica de stock, TTL 30 min</tspan></text>
+<rect x="252.7" y="94.5" width="280.5" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="393.0" y="110.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Webhook MP (pending, in_process, authorized)</text>
+<text x="393.0" y="125.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ conserva reserva</tspan></text>
+<rect x="525.5" y="180.5" width="244.9" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="648.0" y="196.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Webhook MP (approved) <tspan fill="#9A3412" font-weight="600">[monto &gt;= total]</tspan></text>
+<text x="648.0" y="211.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ registra pago sin descontar stock</tspan></text>
+<rect x="533.9" y="250.5" width="228.1" height="23.8" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="648.0" y="266.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Admin actualiza estado manualmente</text>
+<rect x="1004.9" y="201.5" width="166.3" height="23.8" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="1088.0" y="217.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Admin marca como enviado</text>
+<rect x="1285.0" y="332.0" width="153.9" height="23.8" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="1291.0" y="347.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A">Admin confirma entrega</text>
+<rect x="131.0" y="329.5" width="166.0" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="214.0" y="345.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Admin elimina físicamente</text>
+<text x="214.0" y="360.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ restituye stock</tspan></text>
+<rect x="16.5" y="430.5" width="362.5" height="55.4" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="373.0" y="446.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="end" fill="#0F172A">Webhook MP (rejected, cancelled, expired)<tspan fill="#1D4ED8" font-weight="600"> / restituye stock</tspan></text>
+<text x="373.0" y="461.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="end" fill="#0F172A">Expiración TTL <tspan fill="#9A3412" font-weight="600">[antigüedad &gt; 30 min]</tspan><tspan fill="#1D4ED8" font-weight="600"> / restituye stock</tspan></text>
+<text x="373.0" y="477.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="end" fill="#0F172A">Admin cancela manualmente<tspan fill="#1D4ED8" font-weight="600"> / restituye stock</tspan></text>
+<rect x="407.0" y="668.5" width="166.0" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="413.0" y="684.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A">Admin elimina físicamente</text>
+<text x="413.0" y="699.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ sin restituir stock</tspan></text>
+<rect x="472.3" y="467.5" width="236.4" height="39.6" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="590.5" y="483.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A">Webhook MP (refunded, charged_back)</text>
+<text x="590.5" y="498.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ restituye stock</tspan></text>
+<rect x="915.0" y="368.5" width="236.9" height="71.2" rx="4" fill="#FFFFFF" fill-opacity="0.96"/>
+<text x="921.0" y="384.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A">Admin ejecuta reembolso en MP</text>
+<text x="921.0" y="399.8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ restituye stock, limpia estado_envio</tspan></text>
+<text x="921.0" y="415.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A">Webhook MP (refunded, charged_back)</text>
+<text x="921.0" y="431.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="start" fill="#0F172A"><tspan fill="#1D4ED8" font-weight="600">/ restituye stock, limpia estado_envio</tspan></text>
+<g class="uml-state">
+  <rect x="315.0" y="200.0" width="156.0" height="58.0" rx="14" ry="14" fill="#FEF3C7" stroke="#B45309" stroke-width="1.7"/>
+  <text x="393.0" y="234.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">pendiente</text>
+</g>
+<g class="uml-state">
+  <rect x="825.0" y="200.0" width="156.0" height="58.0" rx="14" ry="14" fill="#DCFCE7" stroke="#15803D" stroke-width="1.7"/>
+  <text x="903.0" y="234.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">pagado</text>
+</g>
+<g class="uml-state">
+  <rect x="1195.0" y="200.0" width="156.0" height="58.0" rx="14" ry="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.7"/>
+  <text x="1273.0" y="234.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">enviado</text>
+</g>
+<g class="uml-state">
+  <rect x="1195.0" y="425.0" width="156.0" height="58.0" rx="14" ry="14" fill="#E2E8F0" stroke="#334155" stroke-width="1.7"/>
+  <text x="1273.0" y="459.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">entregado</text>
+</g>
+<g class="uml-state">
+  <rect x="315.0" y="575.0" width="156.0" height="58.0" rx="14" ry="14" fill="#FEE2E2" stroke="#B91C1C" stroke-width="1.7"/>
+  <text x="393.0" y="609.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">cancelado</text>
+</g>
+<g class="uml-state">
+  <rect x="825.0" y="575.0" width="156.0" height="58.0" rx="14" ry="14" fill="#F3E8FF" stroke="#7E22CE" stroke-width="1.7"/>
+  <text x="903.0" y="609.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="14.0" font-weight="700" text-anchor="middle" fill="#0F172A">reembolsado</text>
+</g>
+<g class="uml-note">
+  <polygon points="1060.0,668.0 1356.0,668.0 1370.0,682.0 1370.0,769.6 1060.0,769.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="1356.0,668.0 1356.0,682.0 1370.0,682.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="1072.0" y="688.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Invariante RN-06 (Eliminación física):</text>
+  <text x="1072.0" y="705.3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Solo las órdenes en pendiente o cancelado</text>
+  <text x="1072.0" y="721.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">pueden eliminarse físicamente (CO-07).</text>
+  <text x="1072.0" y="737.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Desde pendiente restituye stock; desde</text>
+  <text x="1072.0" y="754.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">cancelado borra sin volver a sumar stock.</text>
+</g>
+</svg>

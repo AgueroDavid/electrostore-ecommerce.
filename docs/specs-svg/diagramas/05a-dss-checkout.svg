@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1494 1853" width="1494" height="1853" role="img" aria-label="DSS-01 — Procesar Compra y Checkout (CU-01 / CO-01)">
+  <defs>
+    <style>
+      .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .diag-subtitle { font-family: DejaVu Sans, Arial, sans-serif; font-size: 12px; fill: #475569; }
+    </style>
+    <marker id="uml-open-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#1E293B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polyline points="2,2 10,6 2,10" fill="none" stroke="#1D4ED8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="-42" y="-39" width="1494" height="1853" fill="#FFFFFF"/>
+  <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
+<line x1="90.0" y1="189.0" x2="90.0" y2="1772.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="440.0" y1="147.0" x2="440.0" y2="1772.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="740.0" y1="157.0" x2="740.0" y2="1772.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1020.0" y1="157.0" x2="1020.0" y2="1772.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1320.0" y1="157.0" x2="1320.0" y2="1772.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+  <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
+  <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
+<g class="uml-actor-human">
+  <circle cx="90.0" cy="103.0" r="11.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <line x1="90.0" y1="114.0" x2="90.0" y2="143.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="72.0" y1="125.0" x2="108.0" y2="125.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="90.0" y1="143.0" x2="76.0" y2="165.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="90.0" y1="143.0" x2="104.0" y2="165.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <text x="90.0" y="184.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Cliente</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="345.0" y="110.0" width="190.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="440.0" y="132.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="670.0" y="104.0" width="140.0" height="53.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="740.0" y="126.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="740.0" y="142.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">API Georef</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="950.0" y="104.0" width="140.0" height="53.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="1020.0" y="126.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="1020.0" y="142.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Andreani</text>
+</g>
+<g class="uml-lifeline-head">
+  <rect x="1250.0" y="104.0" width="140.0" height="53.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="1320.0" y="126.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="1320.0" y="142.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Mercado Pago</text>
+</g>
+<rect x="434.0" y="348.0" width="12.0" height="128.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+<rect x="434.0" y="546.0" width="12.0" height="968.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+<rect x="434.0" y="1678.0" width="12.0" height="48.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+  <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
+<g class="uml-seq-frame">
+  <rect x="20.0" y="212.0" width="1110.0" height="284.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="20.0" y="574.0" width="1390.0" height="948.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="20.0" y1="654.0" x2="1410.0" y2="654.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="20.0" y1="734.0" x2="1410.0" y2="734.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="20.0" y1="814.0" x2="1410.0" y2="814.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="368.0" y="848.0" width="737.0" height="120.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="40.0" y="986.0" width="1350.0" height="518.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="40.0" y1="1376.0" x2="1390.0" y2="1376.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="58.0" y="1114.0" width="1314.0" height="244.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="58.0" y1="1236.0" x2="1372.0" y2="1236.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="20.0" y="1544.0" width="1390.0" height="202.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+</g>
+  <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
+<g class="uml-seq-tab">
+  <polygon points="20.0,212.0 76.0,212.0 76.0,228.0 70.0,234.0 20.0,234.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="30.0" y="227.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="81.0" y="216.0" width="170.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="86.0" y="227.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Modalidad envio_domicilio]</text>
+<g class="uml-seq-tab">
+  <polygon points="20.0,574.0 76.0,574.0 76.0,590.0 70.0,596.0 20.0,596.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="30.0" y="589.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">alt</text>
+</g>
+<rect x="81.0" y="578.0" width="220.2" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="86.0" y="589.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Límite de tasa superado (&gt; 5/min)]</text>
+<rect x="25.0" y="659.0" width="349.8" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="30.0" y="670.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Clave de idempotencia ya existente con enlace vigente]</text>
+<rect x="25.0" y="739.0" width="353.5" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="30.0" y="750.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Clave de idempotencia existente en orden no pendiente]</text>
+<rect x="25.0" y="819.0" width="215.9" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="30.0" y="830.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Clave nueva o reanudación válida]</text>
+<g class="uml-seq-tab">
+  <polygon points="368.0,848.0 424.0,848.0 424.0,864.0 418.0,870.0 368.0,870.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="378.0" y="863.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="455.0" y="852.0" width="170.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="460.0" y="863.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Modalidad envio_domicilio]</text>
+<g class="uml-seq-tab">
+  <polygon points="40.0,986.0 96.0,986.0 96.0,1002.0 90.0,1008.0 40.0,1008.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="50.0" y="1001.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">alt</text>
+</g>
+<rect x="101.0" y="990.0" width="255.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="106.0" y="1001.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Productos vigentes y stock suficiente]</text>
+<rect x="45.0" y="1381.0" width="255.1" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="50.0" y="1392.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Producto inactivo o stock insuficiente]</text>
+<g class="uml-seq-tab">
+  <polygon points="58.0,1114.0 114.0,1114.0 114.0,1130.0 108.0,1136.0 58.0,1136.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="68.0" y="1129.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">alt</text>
+</g>
+<rect x="119.0" y="1118.0" width="152.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="124.0" y="1129.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Preferencia aceptada]</text>
+<rect x="63.0" y="1241.0" width="274.0" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="68.0" y="1252.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Falla temporal o rechazo de Mercado Pago]</text>
+<g class="uml-seq-tab">
+  <polygon points="20.0,1544.0 76.0,1544.0 76.0,1560.0 70.0,1566.0 20.0,1566.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="30.0" y="1559.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="81.0" y="1548.0" width="162.7" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="86.0" y="1559.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Si se obtuvo enlacePago]</text>
+  <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
+<line x1="90.0" y1="268.0" x2="740.0" y2="268.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="267.4" y="248.5" width="295.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="415.0" y="260.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">consultarLocalidades(provincia, textoBusqueda)</text>
+<line x1="740.0" y1="308.0" x2="90.0" y2="308.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="339.5" y="288.5" width="151.0" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="415.0" y="300.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">sugerenciasLocalidades</text>
+<line x1="90.0" y1="352.0" x2="434.0" y2="352.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="142.2" y="332.5" width="239.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="344.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">cotizarEnvio(codigoPostal, peso, valor)</text>
+<line x1="446.0" y1="392.0" x2="1020.0" y2="392.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="603.4" y="372.5" width="253.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="730.0" y="384.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">solicitarTarifa(codigoPostal, peso, valor)</text>
+<line x1="1020.0" y1="432.0" x2="446.0" y2="432.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="584.4" y="412.5" width="291.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="730.0" y="424.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">tarifaEstimada(costoEnvio, plazoEstimadoDias)</text>
+<line x1="434.0" y1="472.0" x2="90.0" y2="472.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="210.6" y="452.5" width="102.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="464.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">cotizacionEnvio</text>
+<line x1="90.0" y1="552.0" x2="434.0" y2="552.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="115.8" y="517.5" width="292.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="529.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">crearOrden(items, tipoEnvio, direccionEntrega,</text>
+<rect x="159.8" y="532.5" width="204.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="544.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">datosCliente, claveIdempotencia)</text>
+<line x1="434.0" y1="630.0" x2="90.0" y2="630.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="200.8" y="610.5" width="122.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="622.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoLimiteTasa</text>
+<line x1="434.0" y1="710.0" x2="90.0" y2="710.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="148.8" y="690.5" width="226.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="702.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ordenExistente(ordenId, enlacePago)</text>
+<line x1="434.0" y1="790.0" x2="90.0" y2="790.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="184.7" y="770.5" width="154.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="782.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoConflictoEstado</text>
+<line x1="446.0" y1="904.0" x2="1020.0" y2="904.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="626.2" y="884.5" width="207.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="730.0" y="896.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">cotizarEnvioOficial(codigoPostal)</text>
+<line x1="1020.0" y1="944.0" x2="446.0" y2="944.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="672.4" y="924.5" width="115.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="730.0" y="936.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">costoEnvioOficial</text>
+<line x1="446.0" y1="1092.0" x2="1320.0" y2="1092.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="609.1" y="1072.5" width="541.9" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="880.0" y="1084.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">crearSolicitudCobro(items, costoEnvio, datosPagador, referenciaOrden, expiracion30Min)</text>
+<line x1="1320.0" y1="1170.0" x2="446.0" y2="1170.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="842.3" y="1150.5" width="75.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="880.0" y="1162.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enlacePago</text>
+<line x1="434.0" y1="1212.0" x2="90.0" y2="1212.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="157.4" y="1192.5" width="209.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="1204.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ordenCreada(ordenId, enlacePago)</text>
+<line x1="1320.0" y1="1292.0" x2="446.0" y2="1292.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="831.9" y="1272.5" width="96.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="880.0" y="1284.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorPasarela</text>
+<line x1="434.0" y1="1334.0" x2="90.0" y2="1334.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="117.3" y="1314.5" width="289.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="1326.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorTemporalReintentable(claveIdempotencia)</text>
+<line x1="434.0" y1="1480.0" x2="90.0" y2="1480.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="192.4" y="1460.5" width="139.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="1472.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoDisponibilidad</text>
+<line x1="90.0" y1="1600.0" x2="1320.0" y2="1600.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="619.8" y="1580.5" width="170.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="705.0" y="1592.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">completarPago(enlacePago)</text>
+<line x1="1320.0" y1="1640.0" x2="90.0" y2="1640.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="615.8" y="1620.5" width="178.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="705.0" y="1632.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">redireccionRetorno(ordenId)</text>
+<line x1="90.0" y1="1682.0" x2="434.0" y2="1682.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="167.6" y="1662.5" width="188.8" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="1674.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">consultarEstadoPago(ordenId)</text>
+<line x1="434.0" y1="1722.0" x2="90.0" y2="1722.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="79.7" y="1702.5" width="364.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="262.0" y="1714.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">estadoResumido(ordenId, estadoComercial, estadoLogistico)</text>
+<text x="0.0" y="22.0" class="diag-title">DSS-01 — Procesar Compra y Checkout (CU-01 / CO-01)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Diagrama de Secuencia del Sistema (Caja Negra) — Cotización, reserva atómica, idempotencia y consulta pública de estado</text>
+<g class="uml-note">
+  <polygon points="464.0,1020.0 876.2,1020.0 888.2,1032.0 888.2,1055.6 464.0,1055.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="876.2,1020.0 876.2,1032.0 888.2,1032.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="476.0" y="1040.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Reserva atómica de stock y registro de Orden pendiente (TTL 30 min)</text>
+</g>
+<g class="uml-note">
+  <polygon points="464.0,1410.0 709.1,1410.0 721.1,1422.0 721.1,1445.6 464.0,1445.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="709.1,1410.0 709.1,1422.0 721.1,1422.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="476.0" y="1430.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Rollback íntegro sin alterar inventario</text>
+</g>
+</svg>

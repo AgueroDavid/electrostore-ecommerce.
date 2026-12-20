@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1369 1270" width="1369" height="1270" role="img" aria-label="08a — Diagrama de Clases de Análisis (BCE — Boundary, Control, Entity)">
+  <defs>
+    <style>
+      .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .diag-subtitle { font-family: DejaVu Sans, Arial, sans-serif; font-size: 12px; fill: #475569; }
+    </style>
+    <marker id="uml-open-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#1E293B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polyline points="2,2 10,6 2,10" fill="none" stroke="#1D4ED8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-open-arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
+      <polyline points="1.5,1.5 10.5,6 1.5,10.5" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="-42" y="-39" width="1369" height="1270" fill="#FFFFFF"/>
+  <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
+<g class="uml-bce-zone"><rect x="10.0" y="96.0" width="195.0" height="992.0" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="6,4"/><text x="107.5" y="120.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#1E293B">Actores</text></g>
+<g class="uml-bce-zone"><rect x="245.0" y="96.0" width="225.0" height="992.0" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" stroke-dasharray="6,4"/><text x="357.5" y="120.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#1E293B">«boundary» Fronteras</text></g>
+<g class="uml-bce-zone"><rect x="595.0" y="96.0" width="270.0" height="992.0" rx="12" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.3" stroke-dasharray="6,4"/><text x="730.0" y="120.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#1E293B">«control» Controles</text></g>
+<g class="uml-bce-zone"><rect x="1055.0" y="96.0" width="230.0" height="992.0" rx="12" fill="#FEFCE8" stroke="#FDE047" stroke-width="1.3" stroke-dasharray="6,4"/><text x="1170.0" y="120.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#1E293B">«entity» Entidades</text></g>
+  <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
+<line x1="144.0" y1="185.0" x2="328.0" y2="185.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="192.0" y1="310.0" x2="328.0" y2="310.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="192.0" y1="435.0" x2="328.0" y2="435.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="144.0" y1="560.0" x2="328.0" y2="560.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="192.0" y1="695.0" x2="328.0" y2="695.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="192.0" y1="835.0" x2="328.0" y2="835.0" stroke="#1E293B" stroke-width="1.6"/>
+<line x1="192.0" y1="975.0" x2="328.0" y2="975.0" stroke="#1E293B" stroke-width="1.6"/>
+<path d="M382.0,185.0 C539.4,185.0 552.6,175.0 710.0,175.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,185.0 C539.4,185.0 552.6,285.0 710.0,285.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,310.0 C539.4,310.0 552.6,175.0 710.0,175.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,435.0 C539.4,435.0 552.6,175.0 710.0,175.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,560.0 C539.4,560.0 552.6,285.0 710.0,285.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,560.0 C539.4,560.0 552.6,395.0 710.0,395.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,560.0 C539.4,560.0 552.6,505.0 710.0,505.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,560.0 C539.4,560.0 552.6,615.0 710.0,615.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,695.0 C539.4,695.0 552.6,175.0 710.0,175.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,695.0 C539.4,695.0 552.6,615.0 710.0,615.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,695.0 C539.4,695.0 552.6,725.0 710.0,725.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,835.0 C539.4,835.0 552.6,864.0 710.0,864.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,835.0 C539.4,835.0 552.6,990.0 710.0,990.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,975.0 C539.4,975.0 552.6,725.0 710.0,725.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,975.0 C539.4,975.0 552.6,876.0 710.0,876.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<line x1="730.0" y1="766.0" x2="730.0" y2="845.0" stroke="#15803D" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#uml-open-arrow-green)"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,172.0 1148.0,172.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,272.0 1148.0,272.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,372.0 1148.0,372.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,472.0 1148.0,472.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,172.0 1148.0,172.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,272.0 1148.0,272.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,870.0 C941.0,870.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+  <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
+<g class="uml-actor-human">
+  <circle cx="108.0" cy="159.0" r="11.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <line x1="108.0" y1="170.0" x2="108.0" y2="199.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="90.0" y1="181.0" x2="126.0" y2="181.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="108.0" y1="199.0" x2="94.0" y2="221.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="108.0" y1="199.0" x2="122.0" y2="221.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <text x="108.0" y="240.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Cliente</text>
+</g>
+<g class="uml-actor-human">
+  <circle cx="108.0" cy="534.0" r="11.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <line x1="108.0" y1="545.0" x2="108.0" y2="574.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="90.0" y1="556.0" x2="126.0" y2="556.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="108.0" y1="574.0" x2="94.0" y2="596.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <line x1="108.0" y1="574.0" x2="122.0" y2="596.0" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+  <text x="108.0" y="615.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Administrador</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="169.0" x2="336.5" y2="201.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="185.0" x2="347.5" y2="185.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="185.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="217.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">IU_TiendaYCheckout</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="294.0" x2="336.5" y2="326.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="310.0" x2="347.5" y2="310.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="310.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="342.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">InterfazGeoref</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="419.0" x2="336.5" y2="451.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="435.0" x2="347.5" y2="435.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="435.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="467.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">InterfazAndreani</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="544.0" x2="336.5" y2="576.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="560.0" x2="347.5" y2="560.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="560.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="592.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">IU_PanelAdmin</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="679.0" x2="336.5" y2="711.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="695.0" x2="347.5" y2="695.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="695.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="727.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">InterfazMercadoPago</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="819.0" x2="336.5" y2="851.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="835.0" x2="347.5" y2="835.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="835.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="867.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">TemporizadorSistema</text>
+</g>
+<g class="uml-bce-boundary">
+  <line x1="336.5" y1="959.0" x2="336.5" y2="991.0" stroke="#1E293B" stroke-width="2.1" stroke-linecap="round"/>
+  <line x1="336.5" y1="975.0" x2="347.5" y2="975.0" stroke="#1E293B" stroke-width="2.0"/>
+  <circle cx="363.5" cy="975.0" r="16.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.8"/>
+  <text x="358.0" y="1007.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">InterfazSMTP</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="175.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,153.5 727.5,159.0 735.0,164.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="207.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlCheckout</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="285.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,263.5 727.5,269.0 735.0,274.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="317.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlCatalogo</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="395.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,373.5 727.5,379.0 735.0,384.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="427.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlMetricas</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="505.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,483.5 727.5,489.0 735.0,494.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="537.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlGestionOrdenes</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="615.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,593.5 727.5,599.0 735.0,604.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="647.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlReembolso</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="725.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,703.5 727.5,709.0 735.0,714.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="757.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlWebhookPago</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="870.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,848.5 727.5,854.0 735.0,859.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="902.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlMonitoreoStock</text>
+</g>
+<g class="uml-bce-control">
+  <circle cx="730.0" cy="990.0" r="16.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.8"/>
+  <polyline points="735.0,968.5 727.5,974.0 735.0,979.5" fill="none" stroke="#1E293B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="730.0" y="1022.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlExpiracionOrdenes</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="172.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="187.0" x2="1190.0" y2="187.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="203.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">DireccionEntrega</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="272.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="287.0" x2="1190.0" y2="287.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="303.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Cliente</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="372.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="387.0" x2="1190.0" y2="387.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="403.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Categoria</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="472.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="487.0" x2="1190.0" y2="487.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="503.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ImagenProducto</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="572.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="587.0" x2="1190.0" y2="587.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="603.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Producto</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="672.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="687.0" x2="1190.0" y2="687.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="703.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Orden</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="772.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="787.0" x2="1190.0" y2="787.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="803.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ItemOrden</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="872.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="887.0" x2="1190.0" y2="887.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="903.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Pago</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="972.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="987.0" x2="1190.0" y2="987.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="1003.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Envio</text>
+</g>
+<g class="uml-bce-legend">
+  <rect x="735.0" y="1106.0" width="550.0" height="82.5" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="749.0" y="1127.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1E293B">Leyenda de relaciones</text>
+  <line x1="749.0" y1="1148.0" x2="787.0" y2="1148.0" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="795.0" y="1152.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" fill="#1E293B">Actor — «boundary»</text>
+  <line x1="749.0" y1="1172.0" x2="787.0" y2="1172.0" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="795.0" y="1176.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" fill="#1E293B">«boundary» — «control»</text>
+  <line x1="993.0" y1="1148.0" x2="1031.0" y2="1148.0" stroke="#475569" stroke-width="1.3"/>
+  <text x="1039.0" y="1152.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" fill="#1E293B">«control» — «entity»</text>
+  <line x1="993.0" y1="1172.0" x2="1031.0" y2="1172.0" stroke="#15803D" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#uml-open-arrow-green)"/>
+  <text x="1039.0" y="1176.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" fill="#1E293B">Delegación «control» → «control»</text>
+</g>
+  <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
+  <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
+  <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
+<text x="0.0" y="22.0" class="diag-title">08a — Diagrama de Clases de Análisis (BCE — Boundary, Control, Entity)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Proceso Unificado (Jacobson / Larman) — Reglas estrictas: Actor — «boundary» — «control» — «entity» (sin saltos directos)</text>
+<rect x="649.0" y="798.0" width="162.1" height="14.5" rx="3" fill="#FFFFFF"/>
+<text x="730.0" y="808.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#15803D" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">dispara alertas (&lt; 5 / == 0)</text>
+<g class="uml-actor-box">
+  <rect x="24.0" y="281.5" width="168.0" height="57.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="108.0" y="304.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="108.0" y="323.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">API Georef</text>
+</g>
+<g class="uml-actor-box">
+  <rect x="24.0" y="406.5" width="168.0" height="57.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="108.0" y="429.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="108.0" y="448.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Andreani</text>
+</g>
+<g class="uml-actor-box">
+  <rect x="24.0" y="666.5" width="168.0" height="57.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="108.0" y="689.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="108.0" y="708.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Mercado Pago</text>
+</g>
+<g class="uml-actor-box">
+  <rect x="24.0" y="794.0" width="168.0" height="82.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="108.0" y="817.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="108.0" y="836.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Temporizador /</text>
+  <text x="108.0" y="853.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Sistema</text>
+</g>
+<g class="uml-actor-box">
+  <rect x="24.0" y="934.0" width="168.0" height="82.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="108.0" y="957.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="108.0" y="976.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Servicio de Correo</text>
+  <text x="108.0" y="993.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">SMTP</text>
+</g>
+<g class="uml-note">
+  <polygon points="10.0,1106.0 696.0,1106.0 710.0,1120.0 710.0,1188.5 10.0,1188.5" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="696.0,1106.0 696.0,1120.0 710.0,1120.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="22.0" y="1126.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Reglas BCE y trazabilidad (Proceso Unificado / Jacobson):</text>
+  <text x="22.0" y="1142.1" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">• Sin saltos directos: Actor — «boundary» — «control» — «entity».</text>
+  <text x="22.0" y="1157.7" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">• Las asociaciones y composiciones entre entidades se detallan en 01-modelo-dominio.svg.</text>
+  <text x="22.0" y="1173.3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">• Trazabilidad cerrada CU-01 a CU-09: incluye ControlMetricas (CU-09 -&gt; Orden, ItemOrden, Producto).</text>
+</g>
+</svg>
