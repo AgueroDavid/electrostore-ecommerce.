@@ -1,6 +1,6 @@
 # Especificaciones Técnicas SDD (Versión SVG UML 2.0) — ElectroStore
 
-Documentación de análisis, arquitectura y diseño del sistema **ElectroStore** elaborada bajo **Spec-Driven Development (SDD)** y el Proceso Unificado de **Craig Larman** (*Applying UML and Patterns*), sincronizada con el estado actual del repositorio y su suite de pruebas automatizadas (`24 passed` en `pytest`).
+Documentación de análisis, arquitectura y diseño del sistema **ElectroStore** elaborada bajo **Spec-Driven Development (SDD)** y el Proceso Unificado de **Craig Larman** (*Applying UML and Patterns*), sincronizada con el estado actual del repositorio y su suite de pruebas automatizadas (`29 passed` en `pytest`).
 
 > **Generación automática (UML 2.0 / Craig Larman y BCE en Python puro):** Esta versión paralela con los 23 diagramas vectoriales SVG (texto `<text>` puro, sin `<foreignObject>` ni Puppeteer) se regenera a partir de `docs/specs/` ejecutando `python3 scripts/generar_specs_svg_all.py`. No edites estos archivos manualmente; aplica los cambios en `docs/specs/` y vuelve a ejecutar el generador.
 

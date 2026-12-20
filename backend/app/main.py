@@ -34,7 +34,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from pydantic import BaseModel, Field, SecretStr
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
@@ -821,42 +821,68 @@ class CategoriaCreate(BaseModel):
     nombre: str = Field(min_length=1)
 
 
+class CategoriaUpdate(BaseModel):
+    nombre: str = Field(min_length=1)
+
+
+class CategoriaDeleteOut(BaseModel):
+    id: int
+    nombre: str
+    orden: int
+    productos_desvinculados: int
+    productos_desvinculados_ids: list[int]
+    detail: str
+
+
+class CategoriaRestoreIn(BaseModel):
+    nombre: str = Field(min_length=1)
+    orden: int | None = Field(default=None, ge=0)
+    producto_ids: list[int] = Field(default_factory=list)
+
+
+class CategoriaRestoreOut(BaseModel):
+    categoria: CategoriaOut
+    productos_restaurados: int
+    productos_omitidos: int
+    detail: str
+
+
+def _validar_nombre_categoria(nombre_raw: str) -> str:
+    nombre = nombre_raw.strip()
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre de la categoría no puede estar vacío")
+    if nombre.lower() == "general":
+        raise HTTPException(
+            status_code=400,
+            detail="El nombre 'General' está reservado para productos sin categoría",
+        )
+    return nombre
+
+
 @app.post("/api/categorias", response_model=CategoriaOut, status_code=status.HTTP_201_CREATED)
 def crear_categoria(
     payload: CategoriaCreate,
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
-    nombre = payload.nombre.strip()
-    if not nombre:
-        raise HTTPException(status_code=400, detail="El nombre de la categoría no puede estar vacío")
+    nombre = _validar_nombre_categoria(payload.nombre)
 
-    categoria_existente = db.scalar(select(Categoria).where(Categoria.nombre == nombre))
+    categoria_existente = db.scalar(
+        select(Categoria).where(func.lower(func.trim(Categoria.nombre)) == nombre.lower())
+    )
     if categoria_existente:
-        raise HTTPException(status_code=400, detail="La categoría ya existe")
-    
+        raise HTTPException(status_code=409, detail="La categoría ya existe")
+
     max_orden = db.scalar(select(func.max(Categoria.orden))) or 0
     nueva = Categoria(nombre=nombre, orden=max_orden + 1)
     db.add(nueva)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="La categoría ya existe")
     db.refresh(nueva)
     return nueva
-
-
-@app.delete("/api/categorias/{categoria_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_categoria(
-    categoria_id: int,
-    db: Session = Depends(get_db),
-    _admin: None = Depends(verificar_admin),
-):
-    categoria = db.get(Categoria, categoria_id)
-    if not categoria:
-        raise HTTPException(status_code=404, detail="Categoría no encontrada")
-    productos = db.scalars(select(Producto).where(Producto.categoria_id == categoria_id)).all()
-    if productos:
-        raise HTTPException(status_code=400, detail="No se puede eliminar: hay productos en esta categoría")
-    db.delete(categoria)
-    db.commit()
 
 
 class CategoriaReordenarItem(BaseModel):
@@ -876,6 +902,157 @@ def reordenar_categorias(
             categoria.orden = item.orden
     db.commit()
     return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
+
+
+@app.put("/api/categorias/{categoria_id}", response_model=CategoriaOut)
+def renombrar_categoria(
+    categoria_id: int,
+    payload: CategoriaUpdate,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    nuevo_nombre = _validar_nombre_categoria(payload.nombre)
+
+    categoria = db.scalar(
+        select(Categoria).where(Categoria.id == categoria_id).with_for_update()
+    )
+    if not categoria:
+        raise HTTPException(status_code=404, detail="Categoría no encontrada")
+
+    duplicada = db.scalar(
+        select(Categoria).where(
+            Categoria.id != categoria_id,
+            func.lower(func.trim(Categoria.nombre)) == nuevo_nombre.lower(),
+        )
+    )
+    if duplicada:
+        raise HTTPException(status_code=409, detail="Ya existe otra categoría con ese nombre")
+
+    categoria.nombre = nuevo_nombre
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe otra categoría con ese nombre")
+    db.refresh(categoria)
+    return categoria
+
+
+@app.post("/api/categorias/restaurar", response_model=CategoriaRestoreOut, status_code=status.HTTP_201_CREATED)
+def restaurar_categoria(
+    payload: CategoriaRestoreIn,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    nombre = _validar_nombre_categoria(payload.nombre)
+
+    categoria_existente = db.scalar(
+        select(Categoria).where(func.lower(func.trim(Categoria.nombre)) == nombre.lower())
+    )
+    if categoria_existente:
+        raise HTTPException(
+            status_code=409,
+            detail="No se puede restaurar: ya existe una categoría con ese nombre",
+        )
+
+    orden_final = (
+        payload.orden
+        if payload.orden is not None
+        else (db.scalar(select(func.max(Categoria.orden))) or 0) + 1
+    )
+
+    nueva = Categoria(nombre=nombre, orden=orden_final)
+    db.add(nueva)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="No se puede restaurar: ya existe una categoría con ese nombre",
+        )
+
+    ids_unicos = sorted(set(payload.producto_ids))
+    productos_restaurados = 0
+    if ids_unicos:
+        productos_bloqueados = db.scalars(
+            select(Producto)
+            .where(Producto.id.in_(ids_unicos))
+            .order_by(Producto.id.asc())
+            .with_for_update()
+        ).all()
+        for prod in productos_bloqueados:
+            if prod.categoria_id is None:
+                prod.categoria_id = nueva.id
+                productos_restaurados += 1
+
+    productos_omitidos = len(ids_unicos) - productos_restaurados
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="No se puede restaurar: ya existe una categoría con ese nombre",
+        )
+    db.refresh(nueva)
+
+    detalle = f"Categoría '{nueva.nombre}' restaurada ({productos_restaurados} producto(s) reasociados"
+    if productos_omitidos > 0:
+        detalle += f", {productos_omitidos} omitido(s) por ya tener otra categoría o no existir"
+    detalle += ")."
+
+    return CategoriaRestoreOut(
+        categoria=CategoriaOut.model_validate(nueva),
+        productos_restaurados=productos_restaurados,
+        productos_omitidos=productos_omitidos,
+        detail=detalle,
+    )
+
+
+@app.delete("/api/categorias/{categoria_id}", response_model=CategoriaDeleteOut, status_code=status.HTTP_200_OK)
+def eliminar_categoria(
+    categoria_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    categoria = db.scalar(
+        select(Categoria).where(Categoria.id == categoria_id).with_for_update()
+    )
+    if not categoria:
+        raise HTTPException(status_code=404, detail="Categoría no encontrada")
+
+    nombre_eliminada = categoria.nombre
+    orden_eliminada = categoria.orden
+    productos_ids = list(
+        db.scalars(
+            select(Producto.id)
+            .where(Producto.categoria_id == categoria_id)
+            .order_by(Producto.id.asc())
+        ).all()
+    )
+
+    resultado_update = db.execute(
+        update(Producto)
+        .where(Producto.categoria_id == categoria_id)
+        .values(categoria_id=None)
+    )
+    productos_desvinculados = resultado_update.rowcount or 0
+
+    db.delete(categoria)
+    db.commit()
+    return CategoriaDeleteOut(
+        id=categoria_id,
+        nombre=nombre_eliminada,
+        orden=orden_eliminada,
+        productos_desvinculados=productos_desvinculados,
+        productos_desvinculados_ids=productos_ids,
+        detail=(
+            f"Categoría '{nombre_eliminada}' eliminada. "
+            f"{productos_desvinculados} producto(s) pasaron a 'General'."
+        ),
+    )
 
 
 @app.get("/api/productos", response_model=list[ProductoOut])
@@ -1075,14 +1252,14 @@ async def importar_productos_excel(
 
                 categoria_val = fila.get("categoria", "")
                 categoria_nombre = str(categoria_val).strip() if pd.notna(categoria_val) else ""
-                if categoria_nombre:
+                if categoria_nombre and categoria_nombre.lower() != "general":
                     clave_categoria = categoria_nombre.lower()
 
                     if clave_categoria in cache_categorias:
                         categoria_id = cache_categorias[clave_categoria]
                     else:
                         categoria = db.scalars(
-                            select(Categoria).where(func.lower(Categoria.nombre) == clave_categoria)
+                            select(Categoria).where(func.lower(func.trim(Categoria.nombre)) == clave_categoria)
                         ).first()
                         if not categoria:
                             categoria = Categoria(nombre=categoria_nombre)

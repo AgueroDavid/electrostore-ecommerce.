@@ -21,6 +21,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { toast } from 'sonner';
 import Modal from '@/components/Modal';
+import { useCategorias } from '@/context/CategoriasContext';
 import { API_URL } from '@/lib/config';
 import {
   formatoARS,
@@ -52,6 +53,28 @@ type TopProducto = {
   nombre: string;
   vendidos: number;
 };
+
+type CategoriaUndoEntry =
+  | {
+      tipo: 'renombrar';
+      categoriaId: number;
+      nombreAnterior: string;
+      nombreNuevo: string;
+    }
+  | {
+      tipo: 'eliminar';
+      categoriaIdOriginal: number;
+      nombre: string;
+      orden: number;
+      productoIds: number[];
+    };
+
+function esElementoEditable(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el.isContentEditable || Boolean(el.closest('[contenteditable="true"]'));
+}
 
 const normalizar = (texto: string) =>
   texto
@@ -138,7 +161,31 @@ function parsearDireccion(dirRaw: string | null | undefined): DireccionParseada 
   }
 }
 
-function SortableCategoriaItem({ categoria }: { categoria: Categoria }) {
+interface SortableCategoriaItemProps {
+  categoria: Categoria;
+  cantidadProductos: number;
+  estaEditando: boolean;
+  nombreEditado: string;
+  guardandoEdicion: boolean;
+  onIniciarEdicion: (categoria: Categoria) => void;
+  onCambiarNombreEditado: (valor: string) => void;
+  onGuardarEdicion: (categoria: Categoria) => void;
+  onCancelarEdicion: () => void;
+  onSolicitarEliminar: (categoria: Categoria) => void;
+}
+
+function SortableCategoriaItem({
+  categoria,
+  cantidadProductos,
+  estaEditando,
+  nombreEditado,
+  guardandoEdicion,
+  onIniciarEdicion,
+  onCambiarNombreEditado,
+  onGuardarEdicion,
+  onCancelarEdicion,
+  onSolicitarEliminar,
+}: SortableCategoriaItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
     id: categoria.id,
   });
@@ -152,20 +199,95 @@ function SortableCategoriaItem({ categoria }: { categoria: Categoria }) {
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
-      className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-xl shadow-sm cursor-grab active:cursor-grabbing hover:border-blue-300 transition-colors"
+      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white border border-slate-200 rounded-xl shadow-sm hover:border-blue-300 transition-colors"
     >
-      <div className="flex items-center gap-3">
-        <span className="text-slate-400">☰</span>
-        <span className="font-medium text-slate-800">{categoria.nombre}</span>
+      <div className="flex items-center gap-3 flex-1 min-w-0">
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`Reordenar categoría ${categoria.nombre}`}
+          title="Arrastrar para reordenar"
+          className="text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing px-1 select-none"
+        >
+          ☰
+        </button>
+
+        {estaEditando ? (
+          <div className="flex items-center gap-2 flex-1">
+            <input
+              type="text"
+              value={nombreEditado}
+              onChange={(e) => onCambiarNombreEditado(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onGuardarEdicion(categoria);
+                } else if (e.key === 'Escape') {
+                  onCancelarEdicion();
+                }
+              }}
+              autoFocus
+              disabled={guardandoEdicion}
+              aria-label={`Nuevo nombre para ${categoria.nombre}`}
+              className="flex-1 px-3 py-1.5 border border-blue-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        ) : (
+          <div className="min-w-0">
+            <span className="font-medium text-slate-800 block truncate">{categoria.nombre}</span>
+            <span className="text-xs text-slate-400">
+              Orden #{categoria.orden} · {cantidadProductos} producto{cantidadProductos === 1 ? '' : 's'}
+            </span>
+          </div>
+        )}
       </div>
-      <span className="text-xs text-slate-400">Orden #{categoria.orden}</span>
+
+      <div className="flex items-center gap-2 shrink-0">
+        {estaEditando ? (
+          <>
+            <button
+              type="button"
+              disabled={guardandoEdicion || !nombreEditado.trim()}
+              onClick={() => onGuardarEdicion(categoria)}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+            >
+              {guardandoEdicion ? 'Guardando...' : 'Guardar'}
+            </button>
+            <button
+              type="button"
+              disabled={guardandoEdicion}
+              onClick={onCancelarEdicion}
+              className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => onIniciarEdicion(categoria)}
+              className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
+            >
+              Editar
+            </button>
+            <button
+              type="button"
+              onClick={() => onSolicitarEliminar(categoria)}
+              className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 rounded-lg hover:bg-red-100 transition-colors"
+            >
+              Eliminar
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
 export default function AdminPanel() {
+  const { refrescarCategorias } = useCategorias();
   const [activeTab, setActiveTab] = useState<TabName>('inventario');
   const [metricas, setMetricas] = useState<{
     ingresos_por_dia: IngresoPorDia[];
@@ -200,8 +322,17 @@ export default function AdminPanel() {
   const [importando, setImportando] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Categoría nueva
+  // Categoría nueva, edición, eliminación y pila LIFO de deshacer (RN-17)
   const [nuevaCategoria, setNuevaCategoria] = useState('');
+  const [editandoCategoriaId, setEditandoCategoriaId] = useState<number | null>(null);
+  const [nombreCategoriaEditado, setNombreCategoriaEditado] = useState('');
+  const [guardandoCategoria, setGuardandoCategoria] = useState(false);
+  const [categoriaAEliminar, setCategoriaAEliminar] = useState<Categoria | null>(null);
+  const [eliminandoCategoria, setEliminandoCategoria] = useState(false);
+  const [historialCategoriasUndo, setHistorialCategoriasUndo] = useState<CategoriaUndoEntry[]>([]);
+  const [deshaciendoCategoria, setDeshaciendoCategoria] = useState(false);
+  const deshaciendoCategoriaRef = useRef(false);
+  const handleDeshacerCategoriaRef = useRef<() => Promise<void>>(async () => {});
 
   // Modal de Detalle de Orden
   const [ordenSeleccionada, setOrdenSeleccionada] = useState<Orden | null>(null);
@@ -524,12 +655,254 @@ export default function AdminPanel() {
       }
 
       setNuevaCategoria('');
-      await cargarDatos();
+      toast.success('Categoría creada correctamente');
+      await Promise.all([cargarDatos(), refrescarCategorias()]);
     } catch (error) {
       console.error('Error de red al crear categoría:', error);
-      alert('No se pudo conectar con el servidor al crear la categoría.');
+      toast.error('No se pudo conectar con el servidor al crear la categoría.');
     }
   };
+
+  const handleIniciarEdicionCategoria = (cat: Categoria) => {
+    setEditandoCategoriaId(cat.id);
+    setNombreCategoriaEditado(cat.nombre);
+  };
+
+  const handleCancelarEdicionCategoria = () => {
+    setEditandoCategoriaId(null);
+    setNombreCategoriaEditado('');
+  };
+
+  const handleRenombrarCategoria = async (cat: Categoria) => {
+    const nuevoNombre = nombreCategoriaEditado.trim();
+    if (!nuevoNombre) {
+      toast.error('El nombre de la categoría no puede estar vacío');
+      return;
+    }
+
+    setGuardandoCategoria(true);
+    try {
+      const res = await fetch(`${API_URL}/api/categorias/${cat.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': getAdminToken(),
+        },
+        body: JSON.stringify({ nombre: nuevoNombre }),
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        toast.error(construirMensajeError(res, errorData));
+        return;
+      }
+
+      if (filtroCategoria === cat.nombre) {
+        setFiltroCategoria(nuevoNombre);
+      }
+      if (cat.nombre !== nuevoNombre) {
+        setHistorialCategoriasUndo((prev) => [
+          ...prev,
+          {
+            tipo: 'renombrar',
+            categoriaId: cat.id,
+            nombreAnterior: cat.nombre,
+            nombreNuevo: nuevoNombre,
+          },
+        ]);
+      }
+      setEditandoCategoriaId(null);
+      setNombreCategoriaEditado('');
+      toast.success(`Categoría renombrada a "${nuevoNombre}"`, {
+        action:
+          cat.nombre !== nuevoNombre
+            ? {
+                label: 'Deshacer (Ctrl+Z)',
+                onClick: () => void handleDeshacerCategoriaRef.current(),
+              }
+            : undefined,
+      });
+      await Promise.all([cargarDatos(), refrescarCategorias()]);
+    } catch (error) {
+      console.error('Error de red al renombrar categoría:', error);
+      toast.error('No se pudo conectar con el servidor al renombrar la categoría.');
+    } finally {
+      setGuardandoCategoria(false);
+    }
+  };
+
+  const handleConfirmarEliminarCategoria = async () => {
+    if (!categoriaAEliminar) return;
+    setEliminandoCategoria(true);
+    try {
+      const res = await fetch(`${API_URL}/api/categorias/${categoriaAEliminar.id}`, {
+        method: 'DELETE',
+        headers: {
+          'X-Admin-Token': getAdminToken(),
+        },
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        toast.error(construirMensajeError(res, errorData));
+        return;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (filtroCategoria === categoriaAEliminar.nombre) {
+        setFiltroCategoria('');
+      }
+      if (editandoCategoriaId === categoriaAEliminar.id) {
+        handleCancelarEdicionCategoria();
+      }
+      setHistorialCategoriasUndo((prev) => [
+        ...prev,
+        {
+          tipo: 'eliminar',
+          categoriaIdOriginal: categoriaAEliminar.id,
+          nombre: data?.nombre ?? categoriaAEliminar.nombre,
+          orden: typeof data?.orden === 'number' ? data.orden : (categoriaAEliminar.orden ?? 0),
+          productoIds: Array.isArray(data?.productos_desvinculados_ids)
+            ? data.productos_desvinculados_ids
+            : [],
+        },
+      ]);
+      toast.success(
+        data?.detail ||
+          `Categoría "${categoriaAEliminar.nombre}" eliminada. Los productos asociados pasaron a "General".`,
+        {
+          action: {
+            label: 'Deshacer (Ctrl+Z)',
+            onClick: () => void handleDeshacerCategoriaRef.current(),
+          },
+        }
+      );
+      setCategoriaAEliminar(null);
+      await Promise.all([cargarDatos(), refrescarCategorias()]);
+    } catch (error) {
+      console.error('Error de red al eliminar categoría:', error);
+      toast.error('No se pudo conectar con el servidor al eliminar la categoría.');
+    } finally {
+      setEliminandoCategoria(false);
+    }
+  };
+
+  const handleDeshacerCategoria = useCallback(async () => {
+    if (deshaciendoCategoriaRef.current || historialCategoriasUndo.length === 0) return;
+
+    const ultima = historialCategoriasUndo[historialCategoriasUndo.length - 1];
+    deshaciendoCategoriaRef.current = true;
+    setDeshaciendoCategoria(true);
+
+    try {
+      if (ultima.tipo === 'renombrar') {
+        const res = await fetch(`${API_URL}/api/categorias/${ultima.categoriaId}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Token': getAdminToken(),
+          },
+          body: JSON.stringify({ nombre: ultima.nombreAnterior }),
+        });
+
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => null);
+          toast.error(`No se pudo deshacer el renombrado: ${construirMensajeError(res, errorData)}`);
+          return;
+        }
+
+        if (filtroCategoria === ultima.nombreNuevo) {
+          setFiltroCategoria(ultima.nombreAnterior);
+        }
+        setHistorialCategoriasUndo((prev) => prev.slice(0, -1));
+        toast.success(`Deshacer: categoría restaurada a "${ultima.nombreAnterior}"`);
+        await Promise.all([cargarDatos(), refrescarCategorias()]);
+      } else {
+        const res = await fetch(`${API_URL}/api/categorias/restaurar`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Token': getAdminToken(),
+          },
+          body: JSON.stringify({
+            nombre: ultima.nombre,
+            orden: ultima.orden,
+            producto_ids: ultima.productoIds,
+          }),
+        });
+
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => null);
+          toast.error(`No se pudo restaurar la categoría: ${construirMensajeError(res, errorData)}`);
+          return;
+        }
+
+        const data = await res.json().catch(() => null);
+        const nuevoId: number | undefined = data?.categoria?.id;
+
+        // Remapear ID restaurado en entradas anteriores de la pila LIFO (RN-17)
+        setHistorialCategoriasUndo((prev) => {
+          const restantes = prev.slice(0, -1);
+          if (typeof nuevoId !== 'number') return restantes;
+          return restantes.map((entry) => {
+            if (entry.tipo === 'renombrar' && entry.categoriaId === ultima.categoriaIdOriginal) {
+              return { ...entry, categoriaId: nuevoId };
+            }
+            if (entry.tipo === 'eliminar' && entry.categoriaIdOriginal === ultima.categoriaIdOriginal) {
+              return { ...entry, categoriaIdOriginal: nuevoId };
+            }
+            return entry;
+          });
+        });
+
+        toast.success(
+          data?.detail || `Categoría "${ultima.nombre}" restaurada correctamente.`
+        );
+        await Promise.all([cargarDatos(), refrescarCategorias()]);
+      }
+    } catch (error) {
+      console.error('Error de red al deshacer cambio de categoría:', error);
+      toast.error('No se pudo conectar con el servidor al deshacer el cambio.');
+    } finally {
+      deshaciendoCategoriaRef.current = false;
+      setDeshaciendoCategoria(false);
+    }
+  }, [historialCategoriasUndo, filtroCategoria, cargarDatos, refrescarCategorias]);
+
+  useEffect(() => {
+    handleDeshacerCategoriaRef.current = handleDeshacerCategoria;
+  }, [handleDeshacerCategoria]);
+
+  // Atajo global Ctrl+Z / Cmd+Z en pestaña Categorías (suprimido en campos editables — RN-17)
+  useEffect(() => {
+    if (activeTab !== 'categorias') return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (e.key.toLowerCase() !== 'z') return;
+      if (
+        esElementoEditable(e.target) ||
+        esElementoEditable(typeof document !== 'undefined' ? document.activeElement : null)
+      ) {
+        return;
+      }
+      if (categoriaAEliminar !== null || modalAbierto || ordenSeleccionada !== null) return;
+      if (historialCategoriasUndo.length === 0 || deshaciendoCategoriaRef.current) return;
+
+      e.preventDefault();
+      void handleDeshacerCategoria();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    activeTab,
+    categoriaAEliminar,
+    modalAbierto,
+    ordenSeleccionada,
+    historialCategoriasUndo.length,
+    handleDeshacerCategoria,
+  ]);
 
   const handleDragEndCategorias = async (event: DragEndEvent) => {
     const { active, over } = event;
@@ -545,7 +918,7 @@ export default function AdminPanel() {
     setCategorias(nuevoOrden);
 
     try {
-      await fetch(`${API_URL}/api/categorias/reordenar`, {
+      const res = await fetch(`${API_URL}/api/categorias/reordenar`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -553,6 +926,9 @@ export default function AdminPanel() {
         },
         body: JSON.stringify(nuevoOrden.map((c) => ({ id: c.id, orden: c.orden }))),
       });
+      if (res.ok) {
+        await refrescarCategorias();
+      }
     } catch (error) {
       console.error('Error al reordenar categorías:', error);
     }
@@ -945,7 +1321,42 @@ export default function AdminPanel() {
 
             {/* TAB: CATEGORÍAS */}
             {activeTab === 'categorias' && (
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6 max-w-xl">
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6 max-w-2xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">Gestión de Categorías</h2>
+                    <p className="text-xs text-slate-500">
+                      Arrastrá desde ☰ para reordenar, editá nombres o usá Ctrl+Z para deshacer el último cambio.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={historialCategoriasUndo.length === 0 || deshaciendoCategoria}
+                    onClick={() => void handleDeshacerCategoria()}
+                    title={
+                      historialCategoriasUndo.length > 0
+                        ? (() => {
+                            const top = historialCategoriasUndo[historialCategoriasUndo.length - 1];
+                            return top.tipo === 'renombrar'
+                              ? `Deshacer renombrado: "${top.nombreNuevo}" → "${top.nombreAnterior}" (Ctrl+Z)`
+                              : `Deshacer eliminación: restaurar "${top.nombre}" (Ctrl+Z)`;
+                          })()
+                        : 'No hay cambios de categoría para deshacer'
+                    }
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+                  >
+                    <span>↩ {deshaciendoCategoria ? 'Deshaciendo...' : 'Deshacer'}</span>
+                    <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-300 rounded">
+                      Ctrl+Z
+                    </kbd>
+                    {historialCategoriasUndo.length > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-600 text-white rounded-full">
+                        {historialCategoriasUndo.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
                 <form onSubmit={handleCrearCategoria} className="flex gap-3">
                   <input
                     type="text"
@@ -973,7 +1384,21 @@ export default function AdminPanel() {
                   >
                     <div className="space-y-2">
                       {categorias.map((cat) => (
-                        <SortableCategoriaItem key={cat.id} categoria={cat} />
+                        <SortableCategoriaItem
+                          key={cat.id}
+                          categoria={cat}
+                          cantidadProductos={
+                            productos.filter((p) => p.categoria_id === cat.id || p.categoria === cat.nombre).length
+                          }
+                          estaEditando={editandoCategoriaId === cat.id}
+                          nombreEditado={nombreCategoriaEditado}
+                          guardandoEdicion={guardandoCategoria}
+                          onIniciarEdicion={handleIniciarEdicionCategoria}
+                          onCambiarNombreEditado={setNombreCategoriaEditado}
+                          onGuardarEdicion={handleRenombrarCategoria}
+                          onCancelarEdicion={handleCancelarEdicionCategoria}
+                          onSolicitarEliminar={setCategoriaAEliminar}
+                        />
                       ))}
                     </div>
                   </SortableContext>
@@ -1190,6 +1615,43 @@ export default function AdminPanel() {
           >
             {guardando ? 'Guardando...' : 'Guardar Cambios'}
           </button>
+        </div>
+      </Modal>
+
+      {/* MODAL CONFIRMAR ELIMINACIÓN DE CATEGORÍA */}
+      <Modal
+        isOpen={categoriaAEliminar !== null}
+        onClose={() => !eliminandoCategoria && setCategoriaAEliminar(null)}
+        title="Eliminar categoría"
+      >
+        <div className="space-y-4 text-sm text-slate-700">
+          <p>
+            ¿Seguro que deseas eliminar la categoría{' '}
+            <strong className="text-slate-900">{categoriaAEliminar?.nombre}</strong>?
+          </p>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-900">
+            Todos los productos asociados a esta categoría (incluyendo los dados de baja lógica)
+            pasarán automáticamente a la categoría <strong>&quot;General&quot;</strong>. No se eliminará
+            ningún producto.
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              disabled={eliminandoCategoria}
+              onClick={() => setCategoriaAEliminar(null)}
+              className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200 disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={eliminandoCategoria}
+              onClick={handleConfirmarEliminarCategoria}
+              className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-xl hover:bg-red-700 disabled:opacity-50"
+            >
+              {eliminandoCategoria ? 'Eliminando...' : 'Eliminar categoría'}
+            </button>
+          </div>
         </div>
       </Modal>
 

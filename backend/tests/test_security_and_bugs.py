@@ -146,6 +146,16 @@ class TestProteccionAdminToken:
         assert res_reorden.status_code == 200
         assert res_reorden.json()[0]["orden"] == 5
 
+        # PUT /api/categorias/{id} (renombrar)
+        assert client.put(f"/api/categorias/{cat_id}", json={"nombre": "Audio Pro"}).status_code == 401
+        res_rename = client.put(
+            f"/api/categorias/{cat_id}",
+            json={"nombre": "Audio Pro"},
+            headers={"X-Admin-Token": ADMIN_TOKEN},
+        )
+        assert res_rename.status_code == 200
+        assert res_rename.json()["nombre"] == "Audio Pro"
+
         # DELETE /api/categorias/{id}
         assert client.delete(f"/api/categorias/{cat_id}").status_code == 401
 
@@ -153,7 +163,8 @@ class TestProteccionAdminToken:
             f"/api/categorias/{cat_id}",
             headers={"X-Admin-Token": ADMIN_TOKEN},
         )
-        assert res_del.status_code == 204
+        assert res_del.status_code == 200
+        assert res_del.json()["productos_desvinculados"] == 0
 
     def test_metricas_requiere_token(self, client):
         assert client.get("/api/metricas").status_code == 401
@@ -549,3 +560,272 @@ class TestEliminarOrdenStock:
         assert orden_bd is not None
         assert orden_bd.estado == "pagado"
         assert db_session.get(Producto, prod_id).stock == 4
+
+
+# ---------------------------------------------------------------------------
+# 7. Gestión de categorías: CO-08 (renombrar), CO-09 (eliminar) y RN-16
+# ---------------------------------------------------------------------------
+class TestCategoriasRenombrarYEliminar:
+    def test_crear_categoria_unicidad_case_insensitive_y_reserva_general(self, client):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+
+        res_ok = client.post("/api/categorias", json={"nombre": "  Audio  "}, headers=headers)
+        assert res_ok.status_code == 201
+        assert res_ok.json()["nombre"] == "Audio"
+
+        # Duplicado ignorando mayúsculas/minúsculas y espacios
+        assert client.post("/api/categorias", json={"nombre": "audio"}, headers=headers).status_code == 409
+        assert client.post("/api/categorias", json={"nombre": "  AUDIO "}, headers=headers).status_code == 409
+
+        # Nombre reservado "General" y nombre vacío
+        assert client.post("/api/categorias", json={"nombre": "General"}, headers=headers).status_code == 400
+        assert client.post("/api/categorias", json={"nombre": "  general "}, headers=headers).status_code == 400
+        assert client.post("/api/categorias", json={"nombre": "   "}, headers=headers).status_code == 400
+
+    def test_renombrar_categoria_preserva_orden_productos_y_valida_unicidad(self, client, db_session):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat_cables = Categoria(nombre="Cables", orden=3)
+        cat_audio = Categoria(nombre="Audio", orden=4)
+        db_session.add_all([cat_cables, cat_audio])
+        db_session.flush()
+
+        prod = Producto(
+            nombre="Cable USB-C 2m",
+            precio=Decimal("8500.00"),
+            stock=12,
+            activo=True,
+            categoria_id=cat_cables.id,
+        )
+        db_session.add(prod)
+        db_session.commit()
+        cables_id, audio_id, prod_id = cat_cables.id, cat_audio.id, prod.id
+
+        # Renombrar normalmente
+        res = client.put(
+            f"/api/categorias/{cables_id}",
+            json={"nombre": "  Cables y Adaptadores  "},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["nombre"] == "Cables y Adaptadores"
+        assert body["orden"] == 3
+
+        # Cambiar solo capitalización sobre la misma categoría está permitido
+        res_case = client.put(
+            f"/api/categorias/{cables_id}",
+            json={"nombre": "cables y adaptadores"},
+            headers=headers,
+        )
+        assert res_case.status_code == 200
+        assert res_case.json()["nombre"] == "cables y adaptadores"
+
+        # Conflicto case-insensitive con otra categoría -> 409
+        res_dup = client.put(
+            f"/api/categorias/{audio_id}",
+            json={"nombre": " CABLES Y ADAPTADORES "},
+            headers=headers,
+        )
+        assert res_dup.status_code == 409
+
+        # Nombre reservado "General" y categoría inexistente
+        assert client.put(f"/api/categorias/{audio_id}", json={"nombre": "General"}, headers=headers).status_code == 400
+        assert client.put("/api/categorias/999999", json={"nombre": "Nueva"}, headers=headers).status_code == 404
+
+        db_session.expire_all()
+        prod_bd = db_session.get(Producto, prod_id)
+        assert prod_bd.categoria_id == cables_id
+        assert prod_bd.categoria == "cables y adaptadores"
+        assert db_session.get(Categoria, audio_id).nombre == "Audio"
+
+    def test_eliminar_categoria_desvincula_productos_activos_e_inactivos_a_general(self, client, db_session):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat_borrar = Categoria(nombre="Periféricos", orden=1)
+        cat_conservar = Categoria(nombre="Audio", orden=2)
+        db_session.add_all([cat_borrar, cat_conservar])
+        db_session.flush()
+
+        p_activo_1 = Producto(
+            nombre="Teclado Mecánico",
+            precio=Decimal("75000.00"),
+            stock=6,
+            activo=True,
+            categoria_id=cat_borrar.id,
+        )
+        p_activo_2 = Producto(
+            nombre="Mouse Inalámbrico",
+            precio=Decimal("32000.00"),
+            stock=0,
+            activo=True,
+            categoria_id=cat_borrar.id,
+        )
+        p_inactivo = Producto(
+            nombre="Webcam Discontinuada",
+            precio=Decimal("40000.00"),
+            stock=2,
+            activo=False,
+            categoria_id=cat_borrar.id,
+        )
+        p_otra_cat = Producto(
+            nombre="Parlante BT",
+            precio=Decimal("55000.00"),
+            stock=8,
+            activo=True,
+            categoria_id=cat_conservar.id,
+        )
+        db_session.add_all([p_activo_1, p_activo_2, p_inactivo, p_otra_cat])
+        db_session.commit()
+        borrar_id, conservar_id = cat_borrar.id, cat_conservar.id
+        ids_desvincular = [p_activo_1.id, p_activo_2.id, p_inactivo.id]
+        otra_id = p_otra_cat.id
+
+        res = client.delete(f"/api/categorias/{borrar_id}", headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["id"] == borrar_id
+        assert body["nombre"] == "Periféricos"
+        assert body["orden"] == 1
+        assert body["productos_desvinculados"] == 3
+        assert body["productos_desvinculados_ids"] == sorted(ids_desvincular)
+
+        assert client.delete("/api/categorias/999999", headers=headers).status_code == 404
+
+        db_session.expire_all()
+        assert db_session.get(Categoria, borrar_id) is None
+        for pid in ids_desvincular:
+            p = db_session.get(Producto, pid)
+            assert p is not None
+            assert p.categoria_id is None
+            assert p.categoria == "General"
+
+        # Verifica integridad de stock, precio y estado activo
+        assert db_session.get(Producto, ids_desvincular[0]).stock == 6
+        assert db_session.get(Producto, ids_desvincular[1]).stock == 0
+        assert db_session.get(Producto, ids_desvincular[2]).activo is False
+
+        # Producto de otra categoría permanece intacto
+        p_other = db_session.get(Producto, otra_id)
+        assert p_other.categoria_id == conservar_id
+        assert p_other.categoria == "Audio"
+
+    def test_restaurar_categoria_requiere_token_y_valida_rn16(self, client, db_session):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        db_session.add(Categoria(nombre="Audio", orden=1))
+        db_session.commit()
+
+        # Sin token -> 401
+        assert (
+            client.post(
+                "/api/categorias/restaurar",
+                json={"nombre": "Cables", "orden": 2, "producto_ids": []},
+            ).status_code
+            == 401
+        )
+        # Nombre duplicado case-insensitive -> 409
+        assert (
+            client.post(
+                "/api/categorias/restaurar",
+                json={"nombre": "  AUDIO ", "orden": 2, "producto_ids": []},
+                headers=headers,
+            ).status_code
+            == 409
+        )
+        # Nombre reservado "General" y vacío -> 400
+        assert (
+            client.post(
+                "/api/categorias/restaurar",
+                json={"nombre": "General", "orden": 2, "producto_ids": []},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/categorias/restaurar",
+                json={"nombre": "   ", "orden": 2, "producto_ids": []},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+
+    def test_restaurar_categoria_reasocia_solo_null_omite_reasignados_y_permite_encadenar(
+        self, client, db_session
+    ):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat_borrar = Categoria(nombre="Periféricos", orden=5)
+        cat_audio = Categoria(nombre="Audio", orden=2)
+        db_session.add_all([cat_borrar, cat_audio])
+        db_session.flush()
+
+        p1 = Producto(
+            nombre="Teclado Mecánico",
+            precio=Decimal("75000.00"),
+            stock=6,
+            activo=True,
+            categoria_id=cat_borrar.id,
+        )
+        p2_reasignado = Producto(
+            nombre="Auriculares Gamer",
+            precio=Decimal("50000.00"),
+            stock=4,
+            activo=True,
+            categoria_id=cat_borrar.id,
+        )
+        p3_inactivo = Producto(
+            nombre="Mouse Viejo",
+            precio=Decimal("15000.00"),
+            stock=1,
+            activo=False,
+            categoria_id=cat_borrar.id,
+        )
+        db_session.add_all([p1, p2_reasignado, p3_inactivo])
+        db_session.commit()
+        borrar_id, audio_id = cat_borrar.id, cat_audio.id
+        p1_id, p2_id, p3_id = p1.id, p2_reasignado.id, p3_inactivo.id
+
+        # 1. Eliminar categoría y capturar snapshot de compensación
+        res_del = client.delete(f"/api/categorias/{borrar_id}", headers=headers)
+        assert res_del.status_code == 200
+        snap = res_del.json()
+        assert snap["orden"] == 5
+        assert snap["productos_desvinculados_ids"] == sorted([p1_id, p2_id, p3_id])
+
+        # 2. Simular que p2 fue reasignado manualmente a "Audio" antes del Ctrl+Z
+        db_session.expire_all()
+        p2_bd = db_session.get(Producto, p2_id)
+        p2_bd.categoria_id = audio_id
+        db_session.commit()
+
+        # 3. Restaurar categoría (incluyendo un ID inexistente 999999 para verificar omisión)
+        res_restore = client.post(
+            "/api/categorias/restaurar",
+            json={
+                "nombre": snap["nombre"],
+                "orden": snap["orden"],
+                "producto_ids": snap["productos_desvinculados_ids"] + [999999],
+            },
+            headers=headers,
+        )
+        assert res_restore.status_code == 201
+        body = res_restore.json()
+        nuevo_id = body["categoria"]["id"]
+        assert body["categoria"]["nombre"] == "Periféricos"
+        assert body["categoria"]["orden"] == 5
+        assert body["productos_restaurados"] == 2
+        assert body["productos_omitidos"] == 2
+
+        db_session.expire_all()
+        assert db_session.get(Producto, p1_id).categoria_id == nuevo_id
+        assert db_session.get(Producto, p3_id).categoria_id == nuevo_id
+        assert db_session.get(Producto, p3_id).activo is False
+        # Reasociación no destructiva: p2 conserva "Audio"
+        assert db_session.get(Producto, p2_id).categoria_id == audio_id
+
+        # 4. Encadenar undo de renombrado sobre el nuevo ID restaurado
+        res_ren = client.put(
+            f"/api/categorias/{nuevo_id}",
+            json={"nombre": "Accesorios PC"},
+            headers=headers,
+        )
+        assert res_ren.status_code == 200
+        assert res_ren.json()["nombre"] == "Accesorios PC"

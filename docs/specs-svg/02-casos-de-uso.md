@@ -165,8 +165,13 @@
   2. El sistema marca el producto como no vigente sin destruir su registro físico, ocultándolo de la tienda pública y preservando la integridad histórica de las órdenes pasadas.
 
 - **Subflujo E — Gestión de categorías:**
-  1. El Administrador crea una nueva categoría con nombre único (asignándole la siguiente posición de visualización), reordena las categorías existentes o elimina una categoría que no agrupe productos.
-  2. El sistema persiste el cambio en la estructura de categorías.
+  1. **Alta de categoría:** El Administrador proporciona un nombre no vacío; el sistema verifica que no exista otra categoría con el mismo nombre (sin distinguir mayúsculas ni minúsculas) y la registra asignándole la siguiente posición de visualización.
+  2. **Renombrar categoría:** El Administrador selecciona una categoría existente e indica el nuevo nombre; el sistema elimina espacios sobrantes en los extremos, valida que no sea vacío ni duplique el nombre de otra categoría (sin distinguir mayúsculas ni minúsculas) y actualiza el nombre conservando el orden y los productos asociados.
+  3. **Reordenar categorías:** El Administrador define el nuevo orden relativo y el sistema persiste la secuencia actualizada.
+  4. **Eliminar categoría:** El Administrador selecciona una categoría existente para eliminarla; el sistema desvincula atómicamente todos los productos asociados (tanto vigentes como dados de baja lógica) para que pasen a la categoría por defecto `"General"`, elimina la categoría y entrega los datos mínimos de compensación (nombre, posición de orden y productos desvinculados) para permitir deshacer la operación en la sesión activa.
+  5. **Deshacer último cambio de categoría (`Ctrl+Z` / acción Deshacer):** Durante la sesión administrativa activa, el Administrador puede revertir en orden inverso (LIFO) el último renombrado o eliminación de categoría ejecutado:
+     - Si la última acción fue un **renombrado**, el sistema restaura el nombre anterior de la categoría.
+     - Si la última acción fue una **eliminación**, el sistema recrea la categoría con su nombre y posición de orden previos y reasocia únicamente los productos que aún permanezcan sin categoría (`"General"`), sin sobreescribir productos que hayan sido reasignados manualmente a otra categoría mientras tanto.
 
 - **Subflujo F — Importación masiva desde planilla `.xlsx`:**
   1. El Administrador suministra un archivo de hoja de cálculo en formato `.xlsx`.
@@ -178,7 +183,9 @@
 - **A1/B1. Imagen con formato no admitido:** El sistema ignora únicamente los archivos cuya extensión no corresponda a los formatos gráficos permitidos, registra una advertencia y completa el resto de la operación.
 - **B2/C1/D1. Producto inexistente:** El sistema rechaza la operación informando que el producto no existe.
 - **C2. Existencias negativas:** El sistema rechaza el ajuste por violar la regla de inventario no negativo.
-- **E1. Categoría duplicada o con productos asociados al eliminar:** El sistema rechaza la creación duplicada o la eliminación de una categoría que aún contenga productos.
+- **E1. Categoría inexistente al renombrar o eliminar:** El sistema rechaza la operación informando que la categoría solicitada no existe.
+- **E2. Nombre de categoría vacío o duplicado (sin distinguir mayúsculas ni minúsculas) al crear, renombrar o restaurar:** El sistema rechaza la operación sin modificar la estructura de categorías.
+- **E3. Conflicto parcial o imposibilidad al deshacer:** Si al restaurar una categoría eliminada su nombre ya fue tomado por otra categoría, el sistema rechaza la restauración; si algunos productos originales ya fueron reasignados a otra categoría, el sistema restaura los restantes e informa cuántos productos se reasociaron y cuántos se omitieron.
 - **F1. Archivo inválido, vacío o sin columnas obligatorias:** El sistema rechaza toda la importación sin modificar la base de datos.
 - **F2. Fila individual con datos inválidos (nombre vacío, precio o stock negativo/no numérico):** El sistema revierte únicamente esa fila, registra el error en el reporte y continúa con las filas restantes.
 

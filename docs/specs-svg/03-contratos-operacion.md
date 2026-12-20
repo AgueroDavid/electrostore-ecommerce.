@@ -297,3 +297,99 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 ### Garantías ACID y Concurrencia
 - Toda la operación se ejecuta dentro de una **única transacción atómica** con bloqueo pesimista `SELECT ... FOR UPDATE` sobre `Orden` (cargando sus `items`) y, únicamente cuando `o.estadoComercial == "pendiente"`, bloqueo `FOR UPDATE` en orden ascendente por `Producto.id` mediante `_restaurar_stock_items` antes de invocar `db.delete(orden)`.
 - Si un webhook (`CO-02`) o el cron de expiración (`CO-03`) compite concurrentemente sobre la misma orden, el bloqueo `FOR UPDATE` serializa las operaciones: si la orden pasó a `"pagado"`, la eliminación se rechaza (`400`) preservando orden e inventario; si pasó a `"cancelado"`, la eliminación procede sin volver a sumar stock.
+
+---
+
+## CO-08: `renombrarCategoria`
+
+- **Operación:** `renombrarCategoria(categoriaId, nuevoNombre)`
+- **Referencias cruzadas:** `CU-04` (Gestionar Catálogo e Importación Masiva — Subflujo E)
+- **Implementación de referencia:** `PUT /api/categorias/{categoria_id}` (`renombrar_categoria`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. Existe una `Categoria` `cat` con identificador `categoriaId`.
+3. El nombre normalizado (`nuevoNombreNormalizado = trim(nuevoNombre)`) no es vacío (`longitud >= 1`) ni coincide con el nombre reservado `"General"` (sin distinguir mayúsculas ni minúsculas).
+4. No existe ninguna otra instancia `otra` de `Categoria` (`otra.id != cat.id`) cuyo nombre normalizado coincida sin distinguir mayúsculas ni minúsculas (`lower(trim(otra.nombre)) == lower(nuevoNombreNormalizado)`). Renombrar `cat` modificando únicamente su capitalización (por ejemplo, `"cables"` a `"Cables"`) está permitido.
+
+### Postcondiciones
+
+#### Creación de instancias
+- No se creó ninguna instancia.
+
+#### Modificación de atributos
+- Se actualizó `cat.nombre = nuevoNombreNormalizado`.
+- Se preservó inalterado `cat.orden`.
+
+#### Formación / Ruptura de asociaciones
+- No se formó ni se rompió ninguna asociación (todos los `Producto` asociados a `cat` conservaron su vínculo y pasaron a reflejar el nuevo nombre de categoría).
+
+### Garantías ACID y Concurrencia
+- La operación se ejecuta dentro de una **única transacción atómica** con bloqueo pesimista `SELECT ... FOR UPDATE` sobre la fila de `Categoria` objetivo antes de validar unicidad *case-insensitive* y persistir el cambio.
+- En caso de condición de carrera con otra creación o renombrado simultáneo hacia el mismo nombre normalizado, la restricción de unicidad en base de datos provoca `ROLLBACK` íntegro y respuesta de conflicto (`409`), preservando el nombre anterior.
+
+---
+
+## CO-09: `eliminarCategoria`
+
+- **Operación:** `eliminarCategoria(categoriaId)`
+- **Referencias cruzadas:** `CU-04` (Gestionar Catálogo e Importación Masiva — Subflujo E)
+- **Implementación de referencia:** `DELETE /api/categorias/{categoria_id}` (`eliminar_categoria`, devolviendo snapshot de compensación: `id`, `nombre`, `orden`, `productos_desvinculados` y `productos_desvinculados_ids`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. Existe una `Categoria` `cat` con identificador `categoriaId`.
+
+### Postcondiciones
+
+#### Creación de instancias
+- No se creó ninguna instancia persistente.
+- Se generó y devolvió el snapshot de compensación en memoria de respuesta conteniendo `id`, `nombre`, `orden`, `productos_desvinculados` y la lista ordenada `productos_desvinculados_ids` con los identificadores de todos los productos desvinculados (habilitando una eventual compensación vía `CO-10`).
+
+#### Modificación de atributos
+- No se modificaron el `stock`, el `precio` ni el estado de vigencia (`activo`) de ningún `Producto`.
+- A nivel de persistencia, todos los `Producto` asociados a `cat` (tanto activos como inactivos por borrado lógico) quedaron desvinculados (`categoria_id = NULL`), pasando a resolverse automáticamente bajo la categoría por defecto `"General"`.
+
+#### Destrucción de instancias
+- Se destruyó la instancia `cat` de `Categoria`.
+
+#### Formación / Ruptura de asociaciones
+- Para todo `Producto` `prod` (activo o inactivo) previamente agrupado por `cat`, se rompió la asociación `cat` `--` `prod` (`Categoria` agrupa `Producto`), conservándose intactas las instancias de `Producto`, `ImagenProducto` e `ItemOrden`.
+
+### Garantías ACID y Concurrencia
+- La desvinculación masiva de productos asociados (`UPDATE productos SET categoria_id = NULL WHERE categoria_id = :categoria_id`) y la eliminación física de la categoría (`DELETE FROM categorias WHERE id = :categoria_id`) se ejecutan dentro de una **única transacción atómica** bajo bloqueo `SELECT ... FOR UPDATE` sobre la fila de `Categoria`.
+- El bloqueo serializa la eliminación frente a operaciones concurrentes de renombrado (`CO-08`) o asignación de categoría en productos; ante cualquier error técnico se aplica `ROLLBACK` íntegro preservando la categoría y sus vínculos.
+
+---
+
+## CO-10: `restaurarCategoria`
+
+- **Operación:** `restaurarCategoria(nombre, orden, productoIds)`
+- **Referencias cruzadas:** `CU-04` (Gestionar Catálogo e Importación Masiva — Subflujo E, acción Deshacer)
+- **Implementación de referencia:** `POST /api/categorias/restaurar` (`restaurar_categoria`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. El nombre normalizado (`nombreNormalizado = trim(nombre)`) cumple `RN-16`: no es vacío (`longitud >= 1`) y es distinto del nombre reservado `"General"` (sin distinguir mayúsculas ni minúsculas).
+3. No existe actualmente ninguna `Categoria` `otra` tal que `lower(trim(otra.nombre)) == lower(nombreNormalizado)` (en caso contrario se rechaza con conflicto `409`).
+4. `orden` es un entero no negativo (si se omite, se asigna la siguiente posición disponible) y `productoIds` es una lista de identificadores enteros (posiblemente vacía).
+
+### Postcondiciones
+
+#### Creación de instancias
+- Se creó una nueva instancia `cat` de `Categoria` con `cat.nombre = nombreNormalizado` y `cat.orden = orden`.
+
+#### Modificación de atributos
+- No se modificaron el `stock`, el `precio` ni el estado de vigencia (`activo`) de ningún `Producto`.
+- Para cada `Producto` `prod` cuyo identificador figura en `productoIds` (sin duplicados) y cuya categoría actual sigue siendo `NULL` (`"General"`), se estableció `prod.categoria_id = cat.id` (reasociación no destructiva).
+- Todo `Producto` en `productoIds` que haya sido eliminado físicamente o ya reasignado manualmente a otra categoría (`prod.categoria_id IS NOT NULL`) se omitió sin sobrescribir su categoría actual.
+- Se devolvió la categoría restaurada junto con los contadores `productos_restaurados` y `productos_omitidos`.
+
+#### Formación / Ruptura de asociaciones
+- Se formó la asociación `cat` `--` `prod` (`Categoria` agrupa `Producto`) únicamente para los `Producto` de `productoIds` que permanecían sin categoría (`categoria_id IS NULL`).
+
+### Garantías ACID y Concurrencia
+- Toda la recreación de la categoría y la reasociación selectiva de productos se ejecutan dentro de una **única transacción atómica**:
+  1. Se valida unicidad *case-insensitive* (`LOWER(TRIM(nombre))`) y se inserta `cat` (ejecutando `flush()` para obtener `cat.id`; ante colisión concurrente `IntegrityError`, se aplica `ROLLBACK` y se responde `409`).
+  2. Si `productoIds` no está vacío, se bloquean los productos candidatos mediante `SELECT ... FROM productos WHERE id IN (:ids) ORDER BY id ASC FOR UPDATE` (orden ascendente determinista para prevenir *deadlocks*), actualizando exclusivamente aquellos donde `categoria_id IS NULL`.
+  3. Se confirma la transacción (`COMMIT`) devolviendo `cat`, `productos_restaurados` y `productos_omitidos`. Ante cualquier fallo se realiza `ROLLBACK` íntegro sin dejar categorías huérfanas ni reasociaciones parciales.

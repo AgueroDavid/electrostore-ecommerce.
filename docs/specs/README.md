@@ -1,6 +1,6 @@
 # Especificaciones Técnicas SDD — ElectroStore
 
-Documentación de análisis, arquitectura y diseño del sistema **ElectroStore** elaborada bajo **Spec-Driven Development (SDD)** y el Proceso Unificado de **Craig Larman** (*Applying UML and Patterns*), sincronizada con el estado actual del repositorio y su suite de pruebas automatizadas (`24 passed` en `pytest`).
+Documentación de análisis, arquitectura y diseño del sistema **ElectroStore** elaborada bajo **Spec-Driven Development (SDD)** y el Proceso Unificado de **Craig Larman** (*Applying UML and Patterns*), sincronizada con el estado actual del repositorio y su suite de pruebas automatizadas (`29 passed` en `pytest`).
 
 ## Índice de Especificaciones
 
