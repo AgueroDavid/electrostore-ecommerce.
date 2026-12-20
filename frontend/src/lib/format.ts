@@ -20,6 +20,7 @@ const ESTADO_STYLES: Record<string, string> = {
   entregado: 'bg-slate-100 text-slate-700',
   cancelado: 'bg-red-100 text-red-700',
   rejected: 'bg-red-100 text-red-700',
+  reembolsado: 'bg-rose-100 text-rose-700',
 };
 
 export const getEstadoBadgeClass = (estado: string) =>
@@ -29,6 +30,7 @@ const ESTADO_LABELS: Record<string, string> = {
   pagado: 'Pagado',
   pendiente: 'Pendiente',
   cancelado: 'Cancelado',
+  reembolsado: 'Reembolsado',
   enviado: 'Enviado',
   entregado: 'Entregado',
   approved: 'Pagado',

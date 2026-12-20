@@ -11,21 +11,36 @@ type EstadoPago = 'verificando' | 'aprobado' | 'pendiente' | 'cancelado' | 'erro
 const ESTADOS_PAGADOS = new Set(['pagado', 'enviado', 'entregado']);
 const ESTADOS_CANCELADOS = new Set(['cancelado', 'reembolsado']);
 
-function getAdminToken(): string {
-  return (
-    process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
-    (typeof window !== 'undefined' ? localStorage.getItem('X_ADMIN_TOKEN') : '') ||
-    ''
-  );
-}
-
 function PagoExitosoContent() {
   const searchParams = useSearchParams();
   const ordenId = searchParams.get('orden') ?? searchParams.get('external_reference');
+  const tokenParam = searchParams.get('token');
   const { clearCart } = useCart();
   const [estadoPago, setEstadoPago] = useState<EstadoPago>(() => (
     ordenId && /^\d+$/.test(ordenId) ? 'verificando' : 'error'
   ));
+  const [comprobanteToken, setComprobanteToken] = useState<string>(tokenParam ?? '');
+  const [descargandoPdf, setDescargandoPdf] = useState(false);
+  const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ordenId || !/^\d+$/.test(ordenId)) return;
+    if (tokenParam) {
+      setComprobanteToken(tokenParam);
+      try {
+        sessionStorage.setItem(`comprobante_token_${ordenId}`, tokenParam);
+      } catch {
+        // Ignorar errores de sessionStorage
+      }
+      return;
+    }
+    try {
+      const guardado = sessionStorage.getItem(`comprobante_token_${ordenId}`);
+      if (guardado) setComprobanteToken(guardado);
+    } catch {
+      // Ignorar errores de sessionStorage
+    }
+  }, [ordenId, tokenParam]);
 
   useEffect(() => {
     if (!ordenId || !/^\d+$/.test(ordenId)) {
@@ -67,11 +82,36 @@ function PagoExitosoContent() {
     };
   }, [ordenId, clearCart]);
 
-  const abrirComprobante = () => {
-    if (!ordenId) return;
-    const token = getAdminToken();
-    const url = `${API_URL}/api/ordenes/${ordenId}/factura?x_admin_token=${encodeURIComponent(token)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+  const descargarComprobante = async () => {
+    if (!ordenId || !comprobanteToken || descargandoPdf) return;
+    setDescargandoPdf(true);
+    setErrorDescarga(null);
+    try {
+      const url = `${API_URL}/api/ordenes/${ordenId}/comprobante.pdf?token=${encodeURIComponent(comprobanteToken)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        const detalle = typeof errorData?.detail === 'string'
+          ? errorData.detail
+          : 'No se pudo descargar el comprobante PDF.';
+        throw new Error(detalle);
+      }
+      const blob = await res.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `comprobante_orden_${ordenId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      setErrorDescarga(
+        err instanceof Error ? err.message : 'No se pudo descargar el comprobante PDF.'
+      );
+    } finally {
+      setDescargandoPdf(false);
+    }
   };
 
   if (estadoPago === 'verificando') {
@@ -134,9 +174,12 @@ function PagoExitosoContent() {
       </div>
 
       <h2 className="text-3xl font-extrabold text-gray-800 mb-4">¡Compra completada con éxito!</h2>
-      <p className="text-gray-600 mb-8 text-lg">
+      <p className="text-gray-600 mb-3 text-lg">
         Tu pago fue confirmado.
         {ordenId && <span> Tu número de comprobante es el <strong>#{ordenId}</strong>.</span>}
+      </p>
+      <p className="text-sm text-gray-500 mb-8">
+        También enviamos una copia de tu comprobante en formato PDF a tu correo electrónico.
       </p>
 
       <div className="flex flex-col sm:flex-row gap-4 justify-center">
@@ -147,21 +190,21 @@ function PagoExitosoContent() {
           Volver al Catálogo
         </Link>
 
-        {ordenId && (
-          <a
-            href="#"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              e.preventDefault();
-              abrirComprobante();
-            }}
-            className="bg-white text-green-700 border-2 border-green-600 px-6 py-3 rounded-lg font-bold hover:bg-green-50 transition-colors flex items-center justify-center gap-2 shadow-sm"
+        {ordenId && comprobanteToken && (
+          <button
+            type="button"
+            disabled={descargandoPdf}
+            onClick={descargarComprobante}
+            className="bg-white text-green-700 border-2 border-green-600 px-6 py-3 rounded-lg font-bold hover:bg-green-50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 shadow-sm"
           >
-            Descargar Comprobante
-          </a>
+            {descargandoPdf ? 'Generando PDF...' : 'Descargar comprobante (PDF)'}
+          </button>
         )}
       </div>
+
+      {errorDescarga && (
+        <p className="mt-4 text-sm text-red-600 font-medium">{errorDescarga}</p>
+      )}
     </div>
   );
 }

@@ -6,21 +6,50 @@ import type { Categoria } from '@/types';
 
 interface CategoriasContextType {
   categorias: Categoria[];
+  hayProductosGeneral: boolean;
   refrescarCategorias: () => Promise<void>;
 }
 
 const CategoriasContext = createContext<CategoriasContextType | undefined>(undefined);
 
+async function fetchCategoriasYGeneral(): Promise<{
+  categorias: Categoria[] | null;
+  hayProductosGeneral: boolean | null;
+}> {
+  const [resCats, resGeneral] = await Promise.all([
+    fetch(`${API_URL}/api/categorias`),
+    fetch(`${API_URL}/api/productos?categoria=general`).catch(() => null),
+  ]);
+
+  let categorias: Categoria[] | null = null;
+  if (resCats.ok) {
+    const data = await resCats.json();
+    if (Array.isArray(data)) {
+      categorias = data;
+    }
+  }
+
+  let hayProductosGeneral: boolean | null = null;
+  if (resGeneral && resGeneral.ok) {
+    const dataGeneral = await resGeneral.json();
+    hayProductosGeneral = Array.isArray(dataGeneral) && dataGeneral.length > 0;
+  }
+
+  return { categorias, hayProductosGeneral };
+}
+
 export function CategoriasProvider({ children }: { children: ReactNode }) {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const [hayProductosGeneral, setHayProductosGeneral] = useState(false);
 
   const refrescarCategorias = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/categorias`);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        setCategorias(data);
+      const resultado = await fetchCategoriasYGeneral();
+      if (resultado.categorias !== null) {
+        setCategorias(resultado.categorias);
+      }
+      if (resultado.hayProductosGeneral !== null) {
+        setHayProductosGeneral(resultado.hayProductosGeneral);
       }
     } catch (error) {
       console.error('Error cargando categorías:', error);
@@ -28,11 +57,27 @@ export function CategoriasProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refrescarCategorias();
-  }, [refrescarCategorias]);
+    let cancelado = false;
+    fetchCategoriasYGeneral()
+      .then((resultado) => {
+        if (cancelado) return;
+        if (resultado.categorias !== null) {
+          setCategorias(resultado.categorias);
+        }
+        if (resultado.hayProductosGeneral !== null) {
+          setHayProductosGeneral(resultado.hayProductosGeneral);
+        }
+      })
+      .catch((error) => {
+        console.error('Error cargando categorías:', error);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, []);
 
   return (
-    <CategoriasContext.Provider value={{ categorias, refrescarCategorias }}>
+    <CategoriasContext.Provider value={{ categorias, hayProductosGeneral, refrescarCategorias }}>
       {children}
     </CategoriasContext.Provider>
   );

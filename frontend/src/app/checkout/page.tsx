@@ -297,6 +297,14 @@ export default function CheckoutPage() {
         throw new Error('Mercado Pago no devolvió un enlace de pago válido');
       }
 
+      if (data?.id && typeof data?.comprobante_token === 'string' && data.comprobante_token) {
+        try {
+          sessionStorage.setItem(`comprobante_token_${data.id}`, data.comprobante_token);
+        } catch {
+          // Ignorar errores de almacenamiento en navegadores con restricciones
+        }
+      }
+
       window.location.href = data.init_point;
     } catch (error) {
       console.error('Error al crear la orden:', error);

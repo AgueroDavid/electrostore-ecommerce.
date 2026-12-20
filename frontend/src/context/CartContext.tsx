@@ -2,9 +2,12 @@
 import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 
 export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
+export interface AddToCartOptions {
+  openCart?: boolean;
+}
 interface CartContextType {
   cart: Producto[];
-  addToCart: (p: Producto) => void;
+  addToCart: (p: Producto, cantidad?: number, options?: AddToCartOptions) => void;
   decreaseQuantity: (id: number) => void;
   removeFromCart: (id: number) => void;
   clearCart: () => void;
@@ -18,20 +21,32 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<Producto[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  const addToCart = useCallback((producto: Producto) => {
-    setCart((prev) => {
-      const existe = prev.find(p => p.id === producto.id);
-      const stock = producto.stock ?? 10;
-      if (existe) {
-        const nuevaCantidad = (existe.cantidad || 1) + 1;
-        if (nuevaCantidad > stock) return prev;
-        return prev.map(p => p.id === producto.id ? { ...p, cantidad: nuevaCantidad } : p);
+  const addToCart = useCallback(
+    (producto: Producto, cantidad = 1, options?: AddToCartOptions) => {
+      const unidades = Math.max(1, Math.floor(cantidad));
+      const abrirCarrito = options?.openCart ?? true;
+
+      setCart((prev) => {
+        const existe = prev.find((p) => p.id === producto.id);
+        const stock = producto.stock ?? 10;
+        if (stock <= 0) return prev;
+        if (existe) {
+          const actual = existe.cantidad || 1;
+          const nuevaCantidad = Math.min(stock, actual + unidades);
+          if (nuevaCantidad === actual) return prev;
+          return prev.map((p) =>
+            p.id === producto.id ? { ...p, stock, cantidad: nuevaCantidad } : p
+          );
+        }
+        return [...prev, { ...producto, stock, cantidad: Math.min(stock, unidades) }];
+      });
+
+      if (abrirCarrito) {
+        setIsCartOpen(true);
       }
-      if (stock === 0) return prev;
-      return [...prev, { ...producto, cantidad: 1 }];
-    });
-    setIsCartOpen(true);
-  }, []);
+    },
+    []
+  );
 
   const decreaseQuantity = useCallback((id: number) => {
     setCart((prev) => {

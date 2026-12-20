@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef, type MutableRefObject } from 'react';
 import Link from 'next/link';
 import {
   DndContext,
@@ -21,6 +21,13 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { toast } from 'sonner';
 import Modal from '@/components/Modal';
+import {
+  AdminUndoProvider,
+  useAdminUndo,
+  useAdminUndoShortcut,
+  type AdminUndoSection,
+  type AfterUndoPayload,
+} from '@/context/AdminUndoContext';
 import { useCategorias } from '@/context/CategoriasContext';
 import { API_URL } from '@/lib/config';
 import {
@@ -54,26 +61,30 @@ type TopProducto = {
   vendidos: number;
 };
 
-type CategoriaUndoEntry =
-  | {
-      tipo: 'renombrar';
-      categoriaId: number;
-      nombreAnterior: string;
-      nombreNuevo: string;
-    }
-  | {
-      tipo: 'eliminar';
-      categoriaIdOriginal: number;
-      nombre: string;
-      orden: number;
-      productoIds: number[];
-    };
+function UndoSectionButton({ section }: { section: AdminUndoSection }) {
+  const { isUndoing, canUndo, getStackCount, getLastActionDescription, undo } = useAdminUndo();
+  const count = getStackCount(section);
+  const lastDesc = getLastActionDescription(section);
 
-function esElementoEditable(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  return el.isContentEditable || Boolean(el.closest('[contenteditable="true"]'));
+  return (
+    <button
+      type="button"
+      disabled={!canUndo(section) || isUndoing}
+      onClick={() => void undo(section)}
+      title={lastDesc ? `${lastDesc} (Ctrl+Z)` : 'No hay cambios para deshacer en esta sección'}
+      className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+    >
+      <span>↩ {isUndoing ? 'Deshaciendo...' : 'Deshacer'}</span>
+      <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-300 rounded">
+        Ctrl+Z
+      </kbd>
+      {count > 0 && (
+        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-600 text-white rounded-full">
+          {count}
+        </span>
+      )}
+    </button>
+  );
 }
 
 const normalizar = (texto: string) =>
@@ -92,6 +103,7 @@ function getAdminToken(): string {
 }
 
 const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
+const ESTADOS_COMPROBANTE = ['pagado', 'enviado', 'entregado', 'reembolsado'];
 const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
 
 function construirMensajeError(res: Response, errorData: { detail?: unknown } | null): string {
@@ -163,6 +175,7 @@ function parsearDireccion(dirRaw: string | null | undefined): DireccionParseada 
 
 interface SortableCategoriaItemProps {
   categoria: Categoria;
+  posicion: number;
   cantidadProductos: number;
   estaEditando: boolean;
   nombreEditado: string;
@@ -176,6 +189,7 @@ interface SortableCategoriaItemProps {
 
 function SortableCategoriaItem({
   categoria,
+  posicion,
   cantidadProductos,
   estaEditando,
   nombreEditado,
@@ -199,7 +213,7 @@ function SortableCategoriaItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white border border-slate-200 rounded-xl shadow-sm hover:border-blue-300 transition-colors"
+      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 px-3 bg-white border border-slate-200 rounded-xl shadow-sm hover:border-blue-300 transition-colors"
     >
       <div className="flex items-center gap-3 flex-1 min-w-0">
         <button
@@ -230,14 +244,14 @@ function SortableCategoriaItem({
               autoFocus
               disabled={guardandoEdicion}
               aria-label={`Nuevo nombre para ${categoria.nombre}`}
-              className="flex-1 px-3 py-1.5 border border-blue-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="flex-1 h-9 px-3 border border-blue-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
         ) : (
           <div className="min-w-0">
             <span className="font-medium text-slate-800 block truncate">{categoria.nombre}</span>
             <span className="text-xs text-slate-400">
-              Orden #{categoria.orden} · {cantidadProductos} producto{cantidadProductos === 1 ? '' : 's'}
+              Orden #{posicion} · {cantidadProductos} producto{cantidadProductos === 1 ? '' : 's'}
             </span>
           </div>
         )}
@@ -287,7 +301,25 @@ function SortableCategoriaItem({
 }
 
 export default function AdminPanel() {
+  const afterUndoHandlerRef = useRef<(payload: AfterUndoPayload) => Promise<void>>(async () => {});
+  const handleAfterUndo = useCallback(async (payload: AfterUndoPayload) => {
+    await afterUndoHandlerRef.current(payload);
+  }, []);
+
+  return (
+    <AdminUndoProvider getAdminToken={getAdminToken} onAfterUndo={handleAfterUndo}>
+      <AdminPanelContent afterUndoHandlerRef={afterUndoHandlerRef} />
+    </AdminUndoProvider>
+  );
+}
+
+function AdminPanelContent({
+  afterUndoHandlerRef,
+}: {
+  afterUndoHandlerRef: MutableRefObject<(payload: AfterUndoPayload) => Promise<void>>;
+}) {
   const { refrescarCategorias } = useCategorias();
+  const { registerUndoAction } = useAdminUndo();
   const [activeTab, setActiveTab] = useState<TabName>('inventario');
   const [metricas, setMetricas] = useState<{
     ingresos_por_dia: IngresoPorDia[];
@@ -301,6 +333,7 @@ export default function AdminPanel() {
   const [ordenes, setOrdenes] = useState<Orden[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [verPendientes, setVerPendientes] = useState<boolean>(false);
+  const [reenviandoOrdenId, setReenviandoOrdenId] = useState<number | null>(null);
 
   // Filtros de inventario
   const [busqueda, setBusqueda] = useState('');
@@ -322,17 +355,13 @@ export default function AdminPanel() {
   const [importando, setImportando] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Categoría nueva, edición, eliminación y pila LIFO de deshacer (RN-17)
+  // Categoría nueva, edición y eliminación
   const [nuevaCategoria, setNuevaCategoria] = useState('');
   const [editandoCategoriaId, setEditandoCategoriaId] = useState<number | null>(null);
   const [nombreCategoriaEditado, setNombreCategoriaEditado] = useState('');
   const [guardandoCategoria, setGuardandoCategoria] = useState(false);
   const [categoriaAEliminar, setCategoriaAEliminar] = useState<Categoria | null>(null);
   const [eliminandoCategoria, setEliminandoCategoria] = useState(false);
-  const [historialCategoriasUndo, setHistorialCategoriasUndo] = useState<CategoriaUndoEntry[]>([]);
-  const [deshaciendoCategoria, setDeshaciendoCategoria] = useState(false);
-  const deshaciendoCategoriaRef = useRef(false);
-  const handleDeshacerCategoriaRef = useRef<() => Promise<void>>(async () => {});
 
   // Modal de Detalle de Orden
   const [ordenSeleccionada, setOrdenSeleccionada] = useState<Orden | null>(null);
@@ -497,13 +526,18 @@ export default function AdminPanel() {
       formData.append('nombre', nombre.trim());
       formData.append('precio', String(Number(precio)));
       formData.append('stock', String(Number(stock)));
-      if (categoriaId) formData.append('categoria_id', categoriaId);
+      // Enviar siempre categoria_id ("" desvincula explícitamente a General / NULL)
+      formData.append('categoria_id', categoriaId || '');
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
       imagenes.forEach((imagen) => formData.append('images', imagen.file));
 
       if (editandoProducto) {
+        const snapshotAnterior = editandoProducto;
+        const stockNuevo = Number(stock);
+        const stockDelta = snapshotAnterior.stock - stockNuevo;
+
         formData.append('imagenes_existentes', JSON.stringify(currentImages.map((img) => img.id)));
-        const res = await fetch(`${API_URL}/api/admin/productos/${editandoProducto.id}`, {
+        const res = await fetch(`${API_URL}/api/admin/productos/${snapshotAnterior.id}`, {
           method: 'PUT',
           headers: { 'X-Admin-Token': getAdminToken() },
           body: formData,
@@ -521,6 +555,21 @@ export default function AdminPanel() {
         setProductos((prev) =>
           prev.map((p) => (p.id === actualizado.id ? { ...p, ...actualizado } : p))
         );
+        void refrescarCategorias();
+
+        registerUndoAction(
+          'productos',
+          {
+            tipo: 'editar',
+            productoId: snapshotAnterior.id,
+            nombreAnterior: snapshotAnterior.nombre,
+            precioAnterior: Number(snapshotAnterior.precio),
+            descripcionAnterior: snapshotAnterior.descripcion ?? null,
+            categoriaIdAnterior: snapshotAnterior.categoria_id ?? null,
+            stockDelta,
+          },
+          `Producto "${actualizado.nombre}" actualizado`
+        );
       } else {
         const res = await fetch(`${API_URL}/api/productos`, {
           method: 'POST',
@@ -535,7 +584,17 @@ export default function AdminPanel() {
           return;
         }
 
-        await cargarDatos();
+        const creado: Producto = await res.json();
+        await Promise.all([cargarDatos(), refrescarCategorias()]);
+        registerUndoAction(
+          'productos',
+          {
+            tipo: 'crear',
+            productoId: creado.id,
+            nombre: creado.nombre,
+          },
+          `Producto "${creado.nombre}" creado`
+        );
       }
 
       setModalAbierto(false);
@@ -549,6 +608,7 @@ export default function AdminPanel() {
 
   const handleEliminarProducto = async (id: number) => {
     if (!window.confirm('¿Estás seguro de que deseas eliminar este producto?')) return;
+    const prodActual = productos.find((p) => p.id === id);
 
     try {
       const res = await fetch(`${API_URL}/api/productos/${id}`, {
@@ -559,6 +619,15 @@ export default function AdminPanel() {
       if (!res.ok) throw new Error('Error al eliminar el producto');
 
       setProductos((prev) => prev.filter((p) => p.id !== id));
+      registerUndoAction(
+        'productos',
+        {
+          tipo: 'baja_logica',
+          productoId: id,
+          nombre: prodActual?.nombre ?? `#${id}`,
+        },
+        `Producto "${prodActual?.nombre ?? `#${id}`}" dado de baja`
+      );
     } catch (error) {
       console.error('Error eliminando producto:', error);
       alert('No se pudo eliminar el producto. Verifica la conexión con el backend.');
@@ -589,6 +658,10 @@ export default function AdminPanel() {
 
   const actualizarEstadoEnvio = async (ordenId: number, nuevoEstadoEnvio: string) => {
     if (!ordenId) return;
+    const ordenPrevia = ordenes.find((o) => o.id === ordenId);
+    const estadoEnvioAnterior = ordenPrevia?.estado_envio ?? null;
+    if (estadoEnvioAnterior === nuevoEstadoEnvio) return;
+
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/estado_envio`, {
         method: 'PUT',
@@ -599,16 +672,36 @@ export default function AdminPanel() {
         body: JSON.stringify({ estado_envio: nuevoEstadoEnvio }),
       });
 
-      if (!res.ok) throw new Error('No se pudo actualizar el estado de envío');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        toast.error(construirMensajeError(res, errorData));
+        return;
+      }
 
       setOrdenes((prevOrdenes) =>
         prevOrdenes.map((orden) =>
           orden.id === ordenId ? { ...orden, estado_envio: nuevoEstadoEnvio } : orden
         )
       );
+
+      // Solo apilar si la orden sigue elegible en estado pagado o enviado (RN-17 / CO-12)
+      if (ordenPrevia && (ordenPrevia.estado === 'pagado' || ordenPrevia.estado === 'enviado')) {
+        registerUndoAction(
+          'ordenes',
+          {
+            tipo: 'estado_envio',
+            ordenId,
+            estadoEnvioAnterior,
+            estadoEnvioNuevo: nuevoEstadoEnvio,
+          },
+          `Orden #${ordenId} actualizada a "${nuevoEstadoEnvio}"`
+        );
+      } else {
+        toast.success(`Orden #${ordenId} actualizada a "${nuevoEstadoEnvio}"`);
+      }
     } catch (error) {
       console.error(error);
-      alert('Error al actualizar el estado de envío.');
+      toast.error('Error al actualizar el estado de envío.');
     }
   };
 
@@ -634,6 +727,58 @@ export default function AdminPanel() {
     }
   };
 
+  const descargarComprobantePDF = async (ordenId: number) => {
+    try {
+      const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/comprobante.pdf`, {
+        headers: { 'X-Admin-Token': getAdminToken() },
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        throw new Error(construirMensajeError(res, errorData));
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `comprobante_orden_${ordenId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Error descargando comprobante PDF:', error);
+      toast.error(
+        error instanceof Error ? error.message : 'No se pudo descargar el comprobante PDF'
+      );
+    }
+  };
+
+  const reenviarComprobanteEmail = async (ordenId: number) => {
+    if (reenviandoOrdenId !== null) return;
+    setReenviandoOrdenId(ordenId);
+    try {
+      const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/reenviar-comprobante`, {
+        method: 'POST',
+        headers: { 'X-Admin-Token': getAdminToken() },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(construirMensajeError(res, data));
+      }
+      const destino = typeof data?.destinatario === 'string' ? data.destinatario : 'el cliente';
+      const etiqueta = data?.anulado ? 'Comprobante ANULADO - REEMBOLSADO' : 'Comprobante PDF';
+      toast.success(`${etiqueta} enviado a ${destino}`);
+    } catch (error) {
+      console.error('Error reenviando comprobante por correo:', error);
+      toast.error(
+        error instanceof Error ? error.message : 'No se pudo reenviar el comprobante por correo'
+      );
+    } finally {
+      setReenviandoOrdenId(null);
+    }
+  };
+
   const handleCrearCategoria = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nuevaCategoria.trim()) return;
@@ -654,8 +799,17 @@ export default function AdminPanel() {
         return;
       }
 
+      const creada: Categoria = await res.json();
       setNuevaCategoria('');
-      toast.success('Categoría creada correctamente');
+      registerUndoAction(
+        'categorias',
+        {
+          tipo: 'crear',
+          categoriaId: creada.id,
+          nombre: creada.nombre,
+        },
+        `Categoría "${creada.nombre}" creada`
+      );
       await Promise.all([cargarDatos(), refrescarCategorias()]);
     } catch (error) {
       console.error('Error de red al crear categoría:', error);
@@ -700,28 +854,22 @@ export default function AdminPanel() {
       if (filtroCategoria === cat.nombre) {
         setFiltroCategoria(nuevoNombre);
       }
+      setEditandoCategoriaId(null);
+      setNombreCategoriaEditado('');
       if (cat.nombre !== nuevoNombre) {
-        setHistorialCategoriasUndo((prev) => [
-          ...prev,
+        registerUndoAction(
+          'categorias',
           {
             tipo: 'renombrar',
             categoriaId: cat.id,
             nombreAnterior: cat.nombre,
             nombreNuevo: nuevoNombre,
           },
-        ]);
+          `Categoría renombrada a "${nuevoNombre}"`
+        );
+      } else {
+        toast.success(`Categoría actualizada: "${nuevoNombre}"`);
       }
-      setEditandoCategoriaId(null);
-      setNombreCategoriaEditado('');
-      toast.success(`Categoría renombrada a "${nuevoNombre}"`, {
-        action:
-          cat.nombre !== nuevoNombre
-            ? {
-                label: 'Deshacer (Ctrl+Z)',
-                onClick: () => void handleDeshacerCategoriaRef.current(),
-              }
-            : undefined,
-      });
       await Promise.all([cargarDatos(), refrescarCategorias()]);
     } catch (error) {
       console.error('Error de red al renombrar categoría:', error);
@@ -755,8 +903,8 @@ export default function AdminPanel() {
       if (editandoCategoriaId === categoriaAEliminar.id) {
         handleCancelarEdicionCategoria();
       }
-      setHistorialCategoriasUndo((prev) => [
-        ...prev,
+      registerUndoAction(
+        'categorias',
         {
           tipo: 'eliminar',
           categoriaIdOriginal: categoriaAEliminar.id,
@@ -766,16 +914,8 @@ export default function AdminPanel() {
             ? data.productos_desvinculados_ids
             : [],
         },
-      ]);
-      toast.success(
         data?.detail ||
-          `Categoría "${categoriaAEliminar.nombre}" eliminada. Los productos asociados pasaron a "General".`,
-        {
-          action: {
-            label: 'Deshacer (Ctrl+Z)',
-            onClick: () => void handleDeshacerCategoriaRef.current(),
-          },
-        }
+          `Categoría "${categoriaAEliminar.nombre}" eliminada. Los productos asociados pasaron a "General".`
       );
       setCategoriaAEliminar(null);
       await Promise.all([cargarDatos(), refrescarCategorias()]);
@@ -787,132 +927,46 @@ export default function AdminPanel() {
     }
   };
 
-  const handleDeshacerCategoria = useCallback(async () => {
-    if (deshaciendoCategoriaRef.current || historialCategoriasUndo.length === 0) return;
-
-    const ultima = historialCategoriasUndo[historialCategoriasUndo.length - 1];
-    deshaciendoCategoriaRef.current = true;
-    setDeshaciendoCategoria(true);
-
-    try {
-      if (ultima.tipo === 'renombrar') {
-        const res = await fetch(`${API_URL}/api/categorias/${ultima.categoriaId}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Admin-Token': getAdminToken(),
-          },
-          body: JSON.stringify({ nombre: ultima.nombreAnterior }),
-        });
-
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => null);
-          toast.error(`No se pudo deshacer el renombrado: ${construirMensajeError(res, errorData)}`);
-          return;
-        }
-
-        if (filtroCategoria === ultima.nombreNuevo) {
-          setFiltroCategoria(ultima.nombreAnterior);
-        }
-        setHistorialCategoriasUndo((prev) => prev.slice(0, -1));
-        toast.success(`Deshacer: categoría restaurada a "${ultima.nombreAnterior}"`);
-        await Promise.all([cargarDatos(), refrescarCategorias()]);
-      } else {
-        const res = await fetch(`${API_URL}/api/categorias/restaurar`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Admin-Token': getAdminToken(),
-          },
-          body: JSON.stringify({
-            nombre: ultima.nombre,
-            orden: ultima.orden,
-            producto_ids: ultima.productoIds,
-          }),
-        });
-
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => null);
-          toast.error(`No se pudo restaurar la categoría: ${construirMensajeError(res, errorData)}`);
-          return;
-        }
-
-        const data = await res.json().catch(() => null);
-        const nuevoId: number | undefined = data?.categoria?.id;
-
-        // Remapear ID restaurado en entradas anteriores de la pila LIFO (RN-17)
-        setHistorialCategoriasUndo((prev) => {
-          const restantes = prev.slice(0, -1);
-          if (typeof nuevoId !== 'number') return restantes;
-          return restantes.map((entry) => {
-            if (entry.tipo === 'renombrar' && entry.categoriaId === ultima.categoriaIdOriginal) {
-              return { ...entry, categoriaId: nuevoId };
-            }
-            if (entry.tipo === 'eliminar' && entry.categoriaIdOriginal === ultima.categoriaIdOriginal) {
-              return { ...entry, categoriaIdOriginal: nuevoId };
-            }
-            return entry;
-          });
-        });
-
-        toast.success(
-          data?.detail || `Categoría "${ultima.nombre}" restaurada correctamente.`
-        );
-        await Promise.all([cargarDatos(), refrescarCategorias()]);
-      }
-    } catch (error) {
-      console.error('Error de red al deshacer cambio de categoría:', error);
-      toast.error('No se pudo conectar con el servidor al deshacer el cambio.');
-    } finally {
-      deshaciendoCategoriaRef.current = false;
-      setDeshaciendoCategoria(false);
-    }
-  }, [historialCategoriasUndo, filtroCategoria, cargarDatos, refrescarCategorias]);
-
+  // Sincronización post-undo y atajo global Ctrl+Z / Cmd+Z (AdminUndoContext — RN-17)
   useEffect(() => {
-    handleDeshacerCategoriaRef.current = handleDeshacerCategoria;
-  }, [handleDeshacerCategoria]);
-
-  // Atajo global Ctrl+Z / Cmd+Z en pestaña Categorías (suprimido en campos editables — RN-17)
-  useEffect(() => {
-    if (activeTab !== 'categorias') return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-      if (e.key.toLowerCase() !== 'z') return;
-      if (
-        esElementoEditable(e.target) ||
-        esElementoEditable(typeof document !== 'undefined' ? document.activeElement : null)
-      ) {
-        return;
+    afterUndoHandlerRef.current = async (payload: AfterUndoPayload) => {
+      if (payload.renamedCategory && filtroCategoria === payload.renamedCategory.from) {
+        setFiltroCategoria(payload.renamedCategory.to);
       }
-      if (categoriaAEliminar !== null || modalAbierto || ordenSeleccionada !== null) return;
-      if (historialCategoriasUndo.length === 0 || deshaciendoCategoriaRef.current) return;
-
-      e.preventDefault();
-      void handleDeshacerCategoria();
+      if (payload.deletedCategoryName && filtroCategoria === payload.deletedCategoryName) {
+        setFiltroCategoria('');
+      }
+      await Promise.all([cargarDatos(), refrescarCategorias()]);
     };
+  }, [afterUndoHandlerRef, filtroCategoria, cargarDatos, refrescarCategorias]);
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    activeTab,
-    categoriaAEliminar,
-    modalAbierto,
-    ordenSeleccionada,
-    historialCategoriasUndo.length,
-    handleDeshacerCategoria,
-  ]);
+  const activeUndoSection: AdminUndoSection | null =
+    activeTab === 'inventario'
+      ? 'productos'
+      : activeTab === 'categorias'
+        ? 'categorias'
+        : activeTab === 'pedidos'
+          ? 'ordenes'
+          : null;
+
+  useAdminUndoShortcut(
+    activeUndoSection,
+    modalAbierto || ordenSeleccionada !== null || categoriaAEliminar !== null
+  );
 
   const handleDragEndCategorias = async (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
+    const ordenAnterior = categorias.map((c, idx) => ({
+      id: c.id,
+      orden: c.orden ?? idx,
+    }));
     const oldIndex = categorias.findIndex((c) => c.id === active.id);
     const newIndex = categorias.findIndex((c) => c.id === over.id);
     const nuevoOrden = arrayMove(categorias, oldIndex, newIndex).map((cat, idx) => ({
       ...cat,
-      orden: idx + 1,
+      orden: idx,
     }));
 
     setCategorias(nuevoOrden);
@@ -927,6 +981,11 @@ export default function AdminPanel() {
         body: JSON.stringify(nuevoOrden.map((c) => ({ id: c.id, orden: c.orden }))),
       });
       if (res.ok) {
+        registerUndoAction(
+          'categorias',
+          { tipo: 'reordenar', ordenAnterior },
+          'Orden de categorías actualizado'
+        );
         await refrescarCategorias();
       }
     } catch (error) {
@@ -945,40 +1004,54 @@ export default function AdminPanel() {
     });
   }, [productos, busqueda, filtroCategoria]);
 
+  const cantidadProductosSinCategoria = useMemo(
+    () =>
+      productos.filter(
+        (p) => p.activo !== false && (p.categoria_id === null || p.categoria_id === undefined)
+      ).length,
+    [productos]
+  );
+
   const ventasEfectivas = useMemo(
-    () => ordenes.filter((orden) => ESTADOS_PAGADOS.includes(orden.estado)),
+    () =>
+      ordenes.filter((orden) =>
+        ESTADOS_COMPROBANTE.includes((orden.estado || '').toLowerCase())
+      ),
     [ordenes]
   );
   const intentosNoPagados = useMemo(
-    () => ordenes.filter((orden) => ESTADOS_NO_PAGADOS.includes(orden.estado)),
+    () =>
+      ordenes.filter((orden) =>
+        ESTADOS_NO_PAGADOS.includes((orden.estado || '').toLowerCase())
+      ),
     [ordenes]
   );
   const ordenesVisibles = verPendientes ? intentosNoPagados : ventasEfectivas;
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 lg:p-10">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-slate-50 p-4 lg:p-6">
+      <div className="max-w-6xl mx-auto space-y-4">
         {/* Encabezado */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 rounded-xl shadow-sm border border-slate-200">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">Panel de Administración</h1>
-            <p className="text-sm text-slate-500">Gestiona inventario, categorías y pedidos de ElectroStore</p>
+            <h1 className="text-xl font-bold text-slate-900">Panel de Administración</h1>
+            <p className="text-xs sm:text-sm text-slate-500">Gestiona inventario, categorías y pedidos de ElectroStore</p>
           </div>
           <Link
             href="/"
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors"
+            className="inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
           >
             ← Ir a la Tienda
           </Link>
         </div>
 
         {/* Pestañas */}
-        <div className="flex gap-2 border-b border-slate-200 pb-2">
+        <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
           {(['inventario', 'pedidos', 'categorias', 'dashboard'] as TabName[]).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors capitalize ${
+              className={`h-9 px-3.5 rounded-lg text-sm font-semibold transition-colors capitalize ${
                 activeTab === tab
                   ? 'bg-slate-900 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-gray-100'
@@ -990,26 +1063,26 @@ export default function AdminPanel() {
         </div>
 
         {loading ? (
-          <div className="bg-white p-12 rounded-2xl text-center text-slate-500 shadow-sm">
+          <div className="bg-white p-8 rounded-xl text-center text-slate-500 shadow-sm text-sm">
             Cargando datos...
           </div>
         ) : (
           <>
             {/* TAB: DASHBOARD */}
             {activeTab === 'dashboard' && (
-              <div className="space-y-6">
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-                  <h2 className="text-xl font-bold text-slate-900 mb-4">Ingresos por día (últimos 30 días)</h2>
+              <div className="space-y-4">
+                <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+                  <h2 className="text-base font-bold text-slate-900 mb-3">Ingresos por día (últimos 30 días)</h2>
                   {cargandoMetricas || !metricas ? (
-                    <div className="h-[300px] flex items-center justify-center text-slate-500 text-sm">
+                    <div className="h-[260px] flex items-center justify-center text-slate-500 text-sm">
                       Cargando métricas...
                     </div>
                   ) : metricas.ingresos_por_dia.length === 0 ? (
-                    <div className="h-[300px] flex items-center justify-center text-slate-500 text-sm">
+                    <div className="h-[260px] flex items-center justify-center text-slate-500 text-sm">
                       No hay ventas registradas en los últimos 30 días.
                     </div>
                   ) : (
-                    <ResponsiveContainer width="100%" height={300}>
+                    <ResponsiveContainer width="100%" height={260}>
                       <AreaChart
                         data={metricas.ingresos_por_dia}
                         margin={{
@@ -1037,26 +1110,26 @@ export default function AdminPanel() {
                   )}
                 </div>
 
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-                  <h2 className="text-xl font-bold text-slate-900 mb-4">Top 3 Productos más vendidos</h2>
+                <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+                  <h2 className="text-base font-bold text-slate-900 mb-3">Top 3 Productos más vendidos</h2>
                   {cargandoMetricas || !metricas ? (
-                    <div className="py-8 text-center text-slate-500 text-sm">Cargando ranking...</div>
+                    <div className="py-6 text-center text-slate-500 text-sm">Cargando ranking...</div>
                   ) : metricas.top_productos.length === 0 ? (
-                    <div className="py-8 text-center text-slate-500 text-sm">No hay productos vendidos en los últimos 30 días.</div>
+                    <div className="py-6 text-center text-slate-500 text-sm">No hay productos vendidos en los últimos 30 días.</div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       {metricas.top_productos.map((prod, index) => (
                         <div
                           key={prod.nombre}
-                          className="bg-gradient-to-br from-slate-50 to-white border border-slate-200 rounded-xl p-4 hover:shadow-md transition-shadow"
+                          className="bg-gradient-to-br from-slate-50 to-white border border-slate-200 rounded-xl p-3.5 hover:shadow-md transition-shadow"
                         >
-                          <div className="flex items-center gap-3 mb-2">
-                            <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-sm flex items-center justify-center">
+                          <div className="flex items-center gap-2.5 mb-1.5">
+                            <div className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
                               {index + 1}
                             </div>
                             <h3 className="font-semibold text-slate-900 text-sm line-clamp-2">{prod.nombre}</h3>
                           </div>
-                          <p className="text-2xl font-extrabold text-blue-600">{prod.vendidos}</p>
+                          <p className="text-xl font-extrabold text-blue-600">{prod.vendidos}</p>
                           <p className="text-xs text-slate-500">unidades vendidas</p>
                         </div>
                       ))}
@@ -1068,22 +1141,22 @@ export default function AdminPanel() {
 
             {/* TAB: INVENTARIO */}
             {activeTab === 'inventario' && (
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex flex-1 flex-wrap gap-3">
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex flex-1 flex-wrap gap-2.5">
                     <input
                       type="text"
                       placeholder="Buscar producto..."
                       value={busqueda}
                       onChange={(e) => setBusqueda(e.target.value)}
-                      className="min-w-0 flex-1 max-w-xs px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="min-w-0 flex-1 max-w-xs h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     <select
                       id="filtro-categoria"
                       name="filtro-categoria"
                       value={filtroCategoria}
                       onChange={(e) => setFiltroCategoria(e.target.value)}
-                      className="relative z-10 shrink-0 px-4 py-2 border border-slate-300 rounded-xl text-sm bg-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="relative z-10 shrink-0 h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Todas las categorías</option>
                       {categorias.map((c) => (
@@ -1093,7 +1166,8 @@ export default function AdminPanel() {
                       ))}
                     </select>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <UndoSectionButton section="productos" />
                     <input
                       ref={importInputRef}
                       type="file"
@@ -1106,13 +1180,13 @@ export default function AdminPanel() {
                       type="button"
                       onClick={() => importInputRef.current?.click()}
                       disabled={importando}
-                      className="px-5 py-2.5 bg-emerald-600 text-white font-semibold text-sm rounded-xl hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="h-9 px-3.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {importando ? 'Cargando...' : 'Importar Excel'}
                     </button>
                     <button
                       onClick={abrirModalCrear}
-                      className="px-5 py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 transition-colors"
+                      className="h-9 px-3.5 bg-blue-600 text-white font-semibold text-sm rounded-lg hover:bg-blue-700 transition-colors"
                     >
                       + Nuevo Producto
                     </button>
@@ -1123,44 +1197,44 @@ export default function AdminPanel() {
                   <table className="w-full min-w-[640px] text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
-                        <th className="py-3 px-4">ID</th>
-                        <th className="py-3 px-4">Producto</th>
-                        <th className="py-3 px-4">Categoría</th>
-                        <th className="py-3 px-4 text-right">Precio</th>
-                        <th className="py-3 px-4 text-center">Stock</th>
-                        <th className="py-3 px-4 text-center">Acciones</th>
+                        <th className="py-2 px-3">ID</th>
+                        <th className="py-2 px-3">Producto</th>
+                        <th className="py-2 px-3">Categoría</th>
+                        <th className="py-2 px-3 text-right">Precio</th>
+                        <th className="py-2 px-3 text-center">Stock</th>
+                        <th className="py-2 px-3 text-center">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {productosFiltrados.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 px-4 text-center text-slate-500">
+                          <td colSpan={6} className="py-8 px-3 text-center text-slate-500">
                             No hay productos que coincidan con los filtros.
                           </td>
                         </tr>
                       ) : (
                         productosFiltrados.map((prod) => (
                         <tr key={prod.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-3 px-4 text-slate-500">#{prod.id}</td>
-                          <td className="py-3 px-4 font-semibold text-slate-900">{prod.nombre}</td>
-                          <td className="py-3 px-4 text-slate-600">{prod.categoria}</td>
-                          <td className="py-3 px-4 text-right font-medium text-slate-900">
+                          <td className="py-2 px-3 text-slate-500">#{prod.id}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">{prod.nombre}</td>
+                          <td className="py-2 px-3 text-slate-600">{prod.categoria}</td>
+                          <td className="py-2 px-3 text-right font-medium text-slate-900 tabular-nums">
                             {formatoARS(prod.precio)}
                           </td>
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-2 px-3 text-center">
                             <span
-                              className={`inline-block px-2.5 py-1 rounded-full text-xs font-semibold ${getStockBadgeClass(
+                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${getStockBadgeClass(
                                 prod.stock
                               )}`}
                             >
                               {prod.stock} u.
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
+                          <td className="py-2 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
                               <button
                                 onClick={() => abrirModalEditar(prod)}
-                                className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                                 title="Editar"
                               >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1169,7 +1243,7 @@ export default function AdminPanel() {
                               </button>
                               <button
                                 onClick={() => handleEliminarProducto(prod.id)}
-                                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                                 title="Eliminar"
                               >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1189,47 +1263,50 @@ export default function AdminPanel() {
 
             {/* TAB: PEDIDOS */}
             {activeTab === 'pedidos' && (
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-                <div className="flex flex-wrap items-center gap-2 pb-4">
-                  <button
-                    onClick={() => setVerPendientes(false)}
-                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
-                      !verPendientes
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    Ventas efectivas ({ventasEfectivas.length})
-                  </button>
-                  <button
-                    onClick={() => setVerPendientes(true)}
-                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
-                      verPendientes
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    Ver intentos pendientes ({intentosNoPagados.length})
-                  </button>
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => setVerPendientes(false)}
+                      className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                        !verPendientes
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      Ventas efectivas ({ventasEfectivas.length})
+                    </button>
+                    <button
+                      onClick={() => setVerPendientes(true)}
+                      className={`h-9 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                        verPendientes
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      Ver intentos pendientes ({intentosNoPagados.length})
+                    </button>
+                  </div>
+                  <UndoSectionButton section="ordenes" />
                 </div>
                 <div className="w-full overflow-x-auto">
                   <table className="w-full min-w-[900px] text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
-                        <th className="py-3 px-4">ID</th>
-                        <th className="py-3 px-4">Fecha</th>
-                        <th className="py-3 px-4">Cliente</th>
-                        <th className="py-3 px-4">Envío</th>
-                        <th className="py-3 pl-6 pr-12 text-right">Total</th>
-                        <th className="py-3 px-4 text-center">Estado</th>
-                        <th className="py-3 px-4 text-center">Estado de Envío</th>
-                        <th className="py-3 px-4 text-center">Acciones</th>
+                        <th className="py-2 px-3">ID</th>
+                        <th className="py-2 px-3">Fecha</th>
+                        <th className="py-2 px-3">Cliente</th>
+                        <th className="py-2 px-3">Envío</th>
+                        <th className="py-2 px-3 text-right">Total</th>
+                        <th className="py-2 px-3 text-center">Estado</th>
+                        <th className="py-2 px-3 text-center">Estado de Envío</th>
+                        <th className="py-2 px-3 text-center">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {ordenesVisibles.length === 0 && (
                         <tr>
-                          <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
+                          <td colSpan={8} className="py-8 px-3 text-center text-slate-500">
                             {verPendientes
                               ? 'No hay intentos pendientes o fallidos para revisar.'
                               : 'Todavía no hay ventas efectivas.'}
@@ -1238,34 +1315,38 @@ export default function AdminPanel() {
                       )}
                       {ordenesVisibles.map((orden) => (
                         <tr key={orden.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-medium text-slate-700">#{orden.id}</td>
-                          <td className="py-3 px-4 text-slate-500">{formatearFecha(orden.fecha_creacion)}</td>
-                          <td className="py-3 px-4 text-slate-700">
+                          <td className="py-2 px-3 font-medium text-slate-700">#{orden.id}</td>
+                          <td className="py-2 px-3 text-slate-500 whitespace-nowrap">{formatearFecha(orden.fecha_creacion)}</td>
+                          <td className="py-2 px-3 text-slate-700">
                             {orden.cliente?.nombre || 'Cliente'}
                           </td>
-                          <td className="py-3 px-4 text-slate-600 capitalize">{orden.tipo_envio}</td>
-                          <td className="py-3 pl-6 pr-12 text-right font-bold text-slate-900">
+                          <td className="py-2 px-3 text-slate-600 capitalize">{orden.tipo_envio}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
                             {formatoARS(orden.total)}
                           </td>
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-2 px-3 text-center">
                             <span
-                              className={`inline-block px-3 py-1 rounded-full text-xs font-semibold ${getEstadoBadgeClass(
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${getEstadoBadgeClass(
                                 orden.estado
                               )}`}
                             >
                               {getEstadoLabel(orden.estado)}
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-center">
-                            {ESTADOS_NO_PAGADOS.includes(orden.estado) ? (
-                              <span className="inline-block px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-500">
+                          <td className="py-2 px-3 text-center">
+                            {ESTADOS_NO_PAGADOS.includes((orden.estado || '').toLowerCase()) ? (
+                              <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-500">
                                 Sin pago
+                              </span>
+                            ) : (orden.estado || '').toLowerCase() === 'reembolsado' ? (
+                              <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-50 text-rose-600">
+                                Reembolsado
                               </span>
                             ) : (
                               <select
                                 value={orden.estado_envio || 'Preparando'}
                                 onChange={(e) => actualizarEstadoEnvio(orden.id, e.target.value)}
-                                className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                className="h-8 px-2.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                               >
                                 <option value="Preparando">Preparando</option>
                                 <option value="Listo para Retiro">Listo para Retiro</option>
@@ -1276,12 +1357,12 @@ export default function AdminPanel() {
                               </select>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
+                          <td className="py-2 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
                               {orden.tipo_envio !== 'retiro_local' ? (
                                 <button
                                   onClick={() => descargarEtiquetaEnvio(orden.id)}
-                                  className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                                  className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
                                   title="Etiqueta de envío"
                                 >
                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1290,18 +1371,41 @@ export default function AdminPanel() {
                                   </svg>
                                 </button>
                               ) : (
-                                <span className="inline-block w-8 h-8" aria-hidden="true" />
+                                <span className="inline-block w-7 h-7" aria-hidden="true" />
+                              )}
+                              {ESTADOS_COMPROBANTE.includes((orden.estado || '').toLowerCase()) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => descargarComprobantePDF(orden.id)}
+                                    className="px-2 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap"
+                                    title="Descargar comprobante PDF"
+                                  >
+                                    Comprobante PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={reenviandoOrdenId === orden.id}
+                                    onClick={() => reenviarComprobanteEmail(orden.id)}
+                                    className="px-2 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                    title="Reenviar comprobante PDF por correo al cliente"
+                                  >
+                                    {reenviandoOrdenId === orden.id
+                                      ? 'Enviando...'
+                                      : 'Reenviar comprobante'}
+                                  </button>
+                                </>
                               )}
                               <button
                                 onClick={() => setOrdenSeleccionada(orden)}
-                                className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
+                                className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
                               >
                                 Ver Detalle
                               </button>
-                              {ESTADOS_NO_PAGADOS.includes(orden.estado) && (
+                              {ESTADOS_NO_PAGADOS.includes((orden.estado || '').toLowerCase()) && (
                                 <button
                                   onClick={() => handleEliminarOrden(orden.id)}
-                                  className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                  className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                                   title="Eliminar intento de orden"
                                 >
                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1321,53 +1425,28 @@ export default function AdminPanel() {
 
             {/* TAB: CATEGORÍAS */}
             {activeTab === 'categorias' && (
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6 max-w-2xl">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-4 max-w-2xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900">Gestión de Categorías</h2>
                     <p className="text-xs text-slate-500">
                       Arrastrá desde ☰ para reordenar, editá nombres o usá Ctrl+Z para deshacer el último cambio.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={historialCategoriasUndo.length === 0 || deshaciendoCategoria}
-                    onClick={() => void handleDeshacerCategoria()}
-                    title={
-                      historialCategoriasUndo.length > 0
-                        ? (() => {
-                            const top = historialCategoriasUndo[historialCategoriasUndo.length - 1];
-                            return top.tipo === 'renombrar'
-                              ? `Deshacer renombrado: "${top.nombreNuevo}" → "${top.nombreAnterior}" (Ctrl+Z)`
-                              : `Deshacer eliminación: restaurar "${top.nombre}" (Ctrl+Z)`;
-                          })()
-                        : 'No hay cambios de categoría para deshacer'
-                    }
-                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
-                  >
-                    <span>↩ {deshaciendoCategoria ? 'Deshaciendo...' : 'Deshacer'}</span>
-                    <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-300 rounded">
-                      Ctrl+Z
-                    </kbd>
-                    {historialCategoriasUndo.length > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-600 text-white rounded-full">
-                        {historialCategoriasUndo.length}
-                      </span>
-                    )}
-                  </button>
+                  <UndoSectionButton section="categorias" />
                 </div>
 
-                <form onSubmit={handleCrearCategoria} className="flex gap-3">
+                <form onSubmit={handleCrearCategoria} className="flex gap-2.5">
                   <input
                     type="text"
                     placeholder="Nueva categoría..."
                     value={nuevaCategoria}
                     onChange={(e) => setNuevaCategoria(e.target.value)}
-                    className="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="flex-1 h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <button
                     type="submit"
-                    className="px-5 py-2 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700"
+                    className="h-9 px-4 bg-blue-600 text-white font-semibold text-sm rounded-lg hover:bg-blue-700"
                   >
                     Agregar
                   </button>
@@ -1383,10 +1462,11 @@ export default function AdminPanel() {
                     strategy={verticalListSortingStrategy}
                   >
                     <div className="space-y-2">
-                      {categorias.map((cat) => (
+                      {categorias.map((cat, idx) => (
                         <SortableCategoriaItem
                           key={cat.id}
                           categoria={cat}
+                          posicion={idx + 1}
                           cantidadProductos={
                             productos.filter((p) => p.categoria_id === cat.id || p.categoria === cat.nombre).length
                           }
@@ -1403,6 +1483,23 @@ export default function AdminPanel() {
                     </div>
                   </SortableContext>
                 </DndContext>
+
+                {/* Fila informativa de solo lectura para la categoría virtual General (RN-16) */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 px-3 bg-slate-50/90 border border-dashed border-slate-200 rounded-xl">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-slate-700 text-sm">General (por defecto)</span>
+                      <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 bg-slate-200/70 rounded-full">
+                        Virtual
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {cantidadProductosSinCategoria} producto
+                      {cantidadProductosSinCategoria === 1 ? '' : 's'} sin categoría
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 shrink-0">Solo lectura</span>
+                </div>
               </div>
             )}
           </>
@@ -1463,9 +1560,9 @@ export default function AdminPanel() {
               <select
                 value={categoriaId}
                 onChange={(e) => setCategoriaId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                <option value="">Seleccionar categoría...</option>
+                <option value="">General (sin categoría)</option>
                 {categorias.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.nombre}
@@ -1742,36 +1839,70 @@ export default function AdminPanel() {
             <span>Total:</span>
             <span>{formatoARS(ordenSeleccionada?.total ?? 0)}</span>
           </div>
-          <div className="pt-4 mt-4 w-full flex justify-end">
-            <button
-              onClick={async () => {
-                if (!window.confirm('¿Confirmas el reembolso total vía Mercado Pago? Esta acción es irreversible.')) {
-                  return;
-                }
-                try {
-                  const res = await fetch(`http://localhost:8000/api/ordenes/${ordenSeleccionada?.id}/reembolso`, {
-                    method: 'POST',
-                    headers: { 'X-Admin-Token': getAdminToken() },
-                  });
-                  if (res.ok) {
-                    setOrdenes((prev) =>
-                      prev.map((o) =>
-                        o.id === ordenSeleccionada?.id ? { ...o, estado: 'Reembolsado' } : o
-                      )
-                    );
-                    setOrdenSeleccionada((prev) => (prev ? { ...prev, estado: 'Reembolsado' } : prev));
-                    alert('Reembolso exitoso');
-                  } else {
-                    alert('Error al procesar el reembolso');
-                  }
-                } catch {
-                  alert('Error al procesar el reembolso');
-                }
-              }}
-              className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
-            >
-              Procesar Reembolso
-            </button>
+          <div className="pt-4 mt-4 w-full flex flex-wrap justify-end gap-3">
+            {ordenSeleccionada &&
+              ESTADOS_COMPROBANTE.includes((ordenSeleccionada.estado || '').toLowerCase()) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => descargarComprobantePDF(ordenSeleccionada.id)}
+                    className="px-4 py-2 text-sm font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+                  >
+                    Comprobante PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reenviandoOrdenId === ordenSeleccionada.id}
+                    onClick={() => reenviarComprobanteEmail(ordenSeleccionada.id)}
+                    className="px-4 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                  >
+                    {reenviandoOrdenId === ordenSeleccionada.id
+                      ? 'Enviando...'
+                      : 'Reenviar comprobante'}
+                  </button>
+                </>
+              )}
+            {ordenSeleccionada &&
+              ESTADOS_PAGADOS.includes((ordenSeleccionada.estado || '').toLowerCase()) && (
+                <button
+                  onClick={async () => {
+                    if (!window.confirm('¿Confirmas el reembolso total vía Mercado Pago? Esta acción es irreversible.')) {
+                      return;
+                    }
+                    try {
+                      const res = await fetch(`${API_URL}/api/ordenes/${ordenSeleccionada.id}/reembolso`, {
+                        method: 'POST',
+                        headers: { 'X-Admin-Token': getAdminToken() },
+                      });
+                      const data = await res.json().catch(() => null);
+                      if (res.ok) {
+                        setOrdenes((prev) =>
+                          prev.map((o) =>
+                            o.id === ordenSeleccionada.id ? { ...o, estado: 'reembolsado' } : o
+                          )
+                        );
+                        setOrdenSeleccionada((prev) => (prev ? { ...prev, estado: 'reembolsado' } : prev));
+                        if (data?.comprobante_enviado === false) {
+                          toast.warning(
+                            'Reembolso procesado, pero no se pudo enviar el comprobante por correo. Podés usar "Reenviar comprobante".'
+                          );
+                        } else {
+                          toast.success(
+                            'Reembolso procesado y comprobante ANULADO - REEMBOLSADO enviado por correo.'
+                          );
+                        }
+                      } else {
+                        toast.error(construirMensajeError(res, data));
+                      }
+                    } catch {
+                      toast.error('Error al procesar el reembolso');
+                    }
+                  }}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
+                >
+                  Procesar Reembolso
+                </button>
+              )}
           </div>
         </div>
       </Modal>

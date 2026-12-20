@@ -2,123 +2,287 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useCart } from '@/context/CartContext';
+import { useRouter } from 'next/navigation';
 import CartPanel from '@/components/CartPanel';
-import { API_URL } from '@/lib/config';
-import { formatoARS } from '@/lib/format';
+import ProductGallery from '@/components/pdp/ProductGallery';
+import ProductPurchasePanel from '@/components/pdp/ProductPurchasePanel';
+import RelatedProducts from '@/components/pdp/RelatedProducts';
 import type { Producto } from '@/types';
 
-export default function ProductoDetalle({ producto }: { producto: Producto }) {
-  const { addToCart } = useCart();
-  const imagenes = producto.imagenes ?? [];
-  const [indiceActivo, setIndiceActivo] = useState(0);
+interface ProductoDetalleProps {
+  producto: Producto;
+}
 
-  const handleAgregarCarrito = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    addToCart({
-      id: producto.id,
-      nombre: producto.nombre,
-      precio: producto.precio,
-      stock: producto.stock,
-    });
+type InfoTab = 'descripcion' | 'informacion';
+
+function renderizarDescripcion(descripcion: string | null) {
+  const texto = (descripcion ?? '').trim();
+  if (!texto) {
+    return (
+      <p className="text-slate-500 italic text-sm">
+        Este producto aún no cuenta con una descripción detallada.
+      </p>
+    );
+  }
+
+  const lineas = texto
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const bloques: Array<{ tipo: 'lista'; items: string[] } | { tipo: 'parrafo'; texto: string }> = [];
+
+  for (const linea of lineas) {
+    const esVinieta = /^[-*•]\s+/.test(linea);
+    if (esVinieta) {
+      const limpia = linea.replace(/^[-*•]\s+/, '').trim();
+      const ultimo = bloques[bloques.length - 1];
+      if (ultimo && ultimo.tipo === 'lista') {
+        ultimo.items.push(limpia);
+      } else {
+        bloques.push({ tipo: 'lista', items: [limpia] });
+      }
+    } else {
+      bloques.push({ tipo: 'parrafo', texto: linea });
+    }
+  }
+
+  return (
+    <div className="space-y-3 text-slate-700 leading-relaxed text-sm sm:text-[15px] whitespace-pre-line">
+      {bloques.map((bloque, idx) =>
+        bloque.tipo === 'lista' ? (
+          <ul key={idx} className="list-disc pl-5 space-y-1.5 text-slate-700">
+            {bloque.items.map((item, itemIdx) => (
+              <li key={itemIdx}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={idx}>{bloque.texto}</p>
+        )
+      )}
+    </div>
+  );
+}
+
+export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
+  const router = useRouter();
+  const [tabActiva, setTabActiva] = useState<InfoTab>('descripcion');
+
+  const categoriaNombre = producto.categoria || 'General';
+  const disponibilidadTexto =
+    producto.stock === 0
+      ? 'Sin stock'
+      : producto.stock === 1
+        ? '¡Última unidad! (1 u.)'
+        : producto.stock < 5
+          ? `¡Últimas ${producto.stock} unidades!`
+          : `Disponible (${producto.stock} u.)`;
+
+  const categoriaHref =
+    producto.categoria_id !== null
+      ? `/?categoria_id=${producto.categoria_id}`
+      : '/?categoria=general';
+
+  const handleVolverMobile = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.push(categoriaHref);
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setTabActiva((prev) => (prev === 'descripcion' ? 'informacion' : 'descripcion'));
+    }
   };
 
   return (
-    <main className="max-w-6xl mx-auto px-4 py-8">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-sm text-blue-600 hover:text-blue-700 transition-colors mb-8"
-      >
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-        </svg>
-        Volver al catálogo
-      </Link>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-7 pb-24 lg:pb-10">
+      {/* Navegación superior: botón atrás accesible en mobile + breadcrumbs */}
+      <div className="mb-6 flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={handleVolverMobile}
+          aria-label="Volver a la página anterior"
+          className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs shrink-0"
+        >
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+          </svg>
+          Volver
+        </button>
 
-      <div className="flex flex-col md:flex-row gap-8">
-        {/* Columna Izquierda: Imagen + Categoría/Nombre/Precio */}
-        <div className="w-full md:w-5/12">
-          <div className="w-full max-w-sm mx-auto h-72 bg-gray-50 rounded-2xl p-4 flex items-center justify-center overflow-hidden">
-            {imagenes.length > 0 ? (
-              <img
-                src={`${API_URL}${imagenes[indiceActivo]?.url}`}
-                alt={producto.nombre}
-                className="w-full h-full object-contain"
-              />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-br from-gray-100 to-gray-200 rounded-xl flex items-center justify-center object-contain max-h-full">
-                <span className="text-gray-400 text-xs tracking-wider uppercase text-center">[Imagen del Producto]</span>
-              </div>
-            )}
-          </div>
-
-          {imagenes.length > 1 && (
-            <div className="flex flex-wrap justify-center gap-3 mt-4 max-w-sm mx-auto">
-              {imagenes.map((img, idx) => (
-                <button
-                  key={img.id}
-                  type="button"
-                  onClick={() => setIndiceActivo(idx)}
-                  aria-label={`Ver imagen ${idx + 1}`}
-                  className={`w-16 h-16 rounded-lg overflow-hidden border-2 bg-gray-50 transition-colors ${
-                    idx === indiceActivo ? 'border-blue-600' : 'border-transparent hover:border-gray-300'
-                  }`}
-                >
-                  <img
-                    src={`${API_URL}${img.url}`}
-                    alt={`${producto.nombre} imagen ${idx + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="text-center max-w-sm mx-auto">
-            <p className="text-sm text-gray-500 mt-6 uppercase tracking-wide">
-              {producto.categoria}
-            </p>
-
-            <h1 className="text-2xl md:text-4xl font-semibold text-gray-900 mt-1">
+        <nav aria-label="Ruta de navegación" className="min-w-0 flex-1">
+          <ol className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 min-w-0">
+            <li className="hidden sm:block shrink-0">
+              <Link href="/" className="hover:text-blue-600 transition-colors font-medium">
+                Inicio
+              </Link>
+            </li>
+            <li aria-hidden="true" className="hidden sm:block text-slate-300 shrink-0">
+              /
+            </li>
+            <li className="shrink-0">
+              <Link
+                href={categoriaHref}
+                className="hover:text-blue-600 transition-colors font-medium"
+              >
+                {categoriaNombre}
+              </Link>
+            </li>
+            <li aria-hidden="true" className="text-slate-300 shrink-0">
+              /
+            </li>
+            <li
+              aria-current="page"
+              className="text-slate-900 font-semibold truncate min-w-0"
+              title={producto.nombre}
+            >
               {producto.nombre}
-            </h1>
+            </li>
+          </ol>
+        </nav>
+      </div>
 
-            <p className="text-3xl font-bold text-blue-600 mt-2">
-              {formatoARS(producto.precio)}
-            </p>
-          </div>
+      {/* Bloque principal 12 columnas: Galería (7) + Buy Box sticky (5) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-7">
+          <ProductGallery nombre={producto.nombre} imagenes={producto.imagenes} />
         </div>
 
-        {/* Columna Derecha: Descripción + Stock + Botón anclado al fondo */}
-        <div className="w-full md:w-7/12 flex flex-col">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 mb-2">Descripción</h2>
-            <p className="text-gray-700 whitespace-pre-wrap leading-relaxed">
-              {producto.descripcion || 'Sin descripción disponible.'}
-            </p>
-          </div>
-
-          <div className="mt-auto pt-6 flex flex-col gap-4">
-            <p className={`text-sm font-medium ${producto.stock > 0 ? 'text-green-600' : 'text-red-600'}`}>
-              {producto.stock > 0 ? `Stock disponible: ${producto.stock} unidades` : 'Sin stock'}
-            </p>
-
-            <button
-              onClick={handleAgregarCarrito}
-              className={`w-full py-4 rounded-xl font-bold text-lg transition-all ${
-                producto.stock === 0
-                  ? 'bg-gray-300 text-gray-500 hover:bg-gray-400 hover:text-white cursor-not-allowed'
-                  : 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-lg'
-              }`}
-            >
-              {producto.stock === 0 ? 'Sin stock' : 'Agregar al carrito'}
-            </button>
-          </div>
+        <div className="lg:col-span-5">
+          <ProductPurchasePanel producto={producto} />
         </div>
       </div>
 
+      {/* Sección inferior a ancho completo con pestañas: Descripción / Información del producto */}
+      <section
+        aria-label="Detalles del producto"
+        className="mt-8 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
+      >
+        <div
+          role="tablist"
+          aria-label="Secciones de información del producto"
+          onKeyDown={handleTabKeyDown}
+          className="flex border-b border-slate-200 bg-slate-50/70 px-4 sm:px-5 gap-2 overflow-x-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-descripcion"
+            aria-selected={tabActiva === 'descripcion'}
+            aria-controls="panel-descripcion"
+            onClick={() => setTabActiva('descripcion')}
+            className={`py-2.5 px-4 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+              tabActiva === 'descripcion'
+                ? 'border-blue-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Descripción
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-informacion"
+            aria-selected={tabActiva === 'informacion'}
+            aria-controls="panel-informacion"
+            onClick={() => setTabActiva('informacion')}
+            className={`py-2.5 px-4 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+              tabActiva === 'informacion'
+                ? 'border-blue-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Información del producto
+          </button>
+        </div>
+
+        <div className="p-5 lg:p-6">
+          {tabActiva === 'descripcion' ? (
+            <div
+              role="tabpanel"
+              id="panel-descripcion"
+              aria-labelledby="tab-descripcion"
+              className="w-full"
+            >
+              {renderizarDescripcion(producto.descripcion)}
+            </div>
+          ) : (
+            <div
+              role="tabpanel"
+              id="panel-informacion"
+              aria-labelledby="tab-informacion"
+              className="w-full"
+            >
+              <table className="w-full text-sm border-collapse">
+                <tbody className="divide-y divide-slate-100">
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      Categoría
+                    </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">{categoriaNombre}</td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      Código / ID
+                    </th>
+                    <td className="sm:py-2.5 font-mono font-semibold text-slate-800">#{producto.id}</td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      Disponibilidad
+                    </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">{disponibilidadTexto}</td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      Modalidades de entrega
+                    </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">
+                      Envío a domicilio (Andreani) / Retiro gratis en local
+                    </td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      Medios de pago
+                    </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">
+                      Mercado Pago (tarjetas y dinero en cuenta)
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Grilla de productos relacionados */}
+      <RelatedProducts
+        categoriaId={producto.categoria_id}
+        categoriaNombre={categoriaNombre}
+        productoActualId={producto.id}
+      />
+
       <CartPanel />
-    </main>
+    </div>
   );
 }

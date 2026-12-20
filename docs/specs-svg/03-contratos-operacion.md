@@ -55,7 +55,8 @@ Todas las operaciones que alteran el inventario (`Producto.stock`) o el ciclo de
   - Si se creó `Cliente` `c`, se asignaron `c.nombre`, `c.email` y `c.telefono` a partir de `datosCliente`.
 - Tras generarse la solicitud de cobro en Mercado Pago:
   - Se asignó `p.estadoPago = "pendiente"`, `p.moneda = "ARS"`, `p.fechaExpiracion = o.fechaCreacion + 30 min`, y se persistió el enlace de pago en la orden.
-- Si ya existía una orden para `claveIdempotencia` con enlace de pago vigente: no se modificó ningún atributo ni se volvió a descontar inventario.
+  - Se calculó y emitió el `comprobanteToken` (firma HMAC-SHA256 ligada a `o.id` con secreto del servidor, sin requerir columna adicional en BD), incluyéndolo en la respuesta del checkout y en las `back_urls` de retorno de Mercado Pago (`success` y `pending`, propagado en la redirección hacia `/pago-exitoso`) para habilitar posteriormente `CO-13` en el canal cliente.
+- Si ya existía una orden para `claveIdempotencia` con enlace de pago vigente: no se modificó ningún atributo ni se volvió a descontar inventario, devolviendo igualmente el `comprobanteToken` correspondiente a esa orden.
 
 #### Formación / Ruptura de asociaciones
 - Se formó la composición `o` (1) `*--` (1..*) `io` (`Orden` contiene `ItemOrden`).
@@ -84,7 +85,7 @@ Todas las operaciones que alteran el inventario (`Producto.stock`) o el ciclo de
 ### Postcondiciones
 
 #### Creación de instancias
-- No se crearon instancias persistentes de dominio (ante confirmación de pago, únicamente se encolaron mensajes electrónicos efímeros de notificación de venta y, de corresponder, alertas reactivas de stock).
+- No se crearon instancias persistentes de dominio (ante una confirmación efectiva de pago `pendiente -> pagado`, únicamente se encolaron mensajes electrónicos efímeros de notificación de nueva venta, alertas reactivas de stock cuando correspondió y el correo al Cliente con su comprobante PDF adjunto; ante una transición efectiva a `reembolsado`, se encoló únicamente el correo al Cliente con el comprobante PDF adjunto llevando el sello `ANULADO - REEMBOLSADO`).
 
 #### Modificación de atributos
 Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exitosa) y dentro de una transacción atómica con `FOR UPDATE` sobre `Orden` `o`:
@@ -94,9 +95,10 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
      - Se actualizó `o.estadoComercial` a `"pagado"`.
      - Se actualizó `p.estadoPago` a `"aprobado"`, se registró `p.montoAbonado = montoAbonado` y se vinculó la referencia del pago confirmado a `o` (columna técnica `Orden.id_pago`).
      - No se volvió a descontar `Producto.stock` (el inventario ya había sido reservado en `CO-01`).
-     - Se evaluó el stock remanente de cada `Producto` de `o` para despachar alertas reactivas en segundo plano: si `stock == 0` se encoló alerta de producto agotado (sin alterar `activo`); si `0 < stock < 5` se encoló alerta de stock bajo; si `stock >= 5` no se encoló alerta de stock. Además, se encoló la notificación de nueva venta vía SMTP.
+     - Se evaluó el stock remanente de cada `Producto` de `o` para despachar alertas reactivas en segundo plano: si `stock == 0` se encoló alerta de producto agotado (sin alterar `activo`); si `0 < stock < 5` se encoló alerta de stock bajo; si `stock >= 5` no se encoló alerta de stock. Además, se encoló la notificación de nueva venta vía SMTP hacia administración.
+     - Si existía `Cliente` asociado a `o` con correo electrónico válido (`Cliente.email`), se encoló de forma post-commit y no bloqueante el envío SMTP al Cliente del comprobante PDF interno A4 adjunto (generado en memoria según `CO-13` / `RN-18`) junto con su enlace de descarga firmado con `comprobanteToken`.
    - **Si `o.estadoComercial == "pagado"` con la misma referencia de pago:**
-     - No se modificó ningún atributo ni se reenviaron correos (procesamiento idempotente).
+     - No se modificó ningún atributo ni se reenviaron correos a administración ni al Cliente (procesamiento idempotente).
    - **Si `o` no existía, `o.estadoComercial != "pendiente"` (con una referencia de pago distinta) o `montoAbonado < o.montoTotal`:**
      - No se confirmó `o`; se solicitó automáticamente el reembolso de `pagoExternoId` en Mercado Pago.
 
@@ -113,6 +115,7 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
      - Se actualizó `o.estadoComercial` a `"reembolsado"`.
      - Se estableció `e.estadoLogistico = nulo`.
      - Se actualizó `p.estadoPago` a `"reembolsado"`.
+     - Únicamente al haberse concretado esta transición hacia `"reembolsado"` (no ante webhooks repetidos sobre una orden ya reembolsada), si existía `Cliente.email` válido, se encoló de forma post-commit y no bloqueante el envío SMTP al Cliente del comprobante PDF adjunto llevando el sello `ANULADO - REEMBOLSADO` junto con su enlace de descarga firmado con `comprobanteToken`.
 
 4. **Caso pago aún en curso (`pending`, `in_process`, `authorized`):**
    - No se modificó ningún atributo; `o` permaneció en `"pendiente"` conservando la reserva de stock.
@@ -123,7 +126,7 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 ### Garantías ACID y Concurrencia
 - Si la consulta a Mercado Pago falla o devuelve un estado distinto de `200`, no se modifica ningún dato de dominio y el sistema retorna error temporal (`503`) para permitir el reintento del webhook.
 - El bloqueo `FOR UPDATE` sobre `Orden` serializa webhooks duplicados o concurrentes y una ejecución simultánea de `liberarOrdenesExpiradas` (`CO-03`), impidiendo confirmaciones y cancelaciones simultáneas o restituciones duplicadas de stock.
-- Las notificaciones SMTP en segundo plano se despachan únicamente tras confirmarse el `COMMIT` de la transición a `"pagado"`.
+- Todas las notificaciones SMTP en segundo plano (venta a administración, alertas reactivas de stock, comprobante PDF normal al Cliente en `pendiente -> pagado` y comprobante PDF con sello `ANULADO - REEMBOLSADO` en `-> reembolsado`) se despachan **estrictamente tras confirmarse el `COMMIT` de una transición efectiva** (garantizando idempotencia frente a notificaciones duplicadas). Un fallo del servidor SMTP o la ausencia de correo en `Cliente` se registra en logs pero nunca revierte la transición ni hace fallar la respuesta hacia Mercado Pago.
 
 ---
 
@@ -198,11 +201,11 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 
 ---
 
-## CO-05: `procesarReembolso`
+## CO-05: `procesarReembolso` (`reembolsarOrden`)
 
 - **Operación:** `procesarReembolso(ordenId)`
-- **Referencias cruzadas:** `CU-06` (Procesar Reembolso)
-- **Implementación de referencia:** `POST /api/ordenes/{orden_id}/reembolso` en [backend/app/main.py](../../backend/app/main.py).
+- **Referencias cruzadas:** `CU-06` (Procesar Reembolso), `CO-13` y `RN-18` (Comprobante PDF con sello `ANULADO - REEMBOLSADO`)
+- **Implementación de referencia:** `POST /api/ordenes/{orden_id}/reembolso` (`reembolsar_orden`) en [backend/app/main.py](../../backend/app/main.py) y [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py).
 
 ### Precondiciones
 1. El invocador posee autenticación válida de `Administrador`.
@@ -213,7 +216,7 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 ### Postcondiciones
 
 #### Creación de instancias
-- No se crearon instancias persistentes en el dominio local (se registró el reembolso total del cobro en Mercado Pago).
+- No se crearon instancias persistentes en el dominio local (se registró el reembolso total del cobro en Mercado Pago y, si la transición `pagado -> reembolsado` se concretó y existía `Cliente.email`, se generó en memoria el mensaje electrónico efímero con el comprobante PDF adjunto llevando el sello `ANULADO - REEMBOLSADO`).
 
 #### Modificación de atributos
 - **Si `o.estadoComercial == "pagado"` y Mercado Pago aceptó el reembolso (`200`/`201`):**
@@ -221,16 +224,18 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
   - Se actualizó `o.estadoComercial` a `"reembolsado"`.
   - Se estableció `e.estadoLogistico = nulo`.
   - Se actualizó `p.estadoPago` a `"reembolsado"`.
+  - Tras confirmarse el `COMMIT` de la transacción, se intentó de forma no bloqueante el envío SMTP al `Cliente.email` (cuando exista) del comprobante PDF adjunto llevando el sello `ANULADO - REEMBOLSADO` junto con su enlace de descarga firmado con `comprobanteToken`, devolviendo en la respuesta `comprobante_enviado: bool` (`true` si el envío se realizó con éxito; `false` si el cliente carece de correo o ocurrió un error SMTP).
 - **Si `o.estadoComercial` ya era `"reembolsado"`:**
-  - No se modificó ningún atributo, no se volvió a invocar a Mercado Pago ni se volvió a sumar inventario (operación idempotente).
+  - No se modificó ningún atributo, no se volvió a invocar a Mercado Pago, no se volvió a sumar inventario ni se reenvió correo automáticamente, devolviendo respuesta idempotente con `comprobante_enviado: false`.
 
 #### Formación / Ruptura de asociaciones
 - No se formó ni se rompió ninguna asociación.
 
 ### Garantías ACID y Concurrencia
 - **Trade-off deliberado de bloqueo sobre `Orden`:** La transacción mantiene el bloqueo exclusivo `SELECT ... FOR UPDATE` sobre `Orden` durante la llamada HTTP síncrona a la API de reembolsos de Mercado Pago (`mp_sdk.refund().create`). Aunque retener un lock de base de datos durante I/O de red suele evitarse en rutas de alto tráfico, este trade-off se justifica por la baja concurrencia administrativa de los reembolsos y garantiza estrictamente que dos solicitudes simultáneas no dupliquen el reembolso ni la restitución de stock, ni que la orden avance a `"enviado"` mientras se procesa la devolución.
-- **Restitución determinista de inventario:** En la implementación actual (`reembolsar_orden` con `psycopg2`), las cantidades se agregan desde `items_orden` con `GROUP BY producto_id ORDER BY producto_id` y se ejecutan sentencias atómicas `UPDATE productos SET stock = stock + cantidad WHERE id = producto_id` en orden ascendente por identificador (adquiriendo bloqueos implícitos de fila a nivel de PostgreSQL en orden determinista para evitar *deadlocks* y *lost updates*, sin un `SELECT ... FOR UPDATE` explícito previo sobre `Producto`).
-- Si Mercado Pago rechaza el reembolso o ocurre una falla de red, se ejecuta `ROLLBACK` dejando intactos tanto `o.estadoComercial` como `Producto.stock`.
+- **Restitución determinista de inventario:** En la implementación actual (`reembolsar_orden` vía SQLAlchemy + `_restaurar_stock_items`), las cantidades se consolidan por producto y se bloquean explícitamente con `SELECT ... FROM productos ... ORDER BY id FOR UPDATE` antes de sumar stock, previniendo *deadlocks* y *lost updates* con la misma garantía que `CO-01`, `CO-02`, `CO-03`, `CO-04` y `CO-07`.
+- **Aislamiento del envío SMTP post-commit:** El envío por correo del comprobante `ANULADO - REEMBOLSADO` se ejecuta estrictamente **después del `COMMIT` y fuera de cualquier bloqueo de base de datos**. Si falla SMTP o el cliente no tiene correo electrónico registrado, el error se captura y registra devolviendo respuesta exitosa (`200`) con `comprobante_enviado: false`: un error SMTP **nunca revierte el reembolso ni devuelve error `500`**.
+- Si Mercado Pago rechaza el reembolso o ocurre una falla de red antes del `COMMIT`, se ejecuta `ROLLBACK` dejando intactos tanto `o.estadoComercial` como `Producto.stock`.
 
 ---
 
@@ -393,3 +398,113 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
   1. Se valida unicidad *case-insensitive* (`LOWER(TRIM(nombre))`) y se inserta `cat` (ejecutando `flush()` para obtener `cat.id`; ante colisión concurrente `IntegrityError`, se aplica `ROLLBACK` y se responde `409`).
   2. Si `productoIds` no está vacío, se bloquean los productos candidatos mediante `SELECT ... FROM productos WHERE id IN (:ids) ORDER BY id ASC FOR UPDATE` (orden ascendente determinista para prevenir *deadlocks*), actualizando exclusivamente aquellos donde `categoria_id IS NULL`.
   3. Se confirma la transacción (`COMMIT`) devolviendo `cat`, `productos_restaurados` y `productos_omitidos`. Ante cualquier fallo se realiza `ROLLBACK` íntegro sin dejar categorías huérfanas ni reasociaciones parciales.
+
+---
+
+## CO-11: `revertirCambioProducto`
+
+- **Operación:** `revertirCambioProducto(productoId, atributosAnteriores, stockDelta)`
+- **Referencias cruzadas:** `CU-04` (Gestionar Catálogo e Importación Masiva — Subflujo G, acción Deshacer)
+- **Implementación de referencia:** `POST /api/admin/productos/{producto_id}/revertir` (`revertir_cambio_producto`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. Existe un `Producto` `prod` con identificador `productoId`.
+3. Si `atributosAnteriores` incluye `nombre`, su valor recortado no es vacío; si incluye `precio`, satisface `precio >= 0`.
+4. Si `stockDelta` es informado (entero positivo, negativo o cero; `stockDelta = stockAnterior - stockNuevo`), el stock resultante bajo bloqueo exclusivo satisface `prod.stock + stockDelta >= 0` (`RN-02`). Si `prod.stock + stockDelta < 0` debido a ventas concurrentes, la operación se rechaza con conflicto (`409 Conflict`).
+
+### Postcondiciones
+
+#### Creación de instancias
+- No se creó ninguna instancia.
+
+#### Modificación de atributos
+- **Compensación de inventario por delta:** Si `stockDelta != 0`, se actualizó `prod.stock = prod.stock + stockDelta` (nunca mediante sobrescritura absoluta del valor anterior), preservando íntegramente las ventas, reservas o restituciones ocurridas entre la edición original y el deshacer.
+- **Restauración de vigencia (deshacer baja lógica):** Si `atributosAnteriores` incluye `activo`, se actualizó `prod.activo = atributosAnteriores.activo` (reactivando un producto dado de baja lógica cuando `activo = verdadero`).
+- **Restauración de atributos de negocio:** Para cada campo provisto en `atributosAnteriores` (`nombre`, `precio`, `descripcion`), se restauró su valor anterior en `prod`.
+- **Resolución defensiva de categoría previa:** Si `atributosAnteriores` solicita restaurar una categoría (`actualizarCategoria = verdadero`):
+  - Si `categoriaIdAnterior` es `NULL` o corresponde a una `Categoria` existente `cat`, se actualizó `prod.categoria_id = categoriaIdAnterior` (`categoria_omitida = falso`).
+  - Si `categoriaIdAnterior` ya no existe (categoría eliminada en el ínterin), se conservó `prod.categoria_id = NULL` (`"General"`) y se informó `categoria_omitida = verdadero`.
+- No se recuperaron archivos de `ImagenProducto` que hubieran sido eliminados físicamente del almacenamiento en la edición original.
+
+#### Formación / Ruptura de asociaciones
+- Si cambió `prod.categoria_id`, se rompió la asociación `Categoria -- prod` anterior (si existía) y se formó la asociación con la `Categoria` previa (si seguía vigente).
+
+### Garantías ACID y Concurrencia
+- Toda la reversión se ejecuta en una **única transacción atómica** con bloqueo pesimista `SELECT ... FROM productos WHERE id = :producto_id FOR UPDATE`, serializándola frente a `crearOrden` (`CO-01`), compensaciones (`CO-02`, `CO-03`, `CO-05`, `CO-07`) y ediciones concurrentes.
+- Si `prod.stock + stockDelta < 0`, la transacción aborta (`ROLLBACK`) y devuelve `409 Conflict` sin modificar `stock` ni ningún otro atributo del producto.
+
+---
+
+## CO-12: `revertirEstadoEnvio`
+
+- **Operación:** `revertirEstadoEnvio(ordenId, estadoEnvioAnterior, estadoEnvioEsperado)`
+- **Referencias cruzadas:** `CU-05` (Gestionar Órdenes, Logística y Comprobantes PDF — Subflujo B, acción Deshacer)
+- **Implementación de referencia:** `POST /api/admin/ordenes/{orden_id}/revertir-estado-envio` (`revertir_estado_envio`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. Existe una `Orden` `o` con identificador `ordenId`.
+3. `o.estadoComercial` pertenece al conjunto `{"pagado", "enviado"}` (`RN-12`); si la orden pasó a `"entregado"`, `"reembolsado"` o `"cancelado"`, la reversión se rechaza con conflicto (`409 Conflict`).
+4. `estadoEnvioAnterior` es `NULL` o pertenece al conjunto válido `{"Preparando", "Listo para Retiro", "Enviado", "Entregado"}`.
+5. Si se informa `estadoEnvioEsperado`, el estado logístico actual bajo bloqueo coincide exactamente (`o.estadoEnvio == estadoEnvioEsperado`); si otro operador o proceso ya lo modificó concurrentemente, la operación se rechaza con conflicto (`409 Conflict`).
+
+### Postcondiciones
+
+#### Creación de instancias
+- No se creó ninguna instancia.
+
+#### Modificación de atributos
+- Se restauró `o.estadoEnvio = estadoEnvioAnterior`.
+- Se preservaron inalterados `o.estadoComercial`, `Pago`, `ItemOrden` y `Producto.stock`.
+
+#### Formación / Ruptura de asociaciones
+- No se formó ni se rompió ninguna asociación.
+
+### Garantías ACID y Concurrencia
+- La validación de `o.estadoComercial`, la comprobación optimista contra `estadoEnvioEsperado` y la restauración de `o.estadoEnvio` se ejecutan dentro de una **única transacción atómica** con `SELECT ... FROM ordenes WHERE id = :orden_id FOR UPDATE`, previniendo carreras frente a reembolsos (`CO-05`), webhooks (`CO-02`) o cambios logísticos concurrentes.
+
+---
+
+## CO-13: `generarComprobantePDF`
+
+- **Operación:** `generarComprobantePDF(ordenId, canal, credencial)`
+- **Referencias cruzadas:** `CU-01` (Procesar Compra y Checkout — paso 12), `CU-02` (Confirmar o Rechazar Pago vía Webhook), `CU-05` (Gestionar Órdenes, Logística y Comprobantes PDF — Subflujo C) y `CU-06` (Procesar Reembolso)
+- **Implementación actual:**
+  - Canal Administrador (descarga): `GET /api/admin/ordenes/{orden_id}/comprobante.pdf` (autenticado vía `X-Admin-Token`)
+  - Canal Cliente (descarga): `GET /api/ordenes/{orden_id}/comprobante.pdf?token={token}` (autenticado vía firma HMAC-SHA256 con `hmac.compare_digest`)
+  - Canal Administrador (reenvío manual por correo): `POST /api/admin/ordenes/{orden_id}/reenviar-comprobante` (autenticado vía `X-Admin-Token`)
+  - Módulos: [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py) y [backend/app/main.py](../../backend/app/main.py) *(unifica además el alias legado `GET /api/ordenes/{orden_id}/factura`)*.
+
+### Precondiciones
+1. `canal` pertenece al conjunto `{"admin", "cliente", "admin_reenvio"}`.
+2. **Autorización previa a cualquier consulta de datos personales (PII):**
+   - Si `canal ∈ {"admin", "admin_reenvio"}`: `credencial` corresponde a un `X-Admin-Token` válido (`401 Unauthorized` si está ausente o no coincide).
+   - Si `canal == "cliente"`: `credencial` es un `token` no vacío cuya firma HMAC-SHA256 calculada sobre `ordenId` con el secreto del servidor coincide en tiempo constante (`hmac.compare_digest`) (`403 Forbidden` si está ausente o es inválido, sin revelar existencia de la orden ni PII).
+3. Existe una `Orden` `o` con identificador `ordenId` (`404 Not Found` si no existe).
+4. `o.estadoComercial` pertenece al conjunto `{"pagado", "enviado", "entregado", "reembolsado"}` (`409 Conflict` si `o.estadoComercial ∈ {"pendiente", "cancelado"}`).
+5. Si `canal == "admin_reenvio"`: la orden tiene un `Cliente` asociado con dirección de correo electrónico no vacía (`Cliente.email`) (`400 Bad Request` si no posee destinatario) y el servicio SMTP está disponible para despachar el mensaje (`502`/`503` si falla la entrega explícita).
+
+### Postcondiciones
+
+#### Creación de instancias
+- No se creó ninguna instancia persistente en base de datos.
+- Se generó dinámicamente en memoria un documento binario PDF A4 conteniendo:
+  - Encabezado de **ElectroStore**, numeración derivada (`CMP-{ordenId:06d}`), fecha de compra/emisión, estado comercial y referencia de pago confirmada (`id_pago` cuando exista).
+  - Leyenda obligatoria visible: *"Documento interno no válido como factura fiscal"*.
+  - Datos del comprador (`Cliente.nombre`, `Cliente.email`, `Cliente.telefono` cuando exista cliente asociado) y datos de entrega (`Retiro en local` o dirección formateada a partir de `Orden.direccion_envio`).
+  - Tabla de líneas de `ItemOrden` con cantidad, `ItemOrden.precio_unitario` histórico congelado, subtotal por ítem, `Orden.costo_envio` (cuando corresponda) y `Orden.total` persistido.
+  - Sello prominente de anulación (`ANULADO - REEMBOLSADO`) cuando `o.estadoComercial == "reembolsado"`.
+- **Si `canal ∈ {"admin", "cliente"}`:** se entregó el PDF como respuesta descargable (`Content-Type: application/pdf`, `Content-Disposition: attachment; filename="comprobante_orden_{ordenId}.pdf"`, `Cache-Control: no-store`).
+- **Si `canal == "admin_reenvio"`:** se generó y transmitió mediante SMTP un correo electrónico efímero dirigido a `Cliente.email` adjuntando `comprobante_orden_{ordenId}.pdf` (con sello `ANULADO - REEMBOLSADO` si corresponde) e incluyendo el enlace directo de descarga con `comprobanteToken`, devolviendo confirmación al Administrador (`comprobante_enviado: true` y correo destinatario).
+
+#### Modificación de atributos
+- No se modificó ningún atributo persistido en base de datos (operación estrictamente de solo lectura).
+
+#### Formación / Ruptura de asociaciones
+- No se formó ni se rompió ninguna asociación.
+
+### Garantías ACID y Concurrencia
+- Opera bajo lectura consistente (sin mutaciones de BD ni bloqueos de escritura `FOR UPDATE`) y genera el PDF completamente en memoria (`BytesIO` / `StreamingResponse` o adjunto en memoria) sin escribir archivos temporales persistentes en disco.
+- En el canal cliente, la verificación criptográfica HMAC en tiempo constante (`hmac.compare_digest`) se ejecuta **antes** de consultar la orden en base de datos, impidiendo la enumeración de órdenes o exposición de PII mediante identificadores secuenciales.
+- Al no modificar estado persistido ni tener efectos secundarios sobre el dominio, tanto la descarga como el reenvío manual quedan fuera del alcance de `RN-17` (Undo / `Ctrl+Z`).

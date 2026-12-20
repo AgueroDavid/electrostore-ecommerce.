@@ -14,12 +14,13 @@ from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from dotenv import load_dotenv
 from fpdf import FPDF
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header, Query
+from starlette.datastructures import Headers
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import psycopg2
@@ -46,6 +47,14 @@ from app.security.webhook_signature import (
 )
 
 from app.andreani import cotizar_envio
+from app.comprobante_pdf import (
+    ESTADOS_COMPROBANTE_HABILITADOS,
+    SELLO_ANULADO_REEMBOLSADO,
+    construir_url_comprobante_cliente,
+    generar_comprobante_pdf_bytes,
+    generar_comprobante_token,
+    validar_comprobante_token,
+)
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -226,7 +235,10 @@ async def enviar_alerta_venta(detalles_venta: dict):
         body=mensaje_html,
         subtype=MessageType.html
     )
-    await fm.send_message(message)
+    try:
+        await fm.send_message(message)
+    except Exception:
+        logger.exception("Error SMTP enviando alerta de nueva venta para orden %s", orden_id)
 
 
 async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock_actual: int):
@@ -275,7 +287,10 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
         body=mensaje_html,
         subtype=MessageType.html
     )
-    await fm.send_message(message)
+    try:
+        await fm.send_message(message)
+    except Exception:
+        logger.exception("Error SMTP enviando alerta de stock bajo para producto %s", producto_id)
 
 
 async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
@@ -324,7 +339,127 @@ async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
         body=mensaje_html,
         subtype=MessageType.html
     )
+    try:
+        await fm.send_message(message)
+    except Exception:
+        logger.exception("Error SMTP enviando alerta de stock agotado para producto %s", producto_id)
+
+
+async def enviar_comprobante_email(
+    orden_id: int,
+    destinatario: str,
+    nombre_cliente: str,
+    estado_orden: str,
+    total: float,
+    pdf_bytes: bytes,
+    *,
+    es_reembolso: bool = False,
+) -> bool:
+    """Envía por SMTP el comprobante interno A4 en PDF adjunto + enlace firmado (RN-18)."""
+    correo = (destinatario or "").strip()
+    if not correo:
+        logger.info("Orden %s sin email de cliente; se omite envío de comprobante PDF", orden_id)
+        return False
+
+    es_anulado = es_reembolso or (estado_orden or "").lower() == "reembolsado"
+    numero_comprobante = f"CMP-{int(orden_id):06d}"
+    saludo = f"Hola {nombre_cliente.strip()}," if (nombre_cliente or "").strip() else "Hola,"
+    enlace_descarga = construir_url_comprobante_cliente(orden_id)
+    total_str = f"$ {float(total):,.2f}"
+
+    if es_anulado:
+        asunto = f"Comprobante {SELLO_ANULADO_REEMBOLSADO} - Orden #{orden_id} ({numero_comprobante}) | ElectroStore"
+        titulo = f"{SELLO_ANULADO_REEMBOLSADO}"
+        gradiente = "#dc2626 0%, #991b1b 100%"
+        contenido_html = f"""
+            <p style="margin: 0 0 16px 0; font-size: 16px; color: #1f2937;">{saludo}</p>
+            <p style="margin: 0 0 16px 0; font-size: 15px; color: #374151;">
+                Te confirmamos que el reembolso de tu orden <strong>#{orden_id}</strong> ({numero_comprobante}) por <strong>{total_str}</strong> fue procesado correctamente.
+            </p>
+            <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 14px; margin-bottom: 18px; text-align: center;">
+                <strong style="color: #991b1b; font-size: 15px;">{SELLO_ANULADO_REEMBOLSADO}</strong>
+                <p style="margin: 6px 0 0 0; color: #7f1d1d; font-size: 13px;">Adjuntamos tu comprobante actualizado con el sello de anulación.</p>
+            </div>
+            <p style="margin: 0 0 18px 0; text-align: center;">
+                <a href="{enlace_descarga}" style="display: inline-block; background: #991b1b; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: 700;">
+                    Descargar comprobante anulado (PDF)
+                </a>
+            </p>
+            <p style="margin: 0; font-size: 12px; color: #6b7280;">Documento interno no válido como factura fiscal.</p>
+        """
+    else:
+        asunto = f"Tu comprobante de compra - Orden #{orden_id} ({numero_comprobante}) | ElectroStore"
+        titulo = f"¡Pago confirmado! Orden #{orden_id}"
+        gradiente = "#059669 0%, #047857 100%"
+        contenido_html = f"""
+            <p style="margin: 0 0 16px 0; font-size: 16px; color: #1f2937;">{saludo}</p>
+            <p style="margin: 0 0 16px 0; font-size: 15px; color: #374151;">
+                Confirmamos tu compra correspondiente a la orden <strong>#{orden_id}</strong> ({numero_comprobante}) por un total de <strong>{total_str}</strong>.
+            </p>
+            <p style="margin: 0 0 18px 0; font-size: 14px; color: #4b5563;">
+                Adjuntamos tu comprobante interno en formato PDF. También podés descargarlo nuevamente desde el siguiente enlace:
+            </p>
+            <p style="margin: 0 0 18px 0; text-align: center;">
+                <a href="{enlace_descarga}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: 700;">
+                    Descargar comprobante (PDF)
+                </a>
+            </p>
+            <p style="margin: 0; font-size: 12px; color: #6b7280;">Documento interno no válido como factura fiscal.</p>
+        """
+
+    mensaje_html = _render_email_html(
+        titulo,
+        gradiente,
+        contenido_html,
+        "ElectroStore - Comprobantes de Compra",
+    )
+
+    adjunto_pdf = UploadFile(
+        filename=f"comprobante_orden_{orden_id}.pdf",
+        file=BytesIO(pdf_bytes),
+        headers=Headers({"content-type": "application/pdf"}),
+    )
+
+    message = MessageSchema(
+        subject=asunto,
+        recipients=[correo],  # type: ignore
+        body=mensaje_html,
+        subtype=MessageType.html,
+        attachments=[adjunto_pdf],
+    )
     await fm.send_message(message)
+    return True
+
+
+async def enviar_comprobante_email_seguro(
+    orden_id: int,
+    destinatario: str,
+    nombre_cliente: str,
+    estado_orden: str,
+    total: float,
+    pdf_bytes: bytes,
+    *,
+    es_reembolso: bool = False,
+) -> bool:
+    """Envoltorio tolerante a fallos SMTP para envíos post-commit no bloqueantes (CO-02 / CO-05)."""
+    try:
+        return await enviar_comprobante_email(
+            orden_id=orden_id,
+            destinatario=destinatario,
+            nombre_cliente=nombre_cliente,
+            estado_orden=estado_orden,
+            total=total,
+            pdf_bytes=pdf_bytes,
+            es_reembolso=es_reembolso,
+        )
+    except Exception:
+        logger.exception(
+            "Error SMTP al enviar comprobante PDF de orden %s (es_reembolso=%s) a %s",
+            orden_id,
+            es_reembolso,
+            destinatario,
+        )
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -767,6 +902,67 @@ def actualizar_estado_envio(
     return {"mensaje": "Estado de envío actualizado", "estado_envio": orden.estado_envio}
 
 
+class OrdenRevertirEstadoEnvioIn(BaseModel):
+    estado_envio_anterior: str | None = None
+    estado_envio_esperado: str | None = None
+
+
+class OrdenRevertirEstadoEnvioOut(BaseModel):
+    orden_id: int
+    estado_envio: str | None
+    detail: str
+
+
+@app.post(
+    "/api/admin/ordenes/{orden_id}/revertir-estado-envio",
+    response_model=OrdenRevertirEstadoEnvioOut,
+)
+def revertir_estado_envio(
+    orden_id: int,
+    payload: OrdenRevertirEstadoEnvioIn,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    estados_envio_validos = {"Preparando", "Listo para Retiro", "Enviado", "Entregado"}
+    if payload.estado_envio_anterior is not None and payload.estado_envio_anterior not in estados_envio_validos:
+        raise HTTPException(
+            status_code=400,
+            detail="Estado de envío anterior inválido. Valores permitidos: Preparando, Listo para Retiro, Enviado, Entregado o null",
+        )
+
+    orden = db.scalars(
+        select(Orden)
+        .where(Orden.id == orden_id)
+        .with_for_update()
+    ).first()
+    if orden is None:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+    if orden.estado not in {"pagado", "enviado"}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"No se puede revertir el estado logístico: la orden está en estado '{orden.estado}'",
+        )
+    if (
+        "estado_envio_esperado" in payload.model_fields_set
+        and orden.estado_envio != payload.estado_envio_esperado
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="El estado de envío fue modificado concurrentemente por otra operación",
+        )
+
+    orden.estado_envio = payload.estado_envio_anterior
+    db.commit()
+    db.refresh(orden)
+
+    etiqueta = orden.estado_envio or "Sin estado"
+    return OrdenRevertirEstadoEnvioOut(
+        orden_id=orden.id,
+        estado_envio=orden.estado_envio,
+        detail=f"Estado de envío de orden #{orden.id} revertido a '{etiqueta}'.",
+    )
+
+
 def _restaurar_stock_items(db: Session, items: list[ItemOrden]) -> None:
     cantidades: dict[int, int] = defaultdict(int)
     for item in items:
@@ -812,9 +1008,26 @@ def eliminar_orden(
         db.delete(orden)
 
 
+def _siguiente_orden_categoria(db: Session) -> int:
+    max_orden = db.scalar(select(func.max(Categoria.orden)))
+    return 0 if max_orden is None else int(max_orden) + 1
+
+
+def _normalizar_orden_categorias(db: Session) -> list[Categoria]:
+    categorias = list(
+        db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.id.asc())).all()
+    )
+    ordenes = [cat.orden for cat in categorias]
+    if len(set(ordenes)) != len(ordenes) or any(o is None for o in ordenes):
+        for idx, cat in enumerate(categorias):
+            cat.orden = idx
+        db.commit()
+    return categorias
+
+
 @app.get("/api/categorias", response_model=list[CategoriaOut])
 def listar_categorias(db: Session = Depends(get_db)):
-    return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
+    return _normalizar_orden_categorias(db)
 
 
 class CategoriaCreate(BaseModel):
@@ -873,8 +1086,7 @@ def crear_categoria(
     if categoria_existente:
         raise HTTPException(status_code=409, detail="La categoría ya existe")
 
-    max_orden = db.scalar(select(func.max(Categoria.orden))) or 0
-    nueva = Categoria(nombre=nombre, orden=max_orden + 1)
+    nueva = Categoria(nombre=nombre, orden=_siguiente_orden_categoria(db))
     db.add(nueva)
     try:
         db.commit()
@@ -901,7 +1113,7 @@ def reordenar_categorias(
         if categoria:
             categoria.orden = item.orden
     db.commit()
-    return db.scalars(select(Categoria).order_by(Categoria.orden.asc(), Categoria.nombre)).all()
+    return _normalizar_orden_categorias(db)
 
 
 @app.put("/api/categorias/{categoria_id}", response_model=CategoriaOut)
@@ -958,7 +1170,7 @@ def restaurar_categoria(
     orden_final = (
         payload.orden
         if payload.orden is not None
-        else (db.scalar(select(func.max(Categoria.orden))) or 0) + 1
+        else _siguiente_orden_categoria(db)
     )
 
     nueva = Categoria(nombre=nombre, orden=orden_final)
@@ -1059,6 +1271,7 @@ def eliminar_categoria(
 def obtener_productos(
     nombre: str | None = None,
     categoria_id: int | None = None,
+    categoria: str | None = None,
     sort: str | None = None,
     ver_todos: bool = False,
     db: Session = Depends(get_db),
@@ -1070,7 +1283,9 @@ def obtener_productos(
     )
     if nombre:
         query = query.where(Producto.nombre.ilike(f"%{nombre}%"))
-    if categoria_id:
+    if (categoria or "").strip().lower() == "general":
+        query = query.where(Producto.categoria_id.is_(None))
+    elif categoria_id:
         query = query.where(Producto.categoria_id == categoria_id)
 
     if not ver_todos:
@@ -1150,22 +1365,52 @@ def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
         db.delete(imagen)
 
 
+def _parsear_categoria_id_form(raw: str | None, db: Session) -> tuple[bool, int | None]:
+    """
+    Parsea `categoria_id` proveniente de FormData diferenciando:
+    - campo omitido (`None`) -> (False, None)
+    - desvinculación explícita a General ("", "null", "none", "0", "general") -> (True, None)
+    - ID entero positivo -> valida existencia en BD (404 si no existe) y retorna (True, id)
+    """
+    if raw is None:
+        return False, None
+
+    texto = raw.strip()
+    if texto == "" or texto.lower() in {"null", "none", "0", "general"}:
+        return True, None
+
+    try:
+        cat_id = int(texto)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail="categoria_id debe ser un entero válido o vacío para General",
+        )
+    if cat_id <= 0:
+        return True, None
+
+    if not db.get(Categoria, cat_id):
+        raise HTTPException(status_code=404, detail="Categoría no encontrada")
+    return True, cat_id
+
+
 @app.post("/api/productos", response_model=ProductoOut, status_code=status.HTTP_201_CREATED)
 def crear_producto(
     nombre: str = Form(...),
     precio: float = Form(...),
     stock: int = Form(10),
-    categoria_id: int | None = Form(None),
+    categoria_id: str | None = Form(None),
     descripcion: str | None = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
+    _, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
     nuevo_producto = Producto(
         nombre=nombre,
         precio=Decimal(str(precio)),
         stock=stock,
-        categoria_id=categoria_id,
+        categoria_id=cat_id_final,
         descripcion=descripcion,
         activo=True,
     )
@@ -1175,8 +1420,12 @@ def crear_producto(
     _guardar_imagenes_producto(nuevo_producto, images, db)
 
     db.commit()
-    db.refresh(nuevo_producto)
-    return nuevo_producto
+    creado = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.id == nuevo_producto.id)
+    ).first()
+    return creado or nuevo_producto
 
 
 def _normalizar_columna_excel(valor) -> str:
@@ -1262,7 +1511,10 @@ async def importar_productos_excel(
                             select(Categoria).where(func.lower(func.trim(Categoria.nombre)) == clave_categoria)
                         ).first()
                         if not categoria:
-                            categoria = Categoria(nombre=categoria_nombre)
+                            categoria = Categoria(
+                                nombre=categoria_nombre,
+                                orden=_siguiente_orden_categoria(db),
+                            )
                             db.add(categoria)
                             db.flush()
                         categoria_id = categoria.id
@@ -1319,12 +1571,13 @@ def eliminar_producto(
 
 @app.put("/api/admin/productos/{producto_id}", response_model=ProductoOut)
 @app.put("/api/productos/{producto_id}", response_model=ProductoOut)
-def actualizar_producto(
+async def actualizar_producto(
     producto_id: int,
+    request: Request,
     nombre: str = Form(None),
     precio: float = Form(None),
     stock: int = Form(None),
-    categoria_id: int = Form(None),
+    categoria_id: str | None = Form(None),
     descripcion: str = Form(None),
     activo: bool = Form(None),
     imagenes_existentes: str = Form(default="[]"),
@@ -1336,12 +1589,29 @@ def actualizar_producto(
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    if nombre is not None: producto.nombre = nombre
-    if precio is not None: producto.precio = Decimal(str(precio))
-    if stock is not None: producto.stock = stock
-    if categoria_id is not None: producto.categoria_id = categoria_id
-    if descripcion is not None: producto.descripcion = descripcion
-    if activo is not None: producto.activo = activo
+    if nombre is not None:
+        producto.nombre = nombre
+    if precio is not None:
+        producto.precio = Decimal(str(precio))
+    if stock is not None:
+        producto.stock = stock
+
+    form_data = await request.form()
+    categoria_enviada = "categoria_id" in form_data
+    categoria_raw = form_data.get("categoria_id") if categoria_enviada else None
+    categoria_str = categoria_raw if isinstance(categoria_raw, str) else categoria_id
+    if categoria_enviada:
+        _, cat_id_final = _parsear_categoria_id_form(categoria_str or "", db)
+        producto.categoria_id = cat_id_final
+    elif categoria_id is not None:
+        actualizar_cat, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
+        if actualizar_cat:
+            producto.categoria_id = cat_id_final
+
+    if descripcion is not None:
+        producto.descripcion = descripcion
+    if activo is not None:
+        producto.activo = activo
 
     # Procesar imágenes existentes
     try:
@@ -1388,8 +1658,13 @@ def actualizar_producto(
             )
 
     db.commit()
-    db.refresh(producto)
-    return producto
+    db.expire_all()
+    actualizado = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.id == producto_id)
+    ).first()
+    return actualizado or producto
 
 
 @app.patch("/api/productos/{producto_id}/stock", response_model=ProductoOut)
@@ -1405,8 +1680,113 @@ def actualizar_stock(
     
     producto.stock = stock
     db.commit()
-    db.refresh(producto)
-    return producto
+    db.expire_all()
+    actualizado = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
+        .where(Producto.id == producto_id)
+    ).first()
+    return actualizado or producto
+
+
+class ProductoRevertirIn(BaseModel):
+    nombre: str | None = None
+    precio: Decimal | None = Field(default=None, ge=0)
+    descripcion: str | None = None
+    categoria_id: int | None = None
+    activo: bool | None = None
+    stock_delta: int | None = None
+
+
+class ProductoRevertirOut(BaseModel):
+    producto: ProductoOut
+    categoria_omitida: bool = False
+    detail: str
+
+
+@app.post(
+    "/api/admin/productos/{producto_id}/revertir",
+    response_model=ProductoRevertirOut,
+)
+def revertir_cambio_producto(
+    producto_id: int,
+    payload: ProductoRevertirIn,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    campos_enviados = payload.model_fields_set
+
+    producto = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.categoria_rel), selectinload(Producto.imagenes))
+        .where(Producto.id == producto_id)
+        .with_for_update()
+    ).first()
+    if producto is None:
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+
+    if "nombre" in campos_enviados:
+        nombre_limpio = (payload.nombre or "").strip()
+        if not nombre_limpio:
+            raise HTTPException(status_code=400, detail="El nombre del producto no puede estar vacío")
+        producto.nombre = nombre_limpio
+
+    if "precio" in campos_enviados:
+        if payload.precio is None:
+            raise HTTPException(status_code=400, detail="El precio del producto no puede ser nulo")
+        producto.precio = payload.precio
+
+    if "descripcion" in campos_enviados:
+        producto.descripcion = payload.descripcion
+
+    if "activo" in campos_enviados:
+        if payload.activo is None:
+            raise HTTPException(status_code=400, detail="El estado activo no puede ser nulo")
+        producto.activo = payload.activo
+
+    categoria_omitida = False
+    if "categoria_id" in campos_enviados:
+        if payload.categoria_id is None:
+            producto.categoria_id = None
+        else:
+            categoria_previa = db.get(Categoria, payload.categoria_id)
+            if categoria_previa is not None:
+                producto.categoria_id = categoria_previa.id
+            else:
+                producto.categoria_id = None
+                categoria_omitida = True
+
+    if "stock_delta" in campos_enviados and payload.stock_delta is not None and payload.stock_delta != 0:
+        stock_resultante = producto.stock + payload.stock_delta
+        if stock_resultante < 0:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Conflicto de inventario: no se puede revertir el stock de '{producto.nombre}' "
+                    f"(stock actual {producto.stock}, delta {payload.stock_delta:+d}) debido a ventas concurrentes."
+                ),
+            )
+        producto.stock = stock_resultante
+
+    db.commit()
+    db.expire(producto, ["categoria_rel"])
+    # Recargar relaciones para respuesta limpia
+    producto_actualizado = db.scalars(
+        select(Producto)
+        .options(selectinload(Producto.categoria_rel), selectinload(Producto.imagenes))
+        .where(Producto.id == producto_id)
+    ).first()
+
+    detalle = f"Cambio revertido en '{producto_actualizado.nombre}'."
+    if categoria_omitida:
+        detalle += " La categoría anterior ya no existe, por lo que quedó en 'General'."
+
+    return ProductoRevertirOut(
+        producto=ProductoOut.model_validate(producto_actualizado),
+        categoria_omitida=categoria_omitida,
+        detail=detalle,
+    )
 
 
 @dataclass(frozen=True)
@@ -1681,10 +2061,20 @@ async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float
 
 # El retorno solo redirige; el webhook firmado procesa los pagos.
 @app.get("/api/mp/retorno/{estado}")
-def retorno_mercadopago(estado: str, external_reference: str | None = Query(default=None)):
+def retorno_mercadopago(
+    estado: str,
+    external_reference: str | None = Query(default=None),
+    token: str | None = Query(default=None),
+):
     frontend_url = get_settings().frontend_url.rstrip("/")
     if estado == "success":
-        destino = f"/pago-exitoso?orden={external_reference}"
+        params: dict[str, str] = {}
+        if external_reference:
+            params["orden"] = external_reference
+        if token:
+            params["token"] = token
+        query = f"?{urlencode(params)}" if params else ""
+        destino = f"/pago-exitoso{query}"
     elif estado == "failure":
         destino = "/checkout"
     else:
@@ -1730,6 +2120,7 @@ async def crear_orden(
             return {
                 "id": nueva_orden.id,
                 "init_point": nueva_orden.init_point,
+                "comprobante_token": generar_comprobante_token(nueva_orden.id),
             }
         if nueva_orden.estado != "pendiente":
             raise HTTPException(
@@ -1790,6 +2181,7 @@ async def crear_orden(
                 return {
                     "id": nueva_orden.id,
                     "init_point": nueva_orden.init_point,
+                    "comprobante_token": generar_comprobante_token(nueva_orden.id),
                 }
             if nueva_orden.estado != "pendiente":
                 raise HTTPException(
@@ -1850,14 +2242,15 @@ async def crear_orden(
             "street_number": int(dir_data.get("numero", 0)) if str(dir_data.get("numero", "0")).isdigit() else 0
         }
 
+    comprobante_token = generar_comprobante_token(orden_id)
     fecha_creacion = nueva_orden.fecha_creacion or datetime.now(timezone.utc)
     preference_data = {
         "items": items_mp,
         "payer": payer_data,
         "back_urls": {
-            "success": f"{public_api_url}/api/mp/retorno/success",
+            "success": f"{public_api_url}/api/mp/retorno/success?{urlencode({'token': comprobante_token})}",
             "failure": f"{public_api_url}/api/mp/retorno/failure",
-            "pending": f"{public_api_url}/api/mp/retorno/pending",
+            "pending": f"{public_api_url}/api/mp/retorno/pending?{urlencode({'token': comprobante_token})}",
         },
         "notification_url": (
             f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
@@ -1910,6 +2303,7 @@ async def crear_orden(
     return {
         "id": orden_id,
         "init_point": nueva_orden.init_point,
+        "comprobante_token": comprobante_token,
     }
 
 
@@ -2102,6 +2496,23 @@ def _procesar_pago_mercadopago(
         }
 
         background_tasks.add_task(enviar_alerta_venta, detalles_venta)
+        if cliente and (cliente.email or "").strip():
+            try:
+                pdf_bytes = generar_comprobante_pdf_bytes(orden)
+                background_tasks.add_task(
+                    enviar_comprobante_email_seguro,
+                    orden.id,
+                    cliente.email,
+                    cliente.nombre or "",
+                    orden.estado,
+                    float(orden.total),
+                    pdf_bytes,
+                    es_reembolso=False,
+                )
+            except Exception:
+                logger.exception(
+                    "Error generando comprobante PDF post-commit para orden %s", orden_id
+                )
         logger.info("Orden %s marcada como pagada sin volver a descontar stock", orden_id)
         return ResultadoPago(
             resultado="ok",
@@ -2138,6 +2549,30 @@ def _procesar_pago_mercadopago(
             nuevo_estado="reembolsado",
             payment_id=payment_id,
         )
+        if reembolsada:
+            try:
+                orden_reemb = _cargar_orden_para_comprobante(db, orden_id)
+                if (
+                    orden_reemb
+                    and orden_reemb.cliente
+                    and (orden_reemb.cliente.email or "").strip()
+                ):
+                    pdf_bytes = generar_comprobante_pdf_bytes(orden_reemb)
+                    background_tasks.add_task(
+                        enviar_comprobante_email_seguro,
+                        orden_reemb.id,
+                        orden_reemb.cliente.email,
+                        orden_reemb.cliente.nombre or "",
+                        orden_reemb.estado,
+                        float(orden_reemb.total),
+                        pdf_bytes,
+                        es_reembolso=True,
+                    )
+            except Exception:
+                logger.exception(
+                    "Error preparando comprobante ANULADO - REEMBOLSADO post-commit para orden %s",
+                    orden_id,
+                )
         logger.info(
             "Pago %s con estado %s. Orden %s reembolsada=%s",
             payment_id,
@@ -2211,88 +2646,216 @@ async def mercadopago_webhook(
 
 # TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.post("/api/ordenes/{orden_id}/reembolso")
-def reembolsar_orden(
+async def reembolsar_orden(
     orden_id: int,
+    db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
-    settings = get_settings()
-    conn = None
-    cur = None
     try:
-        conn = psycopg2.connect(settings.database_url)
-        conn.autocommit = False
-        cur = conn.cursor()
+        orden = db.scalars(
+            select(Orden)
+            .options(
+                selectinload(Orden.items).joinedload(ItemOrden.producto),
+                joinedload(Orden.cliente),
+            )
+            .where(Orden.id == orden_id)
+            .with_for_update()
+        ).unique().first()
 
-        cur.execute(
-            "SELECT id_pago, estado FROM ordenes WHERE id = %s FOR UPDATE",
-            (orden_id,),
-        )
-        row = cur.fetchone()
-        if row is None or row[0] is None:
-            raise HTTPException(status_code=404, detail="Orden no encontrada o sin pago registrado")
-
-        payment_id, estado_actual = row
-        if estado_actual in {"reembolsado", "refunded"}:
-            return {"mensaje": "La orden ya estaba reembolsada", "status": "success"}
-        if estado_actual != "pagado":
+        if orden is None or orden.id_pago is None:
+            db.rollback()
             raise HTTPException(
-                status_code=409,
-                detail=f"No se puede reembolsar una orden en estado {estado_actual}",
+                status_code=404,
+                detail="Orden no encontrada o sin pago registrado",
             )
 
+        estado_actual = (orden.estado or "").lower()
+        if estado_actual in {"reembolsado", "refunded"}:
+            db.rollback()
+            return {
+                "mensaje": "La orden ya estaba reembolsada",
+                "status": "success",
+                "comprobante_enviado": False,
+            }
+        if estado_actual != "pagado":
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=f"No se puede reembolsar una orden en estado {orden.estado}",
+            )
+
+        payment_id_raw = str(orden.id_pago).strip()
+        payment_id_mp: int | str = int(payment_id_raw) if payment_id_raw.isdigit() else payment_id_raw
+
         try:
-            refund_info = mp_sdk.refund().create(int(payment_id))
+            refund_info = mp_sdk.refund().create(payment_id_mp)
         except Exception:
-            logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id)
-            raise HTTPException(status_code=503, detail="Error de comunicación con la pasarela de pagos")
+            db.rollback()
+            logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id_raw)
+            raise HTTPException(
+                status_code=503,
+                detail="Error de comunicación con la pasarela de pagos",
+            )
 
         if (
             not isinstance(refund_info, dict)
             or refund_info.get("status") not in (200, 201)
         ):
+            db.rollback()
             raise HTTPException(status_code=502, detail="Mercado Pago rechazó el reembolso")
 
-        cur.execute(
-            """
-            SELECT producto_id, SUM(cantidad) AS cantidad
-            FROM items_orden
-            WHERE orden_id = %s
-            GROUP BY producto_id
-            ORDER BY producto_id
-            """
-            ,
-            (orden_id,),
-        )
-        for producto_id, cantidad in cur.fetchall():
-            cur.execute(
-                "UPDATE productos SET stock = stock + %s WHERE id = %s",
-                (cantidad, producto_id),
-            )
-
-        cur.execute(
-            """
-            UPDATE ordenes
-            SET estado = 'reembolsado', estado_envio = NULL
-            WHERE id = %s
-            """,
-            (orden_id,),
-        )
-        conn.commit()
-        return {"mensaje": "Reembolso procesado", "status": "success"}
+        _restaurar_stock_items(db, orden.items)
+        orden.estado = "reembolsado"
+        orden.estado_envio = None
+        db.commit()
     except HTTPException:
-        if conn:
-            conn.rollback()
         raise
     except Exception:
-        if conn:
-            conn.rollback()
+        db.rollback()
         logger.exception("Error en proceso de reembolso para orden %s", orden_id)
         raise HTTPException(status_code=500, detail="Error al procesar el reembolso")
-    finally:
-        if cur:
-            cur.close()
-        if conn:
-            conn.close()
+
+    # Post-commit y fuera de bloqueos de BD: envío no bloqueante del comprobante ANULADO - REEMBOLSADO
+    comprobante_enviado = False
+    try:
+        orden_reemb = _cargar_orden_para_comprobante(db, orden_id)
+        if (
+            orden_reemb
+            and orden_reemb.cliente
+            and (orden_reemb.cliente.email or "").strip()
+        ):
+            pdf_bytes = generar_comprobante_pdf_bytes(orden_reemb)
+            comprobante_enviado = await enviar_comprobante_email_seguro(
+                orden_id=orden_reemb.id,
+                destinatario=orden_reemb.cliente.email,
+                nombre_cliente=orden_reemb.cliente.nombre or "",
+                estado_orden=orden_reemb.estado,
+                total=float(orden_reemb.total),
+                pdf_bytes=pdf_bytes,
+                es_reembolso=True,
+            )
+    except Exception:
+        logger.exception(
+            "Error post-commit enviando comprobante ANULADO - REEMBOLSADO de orden %s",
+            orden_id,
+        )
+        comprobante_enviado = False
+
+    return {
+        "mensaje": "Reembolso procesado",
+        "status": "success",
+        "comprobante_enviado": comprobante_enviado,
+    }
+
+
+def _cargar_orden_para_comprobante(db: Session, orden_id: int) -> Orden | None:
+    return db.scalars(
+        select(Orden)
+        .options(
+            joinedload(Orden.cliente),
+            joinedload(Orden.items).joinedload(ItemOrden.producto),
+        )
+        .where(Orden.id == orden_id)
+    ).unique().first()
+
+
+def _emitir_comprobante_pdf_response(orden_id: int, db: Session) -> StreamingResponse:
+    orden = _cargar_orden_para_comprobante(db, orden_id)
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+
+    if (orden.estado or "").lower() not in ESTADOS_COMPROBANTE_HABILITADOS:
+        raise HTTPException(
+            status_code=409,
+            detail=f"El comprobante no está disponible para órdenes en estado '{orden.estado}'",
+        )
+
+    pdf_bytes = generar_comprobante_pdf_bytes(orden)
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="comprobante_orden_{orden_id}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/admin/ordenes/{orden_id}/comprobante.pdf")
+def descargar_comprobante_admin(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    return _emitir_comprobante_pdf_response(orden_id, db)
+
+
+@app.post("/api/admin/ordenes/{orden_id}/reenviar-comprobante")
+async def reenviar_comprobante_admin(
+    orden_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    orden = _cargar_orden_para_comprobante(db, orden_id)
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+
+    estado_norm = (orden.estado or "").lower()
+    if estado_norm not in ESTADOS_COMPROBANTE_HABILITADOS:
+        raise HTTPException(
+            status_code=409,
+            detail=f"El comprobante no está disponible para órdenes en estado '{orden.estado}'",
+        )
+
+    destinatario = (orden.cliente.email or "").strip() if orden.cliente else ""
+    if not destinatario:
+        raise HTTPException(
+            status_code=400,
+            detail="La orden no tiene un correo electrónico de cliente registrado",
+        )
+
+    es_reembolso = estado_norm == "reembolsado"
+    pdf_bytes = generar_comprobante_pdf_bytes(orden)
+
+    try:
+        await enviar_comprobante_email(
+            orden_id=orden.id,
+            destinatario=destinatario,
+            nombre_cliente=(orden.cliente.nombre or "") if orden.cliente else "",
+            estado_orden=orden.estado,
+            total=float(orden.total),
+            pdf_bytes=pdf_bytes,
+            es_reembolso=es_reembolso,
+        )
+    except Exception:
+        logger.exception("Error SMTP al reenviar comprobante de orden %s a %s", orden_id, destinatario)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo enviar el comprobante por correo electrónico",
+        )
+
+    return {
+        "mensaje": "Comprobante enviado por correo electrónico",
+        "comprobante_enviado": True,
+        "orden_id": orden.id,
+        "destinatario": destinatario,
+        "anulado": es_reembolso,
+    }
+
+
+@app.get("/api/ordenes/{orden_id}/comprobante.pdf")
+def descargar_comprobante_cliente(
+    orden_id: int,
+    token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    # Validación criptográfica HMAC en tiempo constante ANTES de consultar la BD (RN-18)
+    if not validar_comprobante_token(orden_id, token):
+        raise HTTPException(
+            status_code=403,
+            detail="Token de comprobante inválido o ausente",
+        )
+    return _emitir_comprobante_pdf_response(orden_id, db)
 
 
 @app.get("/api/ordenes/{orden_id}/factura")
@@ -2301,77 +2864,7 @@ def descargar_factura(
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
-    orden = db.scalars(
-        select(Orden)
-        .options(joinedload(Orden.items).joinedload(ItemOrden.producto))
-        .where(Orden.id == orden_id)
-    ).unique().first()
-    if not orden:
-        raise HTTPException(status_code=404, detail="Orden no encontrada")
-
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("helvetica", size=18, style="B")
-    pdf.cell(0, 15, text="ElectroStore - Comprobante de Compra", new_x="LMARGIN", new_y="NEXT", align="C")
-    pdf.cell(0, 5, text="", new_x="LMARGIN", new_y="NEXT")
-    
-    pdf.set_font("helvetica", size=12)
-    pdf.cell(0, 8, text=f"Orden N°: {orden.id}", new_x="LMARGIN", new_y="NEXT")
-    if orden.fecha_creacion:
-        pdf.cell(0, 8, text=f"Fecha: {orden.fecha_creacion.strftime('%d/%m/%Y %H:%M')}", new_x="LMARGIN", new_y="NEXT")
-    if orden.direccion_envio:
-        try:
-            dir_data = json.loads(orden.direccion_envio) if isinstance(orden.direccion_envio, str) else orden.direccion_envio
-            partes = []
-            if dir_data.get('calle'):
-                direccion = dir_data['calle']
-                if dir_data.get('numero'):
-                    direccion += f" {dir_data['numero']}"
-                partes.append(direccion)
-            if dir_data.get('piso') and dir_data['piso']:
-                partes.append(f"Piso {dir_data['piso']}")
-            if dir_data.get('departamento') and dir_data['departamento']:
-                partes.append(f"Depto {dir_data['departamento']}")
-            if dir_data.get('localidad'):
-                partes.append(dir_data['localidad'])
-            if dir_data.get('provincia'):
-                partes.append(dir_data['provincia'])
-            if dir_data.get('codigo_postal'):
-                partes.append(f"CP {dir_data['codigo_postal']}")
-            direccion_formateada = ", ".join(partes)
-            pdf.cell(0, 8, text=f"Entrega: {direccion_formateada}", new_x="LMARGIN", new_y="NEXT")
-        except Exception:
-            pdf.cell(0, 8, text=f"Entrega: {orden.direccion_envio}", new_x="LMARGIN", new_y="NEXT")
-        
-    pdf.cell(0, 8, text="", new_x="LMARGIN", new_y="NEXT")
-    
-    pdf.set_font("helvetica", size=11, style="B")
-    pdf.cell(90, 10, text="Producto", border=1, align="C")
-    pdf.cell(30, 10, text="Cant.", border=1, align="C")
-    pdf.cell(35, 10, text="Precio", border=1, align="C")
-    pdf.cell(35, 10, text="Subtotal", border=1, align="C", new_x="LMARGIN", new_y="NEXT")
-    
-    pdf.set_font("helvetica", size=11)
-    for item in orden.items:
-        nombre_prod = str(item.producto.nombre)
-        subtotal = float(item.cantidad) * float(item.precio_unitario)
-        pdf.cell(90, 10, text=nombre_prod, border=1)
-        pdf.cell(30, 10, text=str(item.cantidad), border=1, align="C")
-        pdf.cell(35, 10, text=f"${float(item.precio_unitario):,.2f}", border=1, align="R")
-        pdf.cell(35, 10, text=f"${subtotal:,.2f}", border=1, align="R", new_x="LMARGIN", new_y="NEXT")
-    
-    if orden.costo_envio > 0:
-        pdf.cell(90, 10, text="Costo de Envío Logístico", border=1)
-        pdf.cell(30, 10, text="1", border=1, align="C")
-        pdf.cell(35, 10, text=f"${float(orden.costo_envio):,.2f}", border=1, align="R")
-        pdf.cell(35, 10, text=f"${float(orden.costo_envio):,.2f}", border=1, align="R", new_x="LMARGIN", new_y="NEXT")
-    
-    pdf.set_font("helvetica", size=12, style="B")
-    pdf.cell(155, 10, text="Total: ", align="R")
-    pdf.cell(35, 10, text=f"${float(orden.total):,.2f}", border=1, align="R", new_x="LMARGIN", new_y="NEXT")
-
-    pdf_bytes = bytes(pdf.output())
-    return StreamingResponse(BytesIO(pdf_bytes), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="factura_orden_{orden_id}.pdf"'})
+    return _emitir_comprobante_pdf_response(orden_id, db)
 
 
 @app.get("/api/ordenes/{orden_id}/etiqueta-envio")
@@ -2632,6 +3125,11 @@ scheduler = AsyncIOScheduler()
 
 @app.on_event("startup")
 def iniciar_tareas_programadas():
+    try:
+        with SessionLocal() as db:
+            _normalizar_orden_categorias(db)
+    except Exception:
+        logger.exception("Error normalizando orden de categorías en el arranque")
     # Programar la revisión para todos los días a las 08:00 AM
     scheduler.add_job(revision_diaria_stock, 'cron', hour=8, minute=0)
     scheduler.add_job(

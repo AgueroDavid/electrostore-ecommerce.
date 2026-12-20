@@ -91,6 +91,7 @@ flowchart LR
   4. Se genera una solicitud de cobro en Mercado Pago con vencimiento a 30 minutos y se entrega al Cliente el enlace de pago correspondiente.
   5. La operación queda protegida contra duplicados mediante una clave única de idempotencia.
   6. Al retornar desde la pasarela, el Cliente puede consultar el estado resumido de su orden (identificador, estado comercial y estado logístico) sin requerir credenciales administrativas ni exponer datos personales.
+  7. El sistema emite un token criptográfico de comprobante ligado a la orden (entregado en la respuesta del checkout y propagado en los enlaces de retorno desde la pasarela) que habilita al Cliente a descargar su comprobante interno de compra en PDF una vez confirmado el pago.
 
 #### Escenario principal de éxito
 1. El Cliente selecciona uno o más productos con sus cantidades e inicia el proceso de compra.
@@ -101,20 +102,22 @@ flowchart LR
 6. Si la modalidad es envío a domicilio, el sistema valida el código postal y recalcula en el servidor la tarifa oficial con **Andreani**; si es retiro en local, fija el costo de envío en cero.
 7. El sistema inicia una transacción atómica, adquiere bloqueo exclusivo sobre los productos solicitados en orden determinista, verifica que todos estén vigentes y cuenten con existencias suficientes, descuenta las cantidades reservadas y calcula el monto total oficial a partir de los precios vigentes en catálogo más el costo de envío.
 8. El sistema identifica o registra al Cliente por su correo electrónico, persiste la orden en estado pendiente con sus líneas de detalle y confirma la transacción.
-9. El sistema solicita a **Mercado Pago** la creación de la solicitud de cobro con el detalle de artículos, el costo de envío (si corresponde), los datos del pagador, las direcciones de retorno y notificación, la referencia a la orden y un vencimiento a 30 minutos desde la creación.
-10. El sistema vincula el enlace de cobro generado a la orden y lo entrega al Cliente para efectuar el pago en **Mercado Pago**.
+9. El sistema solicita a **Mercado Pago** la creación de la solicitud de cobro con el detalle de artículos, el costo de envío (si corresponde), los datos del pagador, las direcciones de retorno (incorporando el token criptográfico de comprobante) y notificación, la referencia a la orden y un vencimiento a 30 minutos desde la creación.
+10. El sistema vincula el enlace de cobro generado a la orden y lo entrega al Cliente junto con el token de comprobante para efectuar el pago en **Mercado Pago**.
 11. Al regresar de la pasarela, el Cliente consulta el estado resumido de su orden y recibe únicamente su identificador, estado comercial y estado logístico, sin revelar datos personales ni financieros.
+12. Una vez confirmado el pago de la orden (ver **CU-02**), el Cliente descarga su comprobante interno de compra en formato PDF presentando el token criptográfico asociado a la orden (adicionalmente a la copia enviada automáticamente a su correo electrónico al confirmarse el pago).
 
 #### Extensiones (Flujos alternativos y excepciones)
 - **4a. Exceso de solicitudes por minuto:** El sistema rechaza temporalmente la solicitud sin crear la orden ni alterar el inventario.
 - **5a. Reintento con clave de idempotencia ya registrada:**
-  - Si la orden previa ya cuenta con enlace de cobro, el sistema devuelve la misma orden y enlace sin duplicar registros ni descontar inventario nuevamente.
+  - Si la orden previa ya cuenta con enlace de cobro, el sistema devuelve la misma orden, enlace y token de comprobante sin duplicar registros ni descontar inventario nuevamente.
   - Si la orden previa aún no tiene enlace de cobro y continúa pendiente, el sistema retoma directamente el paso 9.
   - Si la orden previa ya no está pendiente, el sistema rechaza la reanudación por conflicto de estado.
 - **6a. Dirección inválida o falla al cotizar envío:** Si falta el código postal para envío a domicilio, el domicilio tiene formato inválido o **Andreani** no devuelve una tarifa válida, el sistema rechaza la compra sin crear la orden ni descontar existencias.
 - **7a. Producto no vigente, inexistente o con existencias insuficientes:** El sistema revierte íntegramente la transacción manteniendo intacto el inventario e informa la falta de disponibilidad.
 - **8a. Solicitudes concurrentes con la misma clave de idempotencia:** Ante una colisión simultánea por unicidad, el sistema descarta la segunda creación y resuelve la respuesta aplicando el flujo **5a**.
 - **9a. Falla o rechazo de Mercado Pago al crear la solicitud de cobro:** El sistema informa un error temporal e indica que el Cliente puede reintentar con la misma clave de idempotencia; la orden conserva su reserva hasta su reanudación o liberación automática por vencimiento (ver **CU-03**).
+- **12a. Token de comprobante ausente/inválido o pago aún no confirmado:** Si el token no coincide criptográficamente con la orden, el sistema rechaza la descarga por falta de autorización sin revelar datos personales ni confirmar existencia; si la orden sigue pendiente o fue cancelada, el sistema rechaza la emisión indicando que el comprobante aún no está disponible.
 
 ---
 
@@ -128,8 +131,8 @@ flowchart LR
 - **Garantías de éxito (Postcondiciones):**
   1. Se valida criptográficamente la autenticidad e integridad de la notificación y su correspondencia con el pago informado.
   2. El estado real del cobro se consulta directamente en Mercado Pago (el retorno del navegador nunca confirma pagos).
-  3. La orden transiciona de forma idempotente a pagada, cancelada (restituyendo existencias), reembolsada (restituyendo existencias) o permanece pendiente.
-  4. Ante una confirmación efectiva de pago, se despachan en segundo plano la notificación de nueva venta y, cuando corresponda, las alertas de stock bajo o agotado.
+  3. La orden transiciona de forma idempotente a pagada (habilitando la descarga del comprobante PDF para el Cliente con su token y para el Administrador), cancelada (restituyendo existencias), reembolsada (restituyendo existencias y marcando el comprobante con sello `ANULADO - REEMBOLSADO`) o permanece pendiente.
+  4. Ante una confirmación efectiva de pago (`pendiente -> pagado`), se despachan en segundo plano (tras confirmar la transacción) la notificación interna de nueva venta, las alertas de stock bajo o agotado cuando corresponda y el comprobante de compra en PDF adjunto al correo electrónico registrado del Cliente; ante una transición efectiva a reembolsada (`-> reembolsado`), se despacha en segundo plano el comprobante PDF adjunto con sello `ANULADO - REEMBOLSADO` al Cliente. Una falla en el servicio de correo nunca revierte la transición ni bloquea la recepción del webhook.
 
 #### Escenario principal de éxito
 1. **Mercado Pago** envía una notificación asíncrona sobre una actualización de pago.
@@ -139,7 +142,7 @@ flowchart LR
 5. Al comprobar que el cobro fue aprobado, el sistema inicia una transacción atómica con bloqueo exclusivo sobre la orden, verifica que continúe en estado pendiente y que el importe abonado sea al menos igual al monto total de la orden.
 6. El sistema marca la orden como pagada, registra la referencia del pago confirmado sin volver a descontar existencias y confirma la transacción.
 7. El sistema evalúa las existencias remanentes de cada producto incluido en la orden y, si corresponde, dispara las alertas de stock bajo o producto agotado (ver **CU-07**).
-8. El sistema programa el envío del correo de nueva venta al buzón de administración mediante **Servicio de Correo SMTP** y confirma la recepción de la notificación a **Mercado Pago**.
+8. El sistema programa en segundo plano (post-confirmación) el envío del correo de nueva venta al buzón de administración y, si el Cliente posee correo electrónico registrado, el envío de su comprobante de compra en PDF adjunto junto con el enlace de descarga mediante **Servicio de Correo SMTP**, y confirma la recepción de la notificación a **Mercado Pago**.
 
 #### Extensiones (Flujos alternativos y excepciones)
 - **2a. Notificación sin evento de pago reconocible:** El sistema ignora el mensaje y confirma recepción para evitar reintentos innecesarios.
@@ -149,8 +152,9 @@ flowchart LR
 - **5a. Notificación duplicada de un pago ya aplicado a la orden:** El sistema reconoce que el pago ya fue procesado, no altera datos ni reenvía correos y confirma recepción.
 - **5b. Pago aprobado no aplicable** *(orden inexistente, importe abonado insuficiente, orden ya cancelada/vencida o segundo pago distinto sobre una orden ya pagada)*: El sistema solicita automáticamente el reembolso de ese cobro a **Mercado Pago** para no retener fondos indebidamente; si el reembolso falla, responde error temporal para reintento.
 - **5c. Pago rechazado, cancelado o expirado:** Si la orden continúa pendiente y el evento corresponde a su cobro, el sistema la marca como cancelada, limpia cualquier seguimiento logístico previo y restituye atómicamente las existencias reservadas.
-- **5d. Pago reembolsado o con contracargo:** Si la orden está pendiente o pagada y corresponde al pago registrado, el sistema la marca como reembolsada, limpia el seguimiento logístico y restituye atómicamente las existencias.
+- **5d. Pago reembolsado o con contracargo:** Si la orden está pendiente o pagada y corresponde al pago registrado, el sistema la marca como reembolsada, limpia el seguimiento logístico y restituye atómicamente las existencias; únicamente si esta transición se concretó efectivamente (evitando reenvíos ante notificaciones duplicadas) y el Cliente posee correo electrónico registrado, programa en segundo plano tras confirmar la transacción el envío del comprobante PDF adjunto con sello `ANULADO - REEMBOLSADO` junto con su enlace de descarga mediante **Servicio de Correo SMTP**.
 - **5e. Pago aún en proceso, pendiente o autorizado sin liquidar:** El sistema mantiene la orden en estado pendiente conservando la reserva de inventario y confirma recepción.
+- **8a. Cliente sin correo electrónico registrado o falla de entrega SMTP:** El sistema registra la advertencia operativa sin revertir la transición ya confirmada ni impedir la confirmación de recepción hacia **Mercado Pago**.
 
 ---
 
@@ -191,7 +195,7 @@ flowchart LR
   2. En importaciones masivas, todas las filas válidas quedan persistidas como productos vigentes con sus categorías resueltas o creadas automáticamente, informando el detalle de cada fila rechazada sin descartar las filas correctas.
 
 #### Escenario principal de éxito
-1. El Administrador se autentica con credenciales válidas y selecciona la operación de gestión de catálogo deseada (ejecutando uno de los **Subflujos A–F** detallados a continuación).
+1. El Administrador se autentica con credenciales válidas y selecciona la operación de gestión de catálogo deseada (ejecutando uno de los **Subflujos A–G** detallados a continuación).
 2. El sistema valida las reglas de negocio aplicables a la operación elegida.
 3. El sistema persiste los cambios y devuelve el estado actualizado del catálogo o el resumen de la operación ejecutada.
 
@@ -227,6 +231,14 @@ flowchart LR
   2. El sistema valida que el archivo tenga extensión `.xlsx`, no esté vacío, normaliza las cabeceras y comprueba la presencia obligatoria de las columnas de nombre y precio (siendo opcionales descripción, stock y categoría).
   3. El sistema procesa cada fila con aislamiento transaccional independiente por fila: valida que el nombre no esté vacío, que precio y stock no sean negativos (asumiendo stock cero si se omite), busca o crea automáticamente la categoría indicada sin distinguir mayúsculas ni minúsculas, y da de alta el producto como vigente.
   4. Al concluir, el sistema confirma todas las filas válidas y devuelve un resumen con total de filas leídas, productos creados, cantidad de errores y el detalle de cada fila rechazada (número de fila, nombre y motivo).
+  *(Esta operación masiva queda explícitamente excluida del deshacer rápido `Ctrl+Z`.)*
+
+- **Subflujo G — Deshacer último cambio de producto (`Ctrl+Z` / acción Deshacer):**
+  1. Durante la sesión administrativa activa y dentro de la sección de inventario de productos (con pila independiente de categorías y órdenes), el Administrador solicita revertir el último cambio de producto (edición de atributos de negocio, ajuste de existencias o baja lógica).
+  2. El sistema adquiere bloqueo exclusivo sobre el producto objetivo y aplica la compensación segura:
+     - Si la acción incluyó un cambio de **existencias**, aplica la diferencia relativa (*delta*) sobre el stock actual —nunca sobrescritura absoluta— para preservar ventas o restituciones concurrentes.
+     - Si la acción fue una **baja lógica**, reactiva la vigencia del producto.
+     - Si la acción fue una **edición de atributos**, restaura nombre, precio, descripción y categoría previa (si la categoría anterior sigue existiendo; en caso contrario mantiene la categoría por defecto `"General"`). Los archivos de imagen ya eliminados físicamente del almacenamiento no se recuperan.
 
 #### Extensiones (Flujos alternativos y excepciones)
 - **A1/B1. Imagen con formato no admitido:** El sistema ignora únicamente los archivos cuya extensión no corresponda a los formatos gráficos permitidos, registra una advertencia y completa el resto de la operación.
@@ -237,19 +249,21 @@ flowchart LR
 - **E3. Conflicto parcial o imposibilidad al deshacer:** Si al restaurar una categoría eliminada su nombre ya fue tomado por otra categoría, el sistema rechaza la restauración; si algunos productos originales ya fueron reasignados a otra categoría, el sistema restaura los restantes e informa cuántos productos se reasociaron y cuántos se omitieron.
 - **F1. Archivo inválido, vacío o sin columnas obligatorias:** El sistema rechaza toda la importación sin modificar la base de datos.
 - **F2. Fila individual con datos inválidos (nombre vacío, precio o stock negativo/no numérico):** El sistema revierte únicamente esa fila, registra el error en el reporte y continúa con las filas restantes.
+- **G1. Conflicto de inventario al deshacer cambio de producto:** Si aplicar la compensación relativa (*delta*) de existencias dejaría el stock del producto por debajo de cero debido a ventas concurrentes, el sistema rechaza la reversión sin alterar el producto ni sus existencias.
+- **G2. Categoría previa eliminada al revertir edición de producto:** El sistema restaura los restantes atributos del producto, conserva su asignación a `"General"` e informa la omisión de la categoría eliminada.
 
 ---
 
 ### CU-05: Gestionar Órdenes, Logística y Comprobantes PDF
 
 - **Actor principal:** Administrador.
-- **Actores secundarios:** Ninguno.
+- **Actores secundarios:** Servicio de Correo SMTP *(para reenvío manual de comprobantes PDF al Cliente)*.
 - **Precondiciones:**
   1. El Administrador cuenta con credenciales válidas de administración.
   2. Existe al menos una orden registrada en el sistema.
 - **Garantías de éxito (Postcondiciones):**
   1. Las transiciones comerciales y logísticas aplicadas respetan el ciclo de vida válido de la orden (restituyendo existencias cuando se cancela manualmente una orden pendiente).
-  2. Los comprobantes de compra y etiquetas térmicas de despacho se generan dinámicamente en formato PDF con la información fiel de la orden.
+  2. Los comprobantes de compra (y sus reenvíos manuales por correo al Cliente) y las etiquetas térmicas de despacho se generan dinámicamente en formato PDF con la información fiel de la orden.
   3. Las órdenes no concretadas eliminadas físicamente dejan de existir en el sistema garantizando la restitución previa de sus existencias reservadas cuando aún se encontraban pendientes (sin duplicar la devolución si ya estaban canceladas).
 
 #### Escenario principal de éxito
@@ -264,13 +278,15 @@ flowchart LR
   2. El sistema bloquea exclusivamente la orden, verifica que la transición solicitada sea válida (pendiente a pagada, pendiente a cancelada, pagada a enviada o enviada a entregada) y aplica el cambio.
   3. Si la transición es de pendiente a cancelada, el sistema además restituye atómicamente las existencias reservadas y limpia cualquier seguimiento logístico previo.
 
-- **Subflujo B — Actualización de estado logístico de envío:**
+- **Subflujo B — Actualización y deshacer de estado logístico de envío:**
   1. Para una orden en estado comercial pagada o enviada, el Administrador registra el avance logístico (Preparando, Listo para Retiro, Enviado o Entregado).
   2. El sistema verifica la elegibilidad comercial de la orden bajo bloqueo exclusivo y actualiza su seguimiento logístico.
+  3. **Deshacer último cambio logístico (`Ctrl+Z` / acción Deshacer):** Dentro de la sección de órdenes de la sesión activa (pila independiente), el Administrador puede revertir el último cambio de estado logístico; el sistema verifica bajo bloqueo exclusivo que la orden siga siendo elegible (pagada o enviada) y que no haya sido modificada concurrentemente antes de restaurar el estado logístico anterior. *(Ni la eliminación física del Subflujo E ni los reembolsos de `CU-06` admiten deshacer.)*
 
-- **Subflujo C — Emisión de comprobante de compra (Factura PDF):**
-  1. El Administrador solicita el comprobante de compra de una orden.
-  2. El sistema recupera la orden, sus líneas de detalle con precios históricos congelados, el costo de envío y la dirección formateada (si aplica), y genera dinámicamente un documento PDF descargable con el detalle completo y el total.
+- **Subflujo C — Emisión y reenvío por correo de comprobante de compra interno no fiscal (PDF A4):**
+  1. **Descarga directa:** El Administrador solicita el comprobante de compra en formato PDF de una orden elegible (pagada, enviada, entregada o reembolsada).
+  2. El sistema verifica la elegibilidad comercial de la orden, recupera los datos del cliente, modalidad y dirección de entrega, líneas de detalle con precios históricos congelados, costo de envío, total y referencia de pago, y genera dinámicamente un documento PDF A4 descargable con numeración derivada, leyenda obligatoria de comprobante interno no fiscal y sello `ANULADO - REEMBOLSADO` cuando la orden se encuentre reembolsada (sin modificar registros persistidos).
+  3. **Reenvío manual por correo al Cliente:** Alternativamente, el Administrador solicita reenviar el comprobante de una orden elegible al correo electrónico registrado del Cliente. El sistema verifica la elegibilidad comercial de la orden y la presencia de correo electrónico del Cliente, genera dinámicamente el PDF (con sello `ANULADO - REEMBOLSADO` si la orden está reembolsada), lo despacha adjunto junto con el enlace de descarga mediante **Servicio de Correo SMTP** y confirma el envío al Administrador sin modificar registros persistidos.
 
 - **Subflujo D — Emisión de etiqueta térmica de envío (PDF 100 × 150 mm):**
   1. El Administrador solicita la etiqueta logística de despacho para una orden.
@@ -286,7 +302,10 @@ flowchart LR
 #### Extensiones (Flujos alternativos y excepciones)
 - **A1. Estado desconocido o transición prohibida** *(ej. cancelar una orden ya pagada, retroceder desde entregada o modificar una orden cancelada o reembolsada)*: El sistema rechaza el cambio sin alterar la orden.
 - **B1. Estado logístico inválido u orden no elegible** *(orden pendiente, cancelada, reembolsada o entregada)*: El sistema rechaza la actualización indicando que la orden no admite gestión logística.
+- **B2. Orden modificada concurrentemente o ya no elegible al deshacer estado logístico:** Si la orden dejó de estar en estado pagada o enviada (por ejemplo, fue reembolsada o entregada) o su seguimiento logístico cambió por otra operación concurrente, el sistema rechaza la reversión sin alterar la orden.
 - **C1/D1/E1. Orden inexistente:** El sistema informa que la orden solicitada no existe.
+- **C2. Orden en estado pendiente o cancelado al emitir o reenviar comprobante:** El sistema rechaza la operación por conflicto de estado comercial al no existir un pago confirmado.
+- **C3. Cliente sin correo electrónico registrado o falla del servicio de correo al reenviar comprobante:** Si la orden no posee correo de destinatario o el envío falla en **Servicio de Correo SMTP**, el sistema rechaza la solicitud informando el motivo al Administrador sin modificar datos de la orden.
 - **E2. Intento de eliminar una orden pagada, enviada, entregada o reembolsada:** El sistema rechaza la eliminación para preservar la integridad contable y de auditoría.
 
 ---
@@ -294,7 +313,7 @@ flowchart LR
 ### CU-06: Procesar Reembolso
 
 - **Actor principal:** Administrador.
-- **Actores secundarios:** Mercado Pago.
+- **Actores secundarios:** Mercado Pago, Servicio de Correo SMTP.
 - **Precondiciones:**
   1. El Administrador cuenta con credenciales válidas de administración.
   2. La orden existe, posee un pago registrado en Mercado Pago y se encuentra en estado comercial pagada.
@@ -302,6 +321,7 @@ flowchart LR
   1. Mercado Pago aprueba y ejecuta el reembolso total del cobro asociado.
   2. Las existencias de todos los productos incluidos en la orden quedan restituidas atómicamente.
   3. La orden pasa a estado reembolsada y su seguimiento logístico se limpia.
+  4. Tras confirmarse definitivamente el reembolso, el sistema intenta enviar de forma no bloqueante al correo electrónico registrado del Cliente el comprobante PDF adjunto con sello `ANULADO - REEMBOLSADO` junto con su enlace de descarga, informando al Administrador si el correo pudo entregarse (una falla del servicio de correo nunca revierte el reembolso).
 
 #### Escenario principal de éxito
 1. El Administrador solicita el reembolso de una orden pagada.
@@ -309,13 +329,15 @@ flowchart LR
 3. El sistema verifica que la orden exista, tenga un pago asociado registrado y se encuentre en estado pagada.
 4. El sistema solicita el reembolso total del cobro a **Mercado Pago** y verifica su aceptación.
 5. El sistema agrupa las cantidades por producto de todas las líneas de la orden en orden determinista y restituye dichas cantidades al inventario disponible de cada producto.
-6. El sistema marca la orden como reembolsada, limpia cualquier seguimiento logístico, confirma la transacción e informa al Administrador que el reembolso fue procesado.
+6. El sistema marca la orden como reembolsada, limpia cualquier seguimiento logístico y confirma la transacción.
+7. Una vez confirmada la transacción, si el Cliente posee correo electrónico registrado, el sistema genera el comprobante PDF con sello `ANULADO - REEMBOLSADO` y lo despacha adjunto junto con el enlace de descarga mediante **Servicio de Correo SMTP**, informando al Administrador tanto el éxito del reembolso como si el comprobante fue enviado por correo.
 
 #### Extensiones (Flujos alternativos y excepciones)
 - **3a. Orden inexistente o sin pago registrado:** El sistema revierte la transacción e informa que no es posible reembolsar la orden.
-- **3b. Orden ya reembolsada anteriormente:** El sistema responde de manera idempotente confirmando que la orden ya estaba reembolsada, sin invocar nuevamente a **Mercado Pago** ni sumar existencias por duplicado.
+- **3b. Orden ya reembolsada anteriormente:** El sistema responde de manera idempotente confirmando que la orden ya estaba reembolsada, sin invocar nuevamente a **Mercado Pago**, sin sumar existencias por duplicado y sin reenviar el correo automáticamente.
 - **3c. Orden en estado no reembolsable** *(pendiente, enviada, entregada o cancelada)*: El sistema rechaza la operación por conflicto de estado.
 - **4a. Falla de comunicación o rechazo del reembolso por Mercado Pago:** El sistema revierte íntegramente la transacción manteniendo intactos tanto el estado de la orden como el inventario e informa el error de la pasarela.
+- **7a. Cliente sin correo registrado o falla de entrega en Servicio de Correo SMTP:** El reembolso permanece confirmado y definitivo; el sistema registra el incidente e informa al Administrador que el comprobante no pudo enviarse por correo (pudiendo reintentarlo posteriormente mediante el reenvío manual de **CU-05**).
 
 ---
 

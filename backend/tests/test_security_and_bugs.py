@@ -829,3 +829,442 @@ class TestCategoriasRenombrarYEliminar:
         )
         assert res_ren.status_code == 200
         assert res_ren.json()["nombre"] == "Accesorios PC"
+
+    def test_filtrar_productos_categoria_virtual_general_y_todas(self, client, db_session):
+        cat_audio = Categoria(nombre="Audio", orden=1)
+        db_session.add(cat_audio)
+        db_session.flush()
+
+        p_general = Producto(
+            nombre="Cable USB-C",
+            precio=Decimal("8000.00"),
+            stock=5,
+            activo=True,
+            categoria_id=None,
+        )
+        p_general_sin_stock = Producto(
+            nombre="Adaptador Agotado",
+            precio=Decimal("6000.00"),
+            stock=0,
+            activo=True,
+            categoria_id=None,
+        )
+        p_general_inactivo = Producto(
+            nombre="Adaptador Inactivo",
+            precio=Decimal("6000.00"),
+            stock=5,
+            activo=False,
+            categoria_id=None,
+        )
+        p_audio = Producto(
+            nombre="Parlante BT",
+            precio=Decimal("32000.00"),
+            stock=4,
+            activo=True,
+            categoria_id=cat_audio.id,
+        )
+        db_session.add_all([p_general, p_general_sin_stock, p_general_inactivo, p_audio])
+        db_session.commit()
+
+        # categoria=general devuelve estrictamente activos con stock > 0 y categoria_id IS NULL
+        r_general = client.get("/api/productos", params={"categoria": "general"})
+        assert r_general.status_code == 200
+        nombres_general = [p["nombre"] for p in r_general.json()]
+        assert nombres_general == ["Cable USB-C"]
+        assert r_general.json()[0]["categoria"] == "General"
+        assert r_general.json()[0]["categoria_id"] is None
+
+        # Insensible a mayúsculas/espacios
+        r_general_upper = client.get("/api/productos", params={"categoria": " General "})
+        assert r_general_upper.status_code == 200
+        assert [p["nombre"] for p in r_general_upper.json()] == ["Cable USB-C"]
+
+        # Sin filtro ("Todas") devuelve tanto categorizados como General (activos con stock > 0)
+        r_todas = client.get("/api/productos")
+        assert r_todas.status_code == 200
+        assert {p["nombre"] for p in r_todas.json()} == {"Cable USB-C", "Parlante BT"}
+
+        # RN-16: no existe ninguna fila "General" en la tabla categorias
+        r_cats = client.get("/api/categorias")
+        assert r_cats.status_code == 200
+        assert all(c["nombre"].lower() != "general" for c in r_cats.json())
+
+    def test_orden_correlativo_en_creacion_importacion_y_normalizacion_duplicados(
+        self, client, db_session
+    ):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+
+        # 1. Crear categorías consecutivamente -> orden correlativo único (0, 1, 2)
+        c1 = client.post("/api/categorias", json={"nombre": "Componentes"}, headers=headers)
+        c2 = client.post("/api/categorias", json={"nombre": "Periféricos"}, headers=headers)
+        c3 = client.post("/api/categorias", json={"nombre": "Audio"}, headers=headers)
+        assert c1.status_code == 201 and c2.status_code == 201 and c3.status_code == 201
+        ordenes_creadas = [c1.json()["orden"], c2.json()["orden"], c3.json()["orden"]]
+        assert ordenes_creadas == [0, 1, 2]
+        assert len(set(ordenes_creadas)) == 3
+
+        # 2. Importar productos con categorías nuevas vía Excel -> continúan correlativamente (3, 4)
+        excel = _make_excel_bytes(
+            [
+                {"nombre": "Monitor 27", "precio": 250000, "stock": 5, "categoria": "Monitores"},
+                {"nombre": "Router WiFi", "precio": 90000, "stock": 8, "categoria": "Redes"},
+            ]
+        )
+        r_imp = client.post(
+            "/api/productos/importar",
+            files={
+                "archivo": (
+                    "catalogo.xlsx",
+                    excel,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            headers=headers,
+        )
+        assert r_imp.status_code == 200
+        cats_post_imp = client.get("/api/categorias").json()
+        assert [c["orden"] for c in cats_post_imp] == [0, 1, 2, 3, 4]
+
+        # 3. Normalización de duplicados heredados en BD preservando (orden, id)
+        db_session.expire_all()
+        todas = list(db_session.query(Categoria).order_by(Categoria.id.asc()).all())
+        todas[0].orden = 0
+        todas[1].orden = 0
+        todas[2].orden = 2
+        todas[3].orden = 2
+        todas[4].orden = 5
+        db_session.commit()
+
+        r_norm = client.get("/api/categorias")
+        assert r_norm.status_code == 200
+        cats_norm = r_norm.json()
+        assert [c["orden"] for c in cats_norm] == [0, 1, 2, 3, 4]
+        assert [c["id"] for c in cats_norm] == [c.id for c in todas]
+
+    def test_editar_producto_a_general_desvincula_categoria_y_co11_revierte(
+        self, client, db_session
+    ):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat_audio = Categoria(nombre="Audio", orden=0)
+        db_session.add(cat_audio)
+        db_session.flush()
+
+        prod = Producto(
+            nombre="Parlante Studio",
+            precio=Decimal("65000.00"),
+            stock=7,
+            activo=True,
+            categoria_id=cat_audio.id,
+        )
+        db_session.add(prod)
+        db_session.commit()
+        cat_id = cat_audio.id
+        prod_id = prod.id
+
+        # 1. Categoría inexistente en PUT -> 404
+        r_404 = client.put(
+            f"/api/admin/productos/{prod_id}",
+            data={"categoria_id": "999999"},
+            headers=headers,
+        )
+        assert r_404.status_code == 404
+
+        # 2. Omitir categoria_id en PUT -> conserva categoría actual
+        r_omit = client.put(
+            f"/api/admin/productos/{prod_id}",
+            data={"nombre": "Parlante Studio v2"},
+            headers=headers,
+        )
+        assert r_omit.status_code == 200
+        assert r_omit.json()["categoria_id"] == cat_id
+        assert r_omit.json()["categoria"] == "Audio"
+
+        # 3. Enviar categoria_id="" explícitamente -> desvincula a General (NULL)
+        r_general = client.put(
+            f"/api/admin/productos/{prod_id}",
+            data={"nombre": "Parlante Studio v2", "categoria_id": ""},
+            headers=headers,
+        )
+        assert r_general.status_code == 200
+        body_general = r_general.json()
+        assert body_general["categoria_id"] is None
+        assert body_general["categoria"] == "General"
+
+        db_session.expire_all()
+        assert db_session.get(Producto, prod_id).categoria_id is None
+
+        # 4. CO-11 (Ctrl+Z): revertir devuelve el producto a su categoría anterior ("Audio")
+        r_undo = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"categoria_id": cat_id},
+            headers=headers,
+        )
+        assert r_undo.status_code == 200
+        assert r_undo.json()["producto"]["categoria_id"] == cat_id
+        assert r_undo.json()["producto"]["categoria"] == "Audio"
+
+        db_session.expire_all()
+        assert db_session.get(Producto, prod_id).categoria_id == cat_id
+
+        # 5. Enviar categoria_id="null" también desvincula a General
+        r_null = client.put(
+            f"/api/productos/{prod_id}",
+            data={"categoria_id": "null"},
+            headers=headers,
+        )
+        assert r_null.status_code == 200
+        assert r_null.json()["categoria_id"] is None
+        assert r_null.json()["categoria"] == "General"
+
+
+# ---------------------------------------------------------------------------
+# 8. Undo de Productos (CO-11) y Estado de Envío (CO-12) — RN-17
+# ---------------------------------------------------------------------------
+class TestUndoProductosCO11:
+    def test_revertir_producto_requiere_token_y_valida_existencia(self, client):
+        assert client.post("/api/admin/productos/1/revertir", json={"activo": True}).status_code == 401
+        assert (
+            client.post(
+                "/api/admin/productos/999999/revertir",
+                json={"activo": True},
+                headers={"X-Admin-Token": ADMIN_TOKEN},
+            ).status_code
+            == 404
+        )
+
+    def test_revertir_producto_stock_delta_con_ventas_concurrentes_y_conflicto_409(
+        self, client, db_session
+    ):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat = Categoria(nombre="Audio", orden=1)
+        db_session.add(cat)
+        db_session.flush()
+
+        # Escenario: stock era 10, admin subió a 15 (stock_delta = 10 - 15 = -5),
+        # y mientras tanto un cliente compró 2 unidades -> stock actual = 13.
+        prod = Producto(
+            nombre="Parlante Nuevo",
+            precio=Decimal("45000.00"),
+            stock=13,
+            activo=True,
+            categoria_id=cat.id,
+        )
+        db_session.add(prod)
+        db_session.commit()
+        prod_id, cat_id = prod.id, cat.id
+
+        # 1. Revertir con delta -5 sin enviar categoria_id -> stock = 8 y categoria_id intacta
+        res_ok = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"nombre": "Parlante Original", "stock_delta": -5},
+            headers=headers,
+        )
+        assert res_ok.status_code == 200
+        body = res_ok.json()
+        assert body["producto"]["nombre"] == "Parlante Original"
+        assert body["producto"]["stock"] == 8
+        assert body["producto"]["categoria_id"] == cat_id
+        assert body["categoria_omitida"] is False
+
+        # 2. Venta concurrente deja stock en 3; intentar aplicar stock_delta = -5 -> 409 con rollback íntegro
+        db_session.expire_all()
+        p_bd = db_session.get(Producto, prod_id)
+        p_bd.stock = 3
+        db_session.commit()
+
+        res_409 = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"nombre": "No Debe Guardarse", "stock_delta": -5},
+            headers=headers,
+        )
+        assert res_409.status_code == 409
+
+        db_session.expire_all()
+        p_check = db_session.get(Producto, prod_id)
+        assert p_check.stock == 3
+        assert p_check.nombre == "Parlante Original"
+
+        # 3. Concurrencia límite: stock era 2, admin subió a 5 (stock_delta = -3),
+        # se venden 4 (queda en 1), Undo -> rechaza con 409 sin dejar stock negativo
+        db_session.expire_all()
+        p_bd = db_session.get(Producto, prod_id)
+        p_bd.stock = 1
+        db_session.commit()
+
+        res_limite = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"stock_delta": -3},
+            headers=headers,
+        )
+        assert res_limite.status_code == 409
+        db_session.expire_all()
+        assert db_session.get(Producto, prod_id).stock == 1
+
+        # 4. Delta positivo (ej. admin había bajado 10 -> 6, stock_delta = +4): 1 + 4 = 5
+        res_pos = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"stock_delta": 4},
+            headers=headers,
+        )
+        assert res_pos.status_code == 200
+        assert res_pos.json()["producto"]["stock"] == 5
+
+    def test_revertir_producto_model_fields_set_categoria_null_omitida_y_reactivacion(
+        self, client, db_session
+    ):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        cat = Categoria(nombre="Cables", orden=1)
+        db_session.add(cat)
+        db_session.flush()
+
+        prod = Producto(
+            nombre="Cable HDMI",
+            precio=Decimal("9500.00"),
+            stock=10,
+            activo=True,
+            categoria_id=cat.id,
+            descripcion="2 metros",
+        )
+        db_session.add(prod)
+        db_session.commit()
+        prod_id, cat_id = prod.id, cat.id
+
+        # Baja lógica y reactivación enviando únicamente {"activo": true}
+        assert client.delete(f"/api/productos/{prod_id}", headers=headers).status_code == 200
+        res_react = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"activo": True},
+            headers=headers,
+        )
+        assert res_react.status_code == 200
+        assert res_react.json()["producto"]["activo"] is True
+        assert res_react.json()["producto"]["categoria_id"] == cat_id
+        assert res_react.json()["producto"]["stock"] == 10
+
+        # Enviar explícitamente {"categoria_id": null} desvincula a "General"
+        res_null = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={"categoria_id": None},
+            headers=headers,
+        )
+        assert res_null.status_code == 200
+        assert res_null.json()["producto"]["categoria_id"] is None
+        assert res_null.json()["producto"]["categoria"] == "General"
+        assert res_null.json()["categoria_omitida"] is False
+
+        # Enviar categoria_id que ya no existe -> mantiene "General" y marca categoria_omitida=True
+        res_omit = client.post(
+            f"/api/admin/productos/{prod_id}/revertir",
+            json={
+                "nombre": "Cable HDMI 2.1",
+                "precio": "12000.00",
+                "descripcion": "3 metros",
+                "categoria_id": 999999,
+            },
+            headers=headers,
+        )
+        assert res_omit.status_code == 200
+        body = res_omit.json()
+        assert body["categoria_omitida"] is True
+        assert body["producto"]["nombre"] == "Cable HDMI 2.1"
+        assert body["producto"]["precio"] == 12000.0
+        assert body["producto"]["categoria_id"] is None
+        assert body["producto"]["categoria"] == "General"
+
+
+class TestUndoEstadoEnvioCO12:
+    def test_revertir_estado_envio_requiere_token_y_no_dispara_smtp(self, client, db_session):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        orden = Orden(
+            total=Decimal("50000.00"),
+            estado="pagado",
+            estado_envio="Enviado",
+        )
+        db_session.add(orden)
+        db_session.commit()
+        orden_id = orden.id
+
+        # Sin token -> 401; inexistente -> 404
+        assert (
+            client.post(
+                f"/api/admin/ordenes/{orden_id}/revertir-estado-envio",
+                json={"estado_envio_anterior": "Preparando"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/admin/ordenes/999999/revertir-estado-envio",
+                json={"estado_envio_anterior": "Preparando"},
+                headers=headers,
+            ).status_code
+            == 404
+        )
+
+        # Reversión válida sin disparar alertas SMTP
+        with patch.object(main_module.fm, "send_message", new_callable=AsyncMock) as mock_mail:
+            res = client.post(
+                f"/api/admin/ordenes/{orden_id}/revertir-estado-envio",
+                json={
+                    "estado_envio_anterior": "Preparando",
+                    "estado_envio_esperado": "Enviado",
+                },
+                headers=headers,
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["orden_id"] == orden_id
+            assert body["estado_envio"] == "Preparando"
+            mock_mail.assert_not_called()
+
+        # Revertir a null (sin estado logístico) también permitido
+        res_null = client.post(
+            f"/api/admin/ordenes/{orden_id}/revertir-estado-envio",
+            json={"estado_envio_anterior": None, "estado_envio_esperado": "Preparando"},
+            headers=headers,
+        )
+        assert res_null.status_code == 200
+        assert res_null.json()["estado_envio"] is None
+
+        db_session.expire_all()
+        orden_bd = db_session.get(Orden, orden_id)
+        assert orden_bd.estado == "pagado"
+        assert orden_bd.estado_envio is None
+
+    def test_revertir_estado_envio_rechaza_409_concurrente_o_no_elegible(self, client, db_session):
+        headers = {"X-Admin-Token": ADMIN_TOKEN}
+        orden_pagada = Orden(total=Decimal("30000.00"), estado="pagado", estado_envio="Entregado")
+        orden_entregada = Orden(total=Decimal("30000.00"), estado="entregado", estado_envio="Entregado")
+        orden_reembolsada = Orden(total=Decimal("30000.00"), estado="reembolsado", estado_envio=None)
+        orden_cancelada = Orden(total=Decimal("30000.00"), estado="cancelado", estado_envio=None)
+        db_session.add_all([orden_pagada, orden_entregada, orden_reembolsada, orden_cancelada])
+        db_session.commit()
+
+        # Cambio concurrente (esperado "Enviado", pero en BD ya es "Entregado") -> 409
+        res_conc = client.post(
+            f"/api/admin/ordenes/{orden_pagada.id}/revertir-estado-envio",
+            json={"estado_envio_anterior": "Preparando", "estado_envio_esperado": "Enviado"},
+            headers=headers,
+        )
+        assert res_conc.status_code == 409
+
+        # Estado comercial ya no elegible ("entregado", "reembolsado" y "cancelado") -> 409
+        for orden_no_elegible in (orden_entregada, orden_reembolsada, orden_cancelada):
+            assert (
+                client.post(
+                    f"/api/admin/ordenes/{orden_no_elegible.id}/revertir-estado-envio",
+                    json={"estado_envio_anterior": "Preparando"},
+                    headers=headers,
+                ).status_code
+                == 409
+            )
+
+        # Estado anterior inválido -> 400
+        assert (
+            client.post(
+                f"/api/admin/ordenes/{orden_pagada.id}/revertir-estado-envio",
+                json={"estado_envio_anterior": "Invalido"},
+                headers=headers,
+            ).status_code
+            == 400
+        )

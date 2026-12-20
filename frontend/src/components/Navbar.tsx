@@ -7,7 +7,7 @@ import CartButton from '@/components/CartButton';
 import { useCategorias } from '@/context/CategoriasContext';
 
 export default function Navbar() {
-  const { categorias } = useCategorias();
+  const { categorias, hayProductosGeneral } = useCategorias();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
@@ -83,12 +83,12 @@ export default function Navbar() {
 
   return (
     <header className="bg-slate-900 text-white shadow-md sticky top-0 z-40">
-      <div className="max-w-[1600px] mx-auto px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
-        <Link href="/" className="text-2xl font-extrabold tracking-tight hover:text-blue-400 transition-colors">
+      <div className="max-w-6xl mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-4">
+        <Link href="/" className="text-xl font-extrabold tracking-tight hover:text-blue-400 transition-colors">
           ElectroStore
         </Link>
 
-        <nav className="hidden md:flex gap-8 font-medium">
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
           <Link href="/" className="hover:text-blue-400 transition-colors">
             Catálogo
           </Link>
@@ -115,19 +115,30 @@ export default function Navbar() {
 
             {isOpen && (
               <div className="absolute left-0 top-full mt-2 w-56 bg-white rounded-lg shadow-lg border border-slate-100 py-2 z-[100]">
-                {categorias.length === 0 ? (
+                {categorias.length === 0 && !hayProductosGeneral ? (
                   <span className="block px-4 py-2 text-sm text-slate-400">Sin categorías</span>
                 ) : (
-                  categorias.map((cat) => (
-                    <Link
-                      key={cat.id}
-                      href={`/?categoria_id=${cat.id}`}
-                      onClick={() => setIsOpen(false)}
-                      className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition-colors"
-                    >
-                      {cat.nombre}
-                    </Link>
-                  ))
+                  <>
+                    {categorias.map((cat) => (
+                      <Link
+                        key={cat.id}
+                        href={`/?categoria_id=${cat.id}`}
+                        onClick={() => setIsOpen(false)}
+                        className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition-colors"
+                      >
+                        {cat.nombre}
+                      </Link>
+                    ))}
+                    {hayProductosGeneral && (
+                      <Link
+                        href="/?categoria=general"
+                        onClick={() => setIsOpen(false)}
+                        className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition-colors border-t border-slate-100 mt-1 pt-2"
+                      >
+                        General
+                      </Link>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -149,12 +160,12 @@ export default function Navbar() {
             onChange={(e) => handleBusquedaChange(e.target.value)}
             onKeyDown={handleBusquedaKeyDown}
             aria-label="Buscar productos"
-            className="w-52 lg:w-64 bg-slate-800 border border-slate-700 rounded-full px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-48 lg:w-60 h-9 bg-slate-800 border border-slate-700 rounded-full px-3.5 text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
           <button
             type="button"
             onClick={() => ejecutarBusqueda(busqueda, true)}
-            className="p-2 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center"
+            className="w-9 h-9 bg-blue-600 hover:bg-blue-500 rounded-full transition-colors flex items-center justify-center shrink-0"
             aria-label="Buscar"
           >
             <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -230,7 +241,7 @@ export default function Navbar() {
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
                     Categorías
                   </p>
-                  {categorias.length === 0 ? (
+                  {categorias.length === 0 && !hayProductosGeneral ? (
                     <span className="block py-2 text-sm text-slate-400">Sin categorías</span>
                   ) : (
                     <div className="flex flex-col">
@@ -244,6 +255,15 @@ export default function Navbar() {
                           {cat.nombre}
                         </Link>
                       ))}
+                      {hayProductosGeneral && (
+                        <Link
+                          href="/?categoria=general"
+                          onClick={cerrarMenuMovil}
+                          className="py-2 text-sm text-slate-200 hover:text-blue-400 transition-colors"
+                        >
+                          General
+                        </Link>
+                      )}
                     </div>
                   )}
                 </div>
