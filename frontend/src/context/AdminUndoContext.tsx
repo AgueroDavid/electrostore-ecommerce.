@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import { API_URL } from '@/lib/config';
+import type { EspecificacionGrupo } from '@/types';
 
 export type AdminUndoSection = 'categorias' | 'productos' | 'ordenes';
 
@@ -55,6 +56,7 @@ export type ProductoUndoAction =
       envioGratisAnterior: boolean;
       cuotasSinInteresAnterior: number;
       alicuotaIvaAnterior: number;
+      especificacionesTecnicasAnterior: EspecificacionGrupo[];
       stockDelta: number;
     }
   | {
@@ -384,6 +386,7 @@ export function AdminUndoProvider({
             envio_gratis: prodEntry.envioGratisAnterior,
             cuotas_sin_interes: prodEntry.cuotasSinInteresAnterior,
             alicuota_iva: prodEntry.alicuotaIvaAnterior,
+            especificaciones_tecnicas: prodEntry.especificacionesTecnicasAnterior,
           };
           if (prodEntry.stockDelta !== 0) {
             payload.stock_delta = prodEntry.stockDelta;

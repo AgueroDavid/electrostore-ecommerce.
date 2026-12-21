@@ -32,10 +32,10 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update, or_
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update, or_, JSON
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
@@ -491,6 +491,7 @@ class Producto(Base):
     envio_gratis: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cuotas_sin_interes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     alicuota_iva: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("21.00"))
+    especificaciones_tecnicas: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
     imagenes: Mapped[list["ProductoImagen"]] = relationship(
         back_populates="producto",
         cascade="all, delete-orphan",
@@ -504,6 +505,12 @@ class Producto(Base):
     @property
     def precio_sin_impuestos(self) -> float:
         return calcular_precio_sin_impuestos(self.precio, self.alicuota_iva)
+
+    @property
+    def imagen_url(self) -> str | None:
+        if not self.imagenes:
+            return None
+        return self.imagenes[0].url
 
 
 class ProductoImagen(Base):
@@ -585,6 +592,7 @@ if "pytest" not in sys.modules:
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS envio_gratis BOOLEAN NOT NULL DEFAULT FALSE;")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS cuotas_sin_interes INTEGER NOT NULL DEFAULT 0;")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS alicuota_iva NUMERIC(5, 2) NOT NULL DEFAULT 21.0;")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS especificaciones_tecnicas JSONB NOT NULL DEFAULT '[]'::jsonb;")
         cur_patch.execute(
             """
             CREATE TABLE IF NOT EXISTS banners (
@@ -658,6 +666,16 @@ class ImagenOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EspecificacionItem(BaseModel):
+    clave: str = Field(min_length=1, max_length=100)
+    valor: str = Field(min_length=1, max_length=300)
+
+
+class EspecificacionGrupo(BaseModel):
+    grupo: str = Field(min_length=1, max_length=80)
+    items: list[EspecificacionItem] = Field(min_length=1)
+
+
 class ProductoOut(BaseModel):
     id: int
     nombre: str
@@ -672,8 +690,15 @@ class ProductoOut(BaseModel):
     cuotas_sin_interes: int = 0
     alicuota_iva: float = DEFAULT_ALICUOTA_IVA
     precio_sin_impuestos: float = 0.0
+    especificaciones_tecnicas: list[EspecificacionGrupo] = Field(default_factory=list)
+    imagen_url: str | None = None
     imagenes: list[ImagenOut] = []
     model_config = {"from_attributes": True}
+
+    @field_validator("especificaciones_tecnicas", mode="before")
+    @classmethod
+    def _default_especificaciones(cls, value):
+        return [] if value is None else value
 
 
 class ItemOrdenOut(BaseModel):
@@ -1620,6 +1645,125 @@ def _validar_alicuota_iva(valor: float | Decimal | str | None) -> Decimal:
     return Decimal(f"{numero:.2f}")
 
 
+def _validar_especificaciones_tecnicas(raw) -> list[dict]:
+    """
+    Valida y sanea `especificaciones_tecnicas`:
+    - Acepta lista de dicts o string JSON serializado.
+    - Recorta espacios y descarta filas/grupos completamente vacíos de formularios.
+    - Rechaza con 422 grupos/ítems malformados o incompletos.
+    """
+    if raw is None:
+        return []
+
+    datos = raw
+    if isinstance(raw, str):
+        texto = raw.strip()
+        if not texto:
+            return []
+        try:
+            datos = json.loads(texto)
+        except json.JSONDecodeError:
+            raise HTTPException(
+                status_code=422,
+                detail="especificaciones_tecnicas debe ser un JSON válido con lista de grupos",
+            )
+
+    if not isinstance(datos, list):
+        raise HTTPException(
+            status_code=422,
+            detail="especificaciones_tecnicas debe ser una lista de grupos",
+        )
+
+    resultado: list[dict] = []
+    for idx_g, entrada in enumerate(datos, start=1):
+        if not isinstance(entrada, dict):
+            raise HTTPException(
+                status_code=422,
+                detail=f"El grupo #{idx_g} de especificaciones_tecnicas tiene formato inválido",
+            )
+        grupo_raw = entrada.get("grupo")
+        if grupo_raw is not None and not isinstance(grupo_raw, str):
+            raise HTTPException(
+                status_code=422,
+                detail=f"El nombre del grupo #{idx_g} debe ser texto",
+            )
+        grupo_nombre = (grupo_raw or "").strip()
+
+        items_raw = entrada.get("items")
+        if items_raw is None:
+            items_raw = []
+        if not isinstance(items_raw, list):
+            raise HTTPException(
+                status_code=422,
+                detail=f"El campo 'items' del grupo #{idx_g} debe ser una lista",
+            )
+
+        items_limpios: list[dict] = []
+        for idx_i, item in enumerate(items_raw, start=1):
+            if not isinstance(item, dict):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"La característica #{idx_i} del grupo #{idx_g} tiene formato inválido",
+                )
+            clave_raw = item.get("clave")
+            valor_raw = item.get("valor")
+            if clave_raw is not None and not isinstance(clave_raw, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"La clave de la característica #{idx_i} del grupo #{idx_g} debe ser texto",
+                )
+            if valor_raw is not None and not isinstance(valor_raw, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"El valor de la característica #{idx_i} del grupo #{idx_g} debe ser texto",
+                )
+            clave = (clave_raw or "").strip()
+            valor = (valor_raw or "").strip()
+            if not clave and not valor:
+                # Descartar fila completamente vacía proveniente de formulario
+                continue
+            if not clave or not valor:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"La característica #{idx_i} del grupo '{grupo_nombre or f'#{idx_g}'}' "
+                        "debe completar tanto clave como valor"
+                    ),
+                )
+            if len(clave) > 100 or len(valor) > 300:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"La característica '{clave[:30]}' supera la longitud máxima permitida "
+                        "(clave <= 100, valor <= 300)"
+                    ),
+                )
+            items_limpios.append({"clave": clave, "valor": valor})
+
+        if not grupo_nombre and not items_limpios:
+            # Descartar grupo completamente vacío proveniente de formulario
+            continue
+        if not grupo_nombre:
+            raise HTTPException(
+                status_code=422,
+                detail=f"El grupo #{idx_g} contiene características pero no tiene nombre",
+            )
+        if len(grupo_nombre) > 80:
+            raise HTTPException(
+                status_code=422,
+                detail=f"El nombre del grupo '{grupo_nombre[:30]}' supera los 80 caracteres",
+            )
+        if not items_limpios:
+            raise HTTPException(
+                status_code=422,
+                detail=f"El grupo '{grupo_nombre}' debe tener al menos una característica con clave y valor",
+            )
+
+        resultado.append({"grupo": grupo_nombre, "items": items_limpios})
+
+    return resultado
+
+
 def _normalizar_marca(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -1791,15 +1935,49 @@ def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db:
 
 def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
     for imagen in list(producto.imagenes):
-        ruta = os.path.join(STATIC_DIR, imagen.url.replace("/static/", ""))
-        existia = os.path.exists(ruta)
-        if existia:
-            os.remove(ruta)
-        logger.info(
-            "Imagen eliminada de producto %s: %s (archivo existía=%s)",
-            producto.id, ruta, existia,
-        )
+        if imagen.url.startswith("/static/"):
+            ruta = os.path.join(STATIC_DIR, imagen.url.replace("/static/", ""))
+            existia = os.path.exists(ruta)
+            if existia:
+                os.remove(ruta)
+            logger.info(
+                "Imagen eliminada de producto %s: %s (archivo existía=%s)",
+                producto.id, ruta, existia,
+            )
         db.delete(imagen)
+
+
+def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
+    """
+    Valida una o varias URLs de imagen (separadas por '|' o salto de línea).
+    Acepta URLs externas http:// / https:// y rutas relativas locales /static/.
+    """
+    if raw is None:
+        return []
+    texto = str(raw).strip()
+    if not texto:
+        return []
+
+    candidatos = [
+        parte.strip()
+        for parte in texto.replace("\r\n", "\n").replace("|", "\n").split("\n")
+        if parte.strip()
+    ]
+    urls_validas: list[str] = []
+    for url in candidatos:
+        if len(url) > 2000:
+            raise ValueError("la URL de imagen supera los 2000 caracteres")
+        if not (
+            url.startswith("http://")
+            or url.startswith("https://")
+            or url.startswith("/static/")
+        ):
+            raise ValueError(
+                f"imagen_url inválida ('{url[:60]}'): debe comenzar con http://, https:// o /static/"
+            )
+        if url not in urls_validas:
+            urls_validas.append(url)
+    return urls_validas
 
 
 def _parsear_categoria_id_form(raw: str | None, db: Session) -> tuple[bool, int | None]:
@@ -1842,6 +2020,8 @@ def crear_producto(
     envio_gratis: bool = Form(False),
     cuotas_sin_interes: int = Form(0),
     alicuota_iva: str | None = Form(None),
+    especificaciones_tecnicas: str | None = Form(None),
+    imagen_url: str | None = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
@@ -1850,6 +2030,11 @@ def crear_producto(
     marca_final = _normalizar_marca(marca)
     cuotas_final = _validar_cuotas_sin_interes(cuotas_sin_interes)
     alicuota_final = _validar_alicuota_iva(alicuota_iva)
+    especs_final = _validar_especificaciones_tecnicas(especificaciones_tecnicas)
+    try:
+        urls_externas = _parsear_urls_imagen_externa(imagen_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     nuevo_producto = Producto(
         nombre=nombre,
         precio=Decimal(str(precio)),
@@ -1860,14 +2045,28 @@ def crear_producto(
         envio_gratis=bool(envio_gratis),
         cuotas_sin_interes=cuotas_final,
         alicuota_iva=alicuota_final,
+        especificaciones_tecnicas=especs_final,
         activo=True,
     )
     db.add(nuevo_producto)
     db.flush()
 
     _guardar_imagenes_producto(nuevo_producto, images, db)
+    db.flush()
+    orden_actual = db.scalar(
+        select(func.count(ProductoImagen.id)).where(ProductoImagen.producto_id == nuevo_producto.id)
+    ) or 0
+    for idx_url, url_ext in enumerate(urls_externas):
+        db.add(
+            ProductoImagen(
+                producto_id=nuevo_producto.id,
+                url=url_ext,
+                orden=orden_actual + idx_url,
+            )
+        )
 
     db.commit()
+    db.expire_all()
     creado = db.scalars(
         select(Producto)
         .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
@@ -1943,6 +2142,52 @@ def _parsear_alicuota_iva_excel(valor) -> Decimal:
     return Decimal(f"{numero:.2f}")
 
 
+def _parsear_especificaciones_excel(valor) -> list[dict]:
+    """
+    Parsea `especificaciones_tecnicas` desde Excel soportando:
+    - Vacío/NaN -> []
+    - JSON válido: [{"grupo": "...", "items": [{"clave": "...", "valor": "..."}]}]
+    - Texto compacto: "Grupo: Clave=Valor | Clave2=Valor2; Grupo2: Clave3=Valor3" (o saltos de línea)
+    """
+    if valor is None or pd.isna(valor):
+        return []
+    texto = str(valor).strip()
+    if not texto:
+        return []
+
+    if texto.startswith("["):
+        try:
+            return _validar_especificaciones_tecnicas(texto)
+        except HTTPException as exc:
+            raise ValueError(str(exc.detail))
+
+    grupos_parseados: list[dict] = []
+    bloques = [b.strip() for b in texto.replace("\n", ";").split(";") if b.strip()]
+    for bloque in bloques:
+        if ":" not in bloque:
+            raise ValueError(
+                f"especificaciones_tecnicas inválidas en '{bloque[:40]}': use 'Grupo: Clave=Valor | Clave2=Valor2' o JSON"
+            )
+        nombre_grupo, resto = bloque.split(":", 1)
+        items_bloque: list[dict] = []
+        for par in resto.split("|"):
+            par_limpio = par.strip()
+            if not par_limpio:
+                continue
+            if "=" not in par_limpio:
+                raise ValueError(
+                    f"especificaciones_tecnicas inválidas en '{par_limpio[:40]}': se esperaba 'Clave=Valor'"
+                )
+            clave, val = par_limpio.split("=", 1)
+            items_bloque.append({"clave": clave.strip(), "valor": val.strip()})
+        grupos_parseados.append({"grupo": nombre_grupo.strip(), "items": items_bloque})
+
+    try:
+        return _validar_especificaciones_tecnicas(grupos_parseados)
+    except HTTPException as exc:
+        raise ValueError(str(exc.detail))
+
+
 # Importación masiva de productos desde un archivo Excel (.xlsx)
 @app.post("/api/productos/importar")
 async def importar_productos_excel(
@@ -1970,13 +2215,31 @@ async def importar_productos_excel(
             detail=(
                 f"Faltan columnas obligatorias: {', '.join(faltantes)}. "
                 "Cabeceras obligatorias: nombre, precio. "
-                "Opcionales: descripcion, stock, categoria, marca, envio_gratis, cuotas_sin_interes, alicuota_iva"
+                "Opcionales: descripcion, stock, categoria, marca, envio_gratis, cuotas_sin_interes, alicuota_iva, especificaciones_tecnicas, imagen_url"
             ),
         )
 
     creados = 0
+    actualizados = 0
     errores: list[dict] = []
     cache_categorias: dict[str, int] = {}
+    columna_imagen_excel = next(
+        (
+            col
+            for col in (
+                "imagen_url",
+                "url_imagen",
+                "imagenes_url",
+                "imagen_principal",
+                "imagen",
+                "imagenes",
+                "foto",
+                "url_foto",
+            )
+            if col in df.columns
+        ),
+        None,
+    )
 
     for numero_fila, (_, fila) in enumerate(df.iterrows(), start=2):
         nombre_producto = ""
@@ -2033,6 +2296,24 @@ async def importar_productos_excel(
                 )
                 alicuota_iva = _parsear_alicuota_iva_excel(alicuota_val)
 
+                especs_val = (
+                    fila.get("especificaciones_tecnicas")
+                    if "especificaciones_tecnicas" in df.columns
+                    else None
+                )
+                especificaciones_tecnicas = _parsear_especificaciones_excel(especs_val)
+
+                imagen_excel_val = (
+                    fila.get(columna_imagen_excel)
+                    if columna_imagen_excel is not None
+                    else None
+                )
+                urls_imagen_excel = (
+                    _parsear_urls_imagen_externa(str(imagen_excel_val))
+                    if imagen_excel_val is not None and pd.notna(imagen_excel_val)
+                    else []
+                )
+
                 categoria_val = fila.get("categoria", "")
                 categoria_nombre = str(categoria_val).strip() if pd.notna(categoria_val) else ""
                 if categoria_nombre and categoria_nombre.lower() != "general":
@@ -2053,24 +2334,87 @@ async def importar_productos_excel(
                             db.flush()
                         categoria_id = categoria.id
 
-                producto = Producto(
-                    nombre=nombre_producto,
-                    precio=precio,
-                    stock=stock,
-                    categoria_id=categoria_id,
-                    descripcion=descripcion,
-                    marca=marca,
-                    envio_gratis=envio_gratis,
-                    cuotas_sin_interes=cuotas_sin_interes,
-                    alicuota_iva=alicuota_iva,
-                    activo=True,
-                )
-                db.add(producto)
-                db.flush()
+                producto_existente = db.scalars(
+                    select(Producto)
+                    .options(selectinload(Producto.imagenes))
+                    .where(
+                        Producto.activo == True,
+                        func.lower(func.trim(Producto.nombre)) == nombre_producto.lower(),
+                    )
+                ).first()
+
+                if producto_existente is not None:
+                    producto_existente.precio = precio
+                    if "stock" in df.columns:
+                        producto_existente.stock = stock
+                    if "categoria" in df.columns and categoria_nombre:
+                        producto_existente.categoria_id = categoria_id
+                    if "descripcion" in df.columns and descripcion is not None:
+                        producto_existente.descripcion = descripcion
+                    if "marca" in df.columns:
+                        producto_existente.marca = marca
+                    if "envio_gratis" in df.columns:
+                        producto_existente.envio_gratis = envio_gratis
+                    if "cuotas_sin_interes" in df.columns:
+                        producto_existente.cuotas_sin_interes = cuotas_sin_interes
+                    if "alicuota_iva" in df.columns:
+                        producto_existente.alicuota_iva = alicuota_iva
+                    if "especificaciones_tecnicas" in df.columns and especificaciones_tecnicas:
+                        producto_existente.especificaciones_tecnicas = especificaciones_tecnicas
+
+                    urls_ya_asociadas = {img.url for img in producto_existente.imagenes}
+                    orden_siguiente = (
+                        max((img.orden for img in producto_existente.imagenes), default=-1) + 1
+                    )
+                    for url_img in urls_imagen_excel:
+                        if url_img in urls_ya_asociadas:
+                            continue
+                        db.add(
+                            ProductoImagen(
+                                producto_id=producto_existente.id,
+                                url=url_img,
+                                orden=orden_siguiente,
+                            )
+                        )
+                        urls_ya_asociadas.add(url_img)
+                        orden_siguiente += 1
+                    db.flush()
+                    fue_actualizado = True
+                else:
+                    producto = Producto(
+                        nombre=nombre_producto,
+                        precio=precio,
+                        stock=stock,
+                        categoria_id=categoria_id,
+                        descripcion=descripcion,
+                        marca=marca,
+                        envio_gratis=envio_gratis,
+                        cuotas_sin_interes=cuotas_sin_interes,
+                        alicuota_iva=alicuota_iva,
+                        especificaciones_tecnicas=especificaciones_tecnicas,
+                        activo=True,
+                    )
+                    db.add(producto)
+                    db.flush()
+
+                    for idx_img, url_img in enumerate(urls_imagen_excel):
+                        db.add(
+                            ProductoImagen(
+                                producto_id=producto.id,
+                                url=url_img,
+                                orden=idx_img,
+                            )
+                        )
+                    if urls_imagen_excel:
+                        db.flush()
+                    fue_actualizado = False
 
             if clave_categoria and categoria_id is not None:
                 cache_categorias.setdefault(clave_categoria, categoria_id)
-            creados += 1
+            if fue_actualizado:
+                actualizados += 1
+            else:
+                creados += 1
 
         except Exception as exc:
             errores.append({
@@ -2088,6 +2432,7 @@ async def importar_productos_excel(
     return {
         "total_filas": int(len(df)),
         "creados": creados,
+        "actualizados": actualizados,
         "errores": len(errores),
         "detalle_errores": errores,
     }
@@ -2121,6 +2466,8 @@ async def actualizar_producto(
     envio_gratis: bool | None = Form(None),
     cuotas_sin_interes: int | None = Form(None),
     alicuota_iva: str | None = Form(None),
+    especificaciones_tecnicas: str | None = Form(None),
+    imagen_url: str | None = Form(None),
     activo: bool = Form(None),
     imagenes_existentes: str = Form(default="[]"),
     images: List[UploadFile] = File(default=[]),
@@ -2170,31 +2517,43 @@ async def actualizar_producto(
     elif alicuota_iva is not None:
         producto.alicuota_iva = _validar_alicuota_iva(alicuota_iva)
 
+    if "especificaciones_tecnicas" in form_data:
+        especs_raw = form_data.get("especificaciones_tecnicas")
+        especs_str = especs_raw if isinstance(especs_raw, str) else especificaciones_tecnicas
+        producto.especificaciones_tecnicas = _validar_especificaciones_tecnicas(especs_str)
+    elif especificaciones_tecnicas is not None:
+        producto.especificaciones_tecnicas = _validar_especificaciones_tecnicas(especificaciones_tecnicas)
+
     if descripcion is not None:
         producto.descripcion = descripcion
     if activo is not None:
         producto.activo = activo
 
-    # Procesar imágenes existentes
-    try:
-        ids_mantener = json.loads(imagenes_existentes)
-    except Exception:
-        # Fallback de seguridad: si no se envía el JSON correctamente, conservamos todo
+    # Procesar imágenes existentes (solo eliminar si `imagenes_existentes` vino explícitamente en FormData)
+    if "imagenes_existentes" in form_data:
+        try:
+            ids_mantener = json.loads(imagenes_existentes)
+        except Exception:
+            ids_mantener = [img.id for img in producto.imagenes]
+    else:
         ids_mantener = [img.id for img in producto.imagenes]
 
     # Eliminar las imágenes que el usuario quitó y reordenar las que dejó
     imagenes_actuales = list(producto.imagenes)
+    urls_conservadas: set[str] = set()
     for img in imagenes_actuales:
         if img.id not in ids_mantener:
-            ruta = os.path.join(STATIC_DIR, img.url.replace("/static/", ""))
-            existia = os.path.exists(ruta)
-            if existia:
-                os.remove(ruta)
-            logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, ruta)
+            if img.url.startswith("/static/"):
+                ruta = os.path.join(STATIC_DIR, img.url.replace("/static/", ""))
+                existia = os.path.exists(ruta)
+                if existia:
+                    os.remove(ruta)
+                logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, ruta)
             db.delete(img)
         else:
             # Actualiza el orden basándose en la posición del ID en el array JSON
             img.orden = ids_mantener.index(img.id)
+            urls_conservadas.add(img.url)
 
     db.flush()
 
@@ -2215,9 +2574,30 @@ async def actualizar_producto(
                 ProductoImagen(
                     producto_id=producto.id,
                     url=f"/static/images/{nombre_archivo}",
-                    orden=orden_base + idx,
+                    orden=orden_base,
                 )
             )
+            orden_base += 1
+
+    imagen_url_raw = form_data.get("imagen_url") if "imagen_url" in form_data else imagen_url
+    imagen_url_str = imagen_url_raw if isinstance(imagen_url_raw, str) else imagen_url
+    if imagen_url_str is not None and imagen_url_str.strip():
+        try:
+            urls_nuevas = _parsear_urls_imagen_externa(imagen_url_str)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        for url_ext in urls_nuevas:
+            if url_ext in urls_conservadas:
+                continue
+            db.add(
+                ProductoImagen(
+                    producto_id=producto.id,
+                    url=url_ext,
+                    orden=orden_base,
+                )
+            )
+            urls_conservadas.add(url_ext)
+            orden_base += 1
 
     db.commit()
     db.expire_all()
@@ -2260,6 +2640,7 @@ class ProductoRevertirIn(BaseModel):
     envio_gratis: bool | None = None
     cuotas_sin_interes: int | None = None
     alicuota_iva: float | None = None
+    especificaciones_tecnicas: list[dict] | None = None
     activo: bool | None = None
     stock_delta: int | None = None
 
@@ -2322,6 +2703,11 @@ def revertir_cambio_producto(
         if payload.alicuota_iva is None:
             raise HTTPException(status_code=400, detail="alicuota_iva no puede ser nulo")
         producto.alicuota_iva = _validar_alicuota_iva(payload.alicuota_iva)
+
+    if "especificaciones_tecnicas" in campos_enviados:
+        producto.especificaciones_tecnicas = _validar_especificaciones_tecnicas(
+            payload.especificaciones_tecnicas or []
+        )
 
     if "activo" in campos_enviados:
         if payload.activo is None:

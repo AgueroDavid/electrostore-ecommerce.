@@ -19,6 +19,7 @@ Documentación de análisis, arquitectura y diseño del sistema **ElectroStore**
 | **11** | Análisis + UI/UX | [11-filtros-y-cuotas-catalogo.md](./11-filtros-y-cuotas-catalogo.md) | Etapa 2: nuevos atributos de `Producto` (`marca`, `envio_gratis`, `cuotas_sin_interes` ∈ `{0, 3, 6, 9, 12, 18}`), cálculo de cuotas, compatibilidad `CO-11` y sidebar de filtros facetados del catálogo. |
 | **12** | Análisis + UI/UX | [12-carrusel-banners-promocionales.md](./12-carrusel-banners-promocionales.md) | Carrusel de banners promocionales: modelo `Banner`, endpoints públicos y admin con subida/reordenamiento, pestaña `/admin -> Banners` y componente `HeroBannerCarousel`. |
 | **13** | Análisis + UI/UX | [13-precio-sin-impuestos-nacionales.md](./13-precio-sin-impuestos-nacionales.md) | Régimen de Transparencia Fiscal (Ley 27.743): `alicuota_iva` (`21.0`, `10.5`, `0.0`), cálculo de `precio_sin_impuestos`, desglose en PDF/checkout, `CO-11`, Excel y visualización en tienda. |
+| **14** | Análisis + UI/UX | [14-especificaciones-tecnicas-pdp.md](./14-especificaciones-tecnicas-pdp.md) | Características técnicas agrupadas (`especificaciones_tecnicas` JSONB), validación/sanitización, Excel, `CO-11`, editor visual con plantillas en `/admin` y vista agrupada `ProductTechSpecs` en PDP. |
 
 ## Guía de Orden de Lectura (Proceso Unificado de Craig Larman)
 

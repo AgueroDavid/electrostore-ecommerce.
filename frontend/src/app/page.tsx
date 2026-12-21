@@ -14,7 +14,7 @@ import FavoriteButton from '@/components/FavoriteButton';
 import HeroBannerCarousel from '@/components/HeroBannerCarousel';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import { useCategorias } from '@/context/CategoriasContext';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import {
   CUOTAS_SIN_INTERES_OPCIONES,
   calcularPrecioSinImpuestos,
@@ -571,8 +571,9 @@ function CatalogoContent() {
                       <div className="aspect-square max-h-40 w-full bg-slate-50 flex items-center justify-center border-b border-slate-100 group-hover:bg-slate-100/70 transition-colors relative overflow-hidden p-2.5">
                         {portada && !imagenRota ? (
                           <img
-                            src={`${API_URL}${portada.url}`}
+                            src={resolveImageUrl(portada.url)}
                             alt={producto.nombre}
+                            referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenImgIds((prev) => {
                                 const next = new Set(prev);

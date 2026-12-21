@@ -10,6 +10,16 @@ export interface ImagenProducto {
   orden: number;
 }
 
+export interface EspecificacionItem {
+  clave: string;
+  valor: string;
+}
+
+export interface EspecificacionGrupo {
+  grupo: string;
+  items: EspecificacionItem[];
+}
+
 export interface Producto {
   id: number;
   nombre: string;
@@ -24,6 +34,8 @@ export interface Producto {
   cuotas_sin_interes?: number;
   alicuota_iva?: number;
   precio_sin_impuestos?: number;
+  especificaciones_tecnicas?: EspecificacionGrupo[];
+  imagen_url?: string | null;
   imagenes?: ImagenProducto[];
 }
 

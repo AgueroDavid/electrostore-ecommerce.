@@ -20,18 +20,11 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { toast } from 'sonner';
 import Modal from '@/components/Modal';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import type { Banner } from '@/types';
 
 const ALLOWED_EXT_REGEX = /\.(jpe?g|png|webp)$/i;
 const MAX_BANNER_BYTES = 5 * 1024 * 1024;
-
-function resolverImagenBanner(url: string): string {
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) {
-    return url;
-  }
-  return `${API_URL}${url}`;
-}
 
 interface SortableBannerRowProps {
   banner: Banner;
@@ -80,8 +73,9 @@ function SortableBannerRow({
         {/* Miniatura panorámica 4:1 */}
         <div className="w-32 sm:w-44 aspect-[4/1] rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
           <img
-            src={resolverImagenBanner(banner.imagen_url)}
+            src={resolveImageUrl(banner.imagen_url)}
             alt={banner.titulo}
+            referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
         </div>
@@ -432,8 +426,8 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
 
   const previewSrc =
     previewObjectUrl ??
-    (imagenUrlInput.trim() ? resolverImagenBanner(imagenUrlInput.trim()) : null) ??
-    (editandoBanner ? resolverImagenBanner(editandoBanner.imagen_url) : null);
+    (imagenUrlInput.trim() ? resolveImageUrl(imagenUrlInput.trim()) : null) ??
+    (editandoBanner ? resolveImageUrl(editandoBanner.imagen_url) : null);
 
   const activosCount = banners.filter((b) => b.activo).length;
 
@@ -471,6 +465,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
               <img
                 src={previewSrc}
                 alt={titulo || 'Vista previa del banner'}
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             ) : (

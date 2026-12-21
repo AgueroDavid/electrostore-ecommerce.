@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import FavoriteButton from '@/components/FavoriteButton';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatearCuotaSinInteres, formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
 
@@ -118,8 +118,9 @@ export default function RelatedProducts({
               <div className="relative aspect-square max-h-40 w-full bg-slate-50 p-3 flex items-center justify-center overflow-hidden">
                 {portada && !imagenRota ? (
                   <img
-                    src={`${API_URL}${portada.url}`}
+                    src={resolveImageUrl(portada.url)}
                     alt={item.nombre}
+                    referrerPolicy="no-referrer"
                     onError={() =>
                       setBrokenIds((prev) => {
                         const next = new Set(prev);

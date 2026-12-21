@@ -2,18 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import type { Banner } from '@/types';
 
 const AUTOPLAY_MS = 5000;
 const SWIPE_THRESHOLD_PX = 40;
-
-function resolverImagenBanner(url: string): string {
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-  return `${API_URL}${url}`;
-}
 
 interface HeroBannerCarouselProps {
   oculto?: boolean;
@@ -113,8 +106,9 @@ export default function HeroBannerCarousel({ oculto = false }: HeroBannerCarouse
           {banners.map((banner) => {
             const imgEl = (
               <img
-                src={resolverImagenBanner(banner.imagen_url)}
+                src={resolveImageUrl(banner.imagen_url)}
                 alt={banner.titulo}
+                referrerPolicy="no-referrer"
                 draggable={false}
                 className="w-full h-full object-cover"
               />

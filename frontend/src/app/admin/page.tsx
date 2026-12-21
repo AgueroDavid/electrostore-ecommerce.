@@ -22,6 +22,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { toast } from 'sonner';
 import Modal from '@/components/Modal';
 import AdminBannersTab from '@/components/AdminBannersTab';
+import AdminTechSpecsEditor from '@/components/AdminTechSpecsEditor';
 import {
   AdminUndoProvider,
   useAdminUndo,
@@ -30,7 +31,7 @@ import {
   type AfterUndoPayload,
 } from '@/context/AdminUndoContext';
 import { useCategorias } from '@/context/CategoriasContext';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import {
   ALICUOTAS_IVA_OPCIONES,
   CUOTAS_SIN_INTERES_OPCIONES,
@@ -42,7 +43,7 @@ import {
   getEstadoLabel,
   getStockBadgeClass,
 } from '@/lib/format';
-import type { Categoria, Producto, Orden, ImagenProducto } from '@/types';
+import type { Categoria, Producto, Orden, ImagenProducto, EspecificacionGrupo } from '@/types';
 
 import {
   AreaChart,
@@ -349,9 +350,11 @@ function AdminPanelContent({
   const [cuotasSinInteres, setCuotasSinInteres] = useState<number>(0);
   const [envioGratis, setEnvioGratis] = useState<boolean>(false);
   const [alicuotaIva, setAlicuotaIva] = useState<number>(21);
+  const [especificacionesTecnicas, setEspecificacionesTecnicas] = useState<EspecificacionGrupo[]>([]);
   const [descripcion, setDescripcion] = useState('');
   const [currentImages, setCurrentImages] = useState<ImagenProducto[]>([]);
   const [imagenes, setImagenes] = useState<{ file: File; previewUrl: string }[]>([]);
+  const [imagenUrlExterna, setImagenUrlExterna] = useState('');
   const [guardando, setGuardando] = useState(false);
 
   // Importación masiva de productos desde Excel
@@ -414,12 +417,15 @@ function AdminPanelContent({
       }
 
       const creados = Number(data?.creados) || 0;
+      const actualizados = Number(data?.actualizados) || 0;
       const errores = Number(data?.errores) || 0;
 
+      const resumenPartes = [`${creados} creado(s)`];
+      if (actualizados > 0) resumenPartes.push(`${actualizados} actualizado(s)`);
       if (errores > 0) {
-        toast.warning(`Importación completada: ${creados} creado(s), ${errores} fila(s) con errores.`);
+        toast.warning(`Importación completada: ${resumenPartes.join(', ')}, ${errores} fila(s) con errores.`);
       } else {
-        toast.success(`Importación completada: ${creados} producto(s) creado(s).`);
+        toast.success(`Importación completada: ${resumenPartes.join(', ')}.`);
       }
 
       await cargarDatos();
@@ -469,9 +475,11 @@ function AdminPanelContent({
     setCuotasSinInteres(0);
     setEnvioGratis(false);
     setAlicuotaIva(21);
+    setEspecificacionesTecnicas([]);
     setDescripcion('');
     setImagenes([]);
     setCurrentImages([]);
+    setImagenUrlExterna('');
     setModalAbierto(true);
   };
 
@@ -486,9 +494,16 @@ function AdminPanelContent({
     setCuotasSinInteres(producto.cuotas_sin_interes ?? 0);
     setEnvioGratis(Boolean(producto.envio_gratis));
     setAlicuotaIva(producto.alicuota_iva ?? 21);
+    setEspecificacionesTecnicas(
+      (producto.especificaciones_tecnicas ?? []).map((g) => ({
+        grupo: g.grupo,
+        items: g.items.map((it) => ({ clave: it.clave, valor: it.valor })),
+      }))
+    );
     setDescripcion(producto.descripcion ?? '');
     setImagenes([]);
     setCurrentImages([...(producto.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
+    setImagenUrlExterna('');
     setModalAbierto(true);
   };
 
@@ -531,6 +546,36 @@ function AdminPanelContent({
       return;
     }
 
+    // Validar y sanear características técnicas antes de enviar
+    const especsSaneadas: EspecificacionGrupo[] = [];
+    for (let gIdx = 0; gIdx < especificacionesTecnicas.length; gIdx++) {
+      const g = especificacionesTecnicas[gIdx];
+      const nombreGrupo = g.grupo.trim();
+      const itemsValidos: { clave: string; valor: string }[] = [];
+      for (const item of g.items) {
+        const clave = item.clave.trim();
+        const valor = item.valor.trim();
+        if (!clave && !valor) continue;
+        if (!clave || !valor) {
+          toast.error(
+            `En "${nombreGrupo || `Grupo #${gIdx + 1}`}" completá tanto clave como valor (o eliminá la fila vacía).`
+          );
+          return;
+        }
+        itemsValidos.push({ clave, valor });
+      }
+      if (!nombreGrupo && itemsValidos.length === 0) continue;
+      if (!nombreGrupo) {
+        toast.error(`El grupo #${gIdx + 1} de Características Técnicas necesita un nombre.`);
+        return;
+      }
+      if (itemsValidos.length === 0) {
+        toast.error(`El grupo "${nombreGrupo}" debe tener al menos una característica completa.`);
+        return;
+      }
+      especsSaneadas.push({ grupo: nombreGrupo, items: itemsValidos });
+    }
+
     setGuardando(true);
     try {
       const formData = new FormData();
@@ -543,7 +588,9 @@ function AdminPanelContent({
       formData.append('envio_gratis', envioGratis ? 'true' : 'false');
       formData.append('cuotas_sin_interes', String(cuotasSinInteres));
       formData.append('alicuota_iva', String(alicuotaIva));
+      formData.append('especificaciones_tecnicas', JSON.stringify(especsSaneadas));
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
+      if (imagenUrlExterna.trim()) formData.append('imagen_url', imagenUrlExterna.trim());
       imagenes.forEach((imagen) => formData.append('images', imagen.file));
 
       if (editandoProducto) {
@@ -570,6 +617,8 @@ function AdminPanelContent({
         setProductos((prev) =>
           prev.map((p) => (p.id === actualizado.id ? { ...p, ...actualizado } : p))
         );
+        setCurrentImages([...(actualizado.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
+        setImagenUrlExterna('');
         void refrescarCategorias();
 
         registerUndoAction(
@@ -585,6 +634,7 @@ function AdminPanelContent({
             envioGratisAnterior: Boolean(snapshotAnterior.envio_gratis),
             cuotasSinInteresAnterior: snapshotAnterior.cuotas_sin_interes ?? 0,
             alicuotaIvaAnterior: snapshotAnterior.alicuota_iva ?? 21,
+            especificacionesTecnicasAnterior: snapshotAnterior.especificaciones_tecnicas ?? [],
             stockDelta,
           },
           `Producto "${actualizado.nombre}" actualizado`
@@ -1218,7 +1268,7 @@ function AdminPanelContent({
                       type="button"
                       onClick={() => importInputRef.current?.click()}
                       disabled={importando}
-                      title="Columnas obligatorias: nombre, precio. Opcionales: descripcion, stock, categoria, marca, envio_gratis (si/no), cuotas_sin_interes (0, 3, 6, 9, 12, 18), alicuota_iva (21, 10.5, 0)"
+                      title="Columnas obligatorias: nombre, precio. Opcionales: descripcion, stock, categoria, marca, envio_gratis (si/no), cuotas_sin_interes (0, 3, 6, 9, 12, 18), alicuota_iva (21, 10.5, 0), especificaciones_tecnicas, imagen_url"
                       className="h-9 px-3.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {importando ? 'Cargando...' : 'Importar Excel'}
@@ -1754,8 +1804,9 @@ function AdminPanelContent({
                           className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-50"
                         >
                           <img
-                            src={`${API_URL}${img.url}`}
+                            src={resolveImageUrl(img.url)}
                             alt={`Imagen ${index + 1}`}
+                            referrerPolicy="no-referrer"
                             className="h-24 w-full object-cover"
                           />
                           <div className="absolute top-1 left-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
@@ -1838,7 +1889,41 @@ function AdminPanelContent({
                   Las imágenes que no quites se conservan con el orden mostrado.
                 </p>
               )}
+
+              <div className="mt-3">
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  O agregar imagen por URL externa (https://...)
+                </label>
+                <input
+                  type="url"
+                  value={imagenUrlExterna}
+                  onChange={(e) => setImagenUrlExterna(e.target.value)}
+                  placeholder="https://ejemplo.com/producto.jpg"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {imagenUrlExterna.trim().startsWith('http') && (
+                  <div className="mt-2 flex items-center gap-2.5 p-2 rounded-lg border border-blue-200 bg-blue-50/50">
+                    <img
+                      src={resolveImageUrl(imagenUrlExterna.trim())}
+                      alt="Vista previa URL externa"
+                      referrerPolicy="no-referrer"
+                      className="h-12 w-12 rounded-md object-cover bg-white border border-slate-200 shrink-0"
+                    />
+                    <span className="text-[11px] text-slate-600 leading-snug">
+                      Se agregará a <strong>Imágenes actuales</strong> al guardar los cambios.
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="lg:col-span-2">
+            <AdminTechSpecsEditor
+              key={editandoProducto ? `specs-${editandoProducto.id}` : 'specs-nuevo'}
+              value={especificacionesTecnicas}
+              onChange={setEspecificacionesTecnicas}
+            />
           </div>
         </form>
 

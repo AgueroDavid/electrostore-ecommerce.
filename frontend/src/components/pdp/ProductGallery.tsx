@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { API_URL } from '@/lib/config';
+import { resolveImageUrl } from '@/lib/config';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import type { ImagenProducto } from '@/types';
 
@@ -136,8 +136,9 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
                   </div>
                 ) : (
                   <img
-                    src={`${API_URL}${img.url}`}
+                    src={resolveImageUrl(img.url)}
                     alt={`${nombre} - miniatura ${idx + 1}`}
+                    referrerPolicy="no-referrer"
                     onError={() => marcarImagenRota(img.id)}
                     className="w-full h-full object-cover"
                   />
@@ -163,8 +164,9 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
         >
           {imagenActual && !imagenActualRota ? (
             <img
-              src={`${API_URL}${imagenActual.url}`}
+              src={resolveImageUrl(imagenActual.url)}
               alt={`${nombre} - vista ${indiceSeguro + 1}`}
+              referrerPolicy="no-referrer"
               onError={() => marcarImagenRota(imagenActual.id)}
               style={
                 zoomActivo
@@ -268,8 +270,9 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
             onClick={(e) => e.stopPropagation()}
           >
             <img
-              src={`${API_URL}${imagenActual.url}`}
+              src={resolveImageUrl(imagenActual.url)}
               alt={`${nombre} - ampliada ${indiceSeguro + 1}`}
+              referrerPolicy="no-referrer"
               className="w-full h-full object-contain select-none"
               draggable={false}
             />
@@ -318,8 +321,9 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
                   }`}
                 >
                   <img
-                    src={`${API_URL}${img.url}`}
+                    src={resolveImageUrl(img.url)}
                     alt={`${nombre} miniatura ${idx + 1}`}
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 </button>

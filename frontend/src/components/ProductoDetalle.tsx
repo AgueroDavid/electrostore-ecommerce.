@@ -6,13 +6,8 @@ import { useRouter } from 'next/navigation';
 import CartPanel from '@/components/CartPanel';
 import ProductGallery from '@/components/pdp/ProductGallery';
 import ProductPurchasePanel from '@/components/pdp/ProductPurchasePanel';
+import ProductTechSpecs from '@/components/pdp/ProductTechSpecs';
 import RelatedProducts from '@/components/pdp/RelatedProducts';
-import {
-  calcularMontoCuota,
-  formatearAlicuotaIva,
-  formatoARS,
-  normalizarMarcaVisible,
-} from '@/lib/format';
 import type { Producto } from '@/types';
 
 interface ProductoDetalleProps {
@@ -75,23 +70,6 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
   const [tabActiva, setTabActiva] = useState<InfoTab>('descripcion');
 
   const categoriaNombre = producto.categoria || 'General';
-  const marcaVisible = normalizarMarcaVisible(producto.marca);
-  const cuotas = producto.cuotas_sin_interes ?? 0;
-  const textoMediosPago =
-    cuotas > 0
-      ? `Mercado Pago · Hasta ${cuotas} cuotas sin interés de ${formatoARS(calcularMontoCuota(producto.precio, cuotas))}`
-      : 'Mercado Pago (tarjetas y dinero en cuenta)';
-  const textoEntrega = producto.envio_gratis
-    ? 'Envío gratis a domicilio (Andreani) / Retiro gratis en local'
-    : 'Envío a domicilio (Andreani) / Retiro gratis en local';
-  const disponibilidadTexto =
-    producto.stock === 0
-      ? 'Sin stock'
-      : producto.stock === 1
-        ? '¡Última unidad! (1 u.)'
-        : producto.stock < 5
-          ? `¡Últimas ${producto.stock} unidades!`
-          : `Disponible (${producto.stock} u.)`;
 
   const categoriaHref =
     producto.categoria_id !== null
@@ -211,7 +189,7 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Información del producto
+            Características Técnicas
           </button>
         </div>
 
@@ -232,75 +210,7 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
               aria-labelledby="tab-informacion"
               className="w-full"
             >
-              <table className="w-full text-sm border-collapse">
-                <tbody className="divide-y divide-slate-100">
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Categoría
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">{categoriaNombre}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Marca
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">{marcaVisible}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Código / ID
-                    </th>
-                    <td className="sm:py-2.5 font-mono font-semibold text-slate-800">#{producto.id}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Disponibilidad
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">{disponibilidadTexto}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Modalidades de entrega
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">{textoEntrega}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      Medios de pago
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">{textoMediosPago}</td>
-                  </tr>
-                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
-                    <th
-                      scope="row"
-                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
-                    >
-                      IVA incluido
-                    </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">
-                      {formatearAlicuotaIva(producto.alicuota_iva)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              <ProductTechSpecs producto={producto} />
             </div>
           )}
         </div>

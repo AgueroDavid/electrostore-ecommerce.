@@ -73,14 +73,34 @@ def client(db_session_factory, monkeypatch):
 
 
 def _extract_pdf_text(pdf_bytes: bytes) -> str:
-    """Extrae texto legible de streams FlateDecode de un PDF generado por fpdf2."""
+    """Extrae texto legible de streams FlateDecode de un PDF generado por fpdf2.
+
+    Usa el encabezado `/Length N` exacto del diccionario PDF para evitar que un
+    byte `0x0D` (`\\r`) al final del checksum Adler-32 sea consumido por `\\r?\\nendstream`.
+    """
     chunks: list[str] = []
-    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
-        raw_stream = match.group(1)
+    # 1) Extracción exacta respetando `/Length N` según la especificación PDF
+    for match in re.finditer(rb"/Length\s+(\d+)\s*>>\s*stream(?:\r\n|\n)", pdf_bytes):
+        length = int(match.group(1))
+        raw_stream = pdf_bytes[match.end() : match.end() + length]
         try:
             decoded = zlib.decompress(raw_stream).decode("latin-1", errors="ignore")
         except zlib.error:
             decoded = raw_stream.decode("latin-1", errors="ignore")
+        chunks.append(decoded)
+
+    if chunks:
+        return "\n".join(chunks)
+
+    # 2) Fallback seguro si un PDF no declara `/Length` inline
+    for match in re.finditer(rb"stream(?:\r\n|\n)(.*?)\nendstream", pdf_bytes, re.DOTALL):
+        raw_stream = match.group(1)
+        for candidato in (raw_stream, raw_stream[:-1] if raw_stream.endswith(b"\r") else raw_stream):
+            try:
+                decoded = zlib.decompress(candidato).decode("latin-1", errors="ignore")
+                break
+            except zlib.error:
+                decoded = raw_stream.decode("latin-1", errors="ignore")
         chunks.append(decoded)
     return "\n".join(chunks)
 
