@@ -2468,7 +2468,6 @@ function AdminPanelContent({
           </div>
         </div>
       </Modal>
-      {(() => { console.log('Objeto orden en modal:', ordenSeleccionada); return null; })()}
     </div>
   );
 }

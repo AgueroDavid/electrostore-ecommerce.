@@ -1,4 +1,4 @@
-"""Autenticación de administrador con sesión firmada en cookie HttpOnly."""
+"""Autenticación de administrador con sesión firmada en cookie HttpOnly y defensa CSRF."""
 
 from __future__ import annotations
 
@@ -7,13 +7,18 @@ import hmac
 import os
 import secrets
 import time
-from typing import Literal
+from typing import Iterable, Literal
+from urllib.parse import urlparse
+
+from fastapi import Request
 
 ADMIN_SESSION_COOKIE_NAME = os.getenv(
     "ADMIN_SESSION_COOKIE_NAME", "electrostore_admin_session"
 ).strip() or "electrostore_admin_session"
 
 ADMIN_SESSION_TTL_SECONDS = int(os.getenv("ADMIN_SESSION_TTL_SECONDS", "43200"))  # 12 horas
+
+MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _derivar_clave_sesion(admin_token: str) -> bytes:
@@ -77,3 +82,31 @@ def resolver_atributos_cookie(
         samesite_env = "lax"
     secure = es_produccion or request_scheme.lower() == "https" or samesite_env == "none"
     return secure, samesite_env  # type: ignore[return-value]
+
+
+def _normalizar_origen(raw: str) -> str:
+    parsed = urlparse(raw.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}".rstrip("/")
+
+
+def validar_origen_csrf(request: Request, allowed_origins: Iterable[str]) -> bool:
+    """Valida Origin (o Referer como fallback) contra la lista blanca de orígenes permitidos."""
+    permitidos = {
+        normalizado
+        for orig in allowed_origins
+        if (normalizado := _normalizar_origen(orig))
+    }
+    if not permitidos:
+        return False
+
+    origin_hdr = (request.headers.get("origin") or "").strip()
+    if origin_hdr:
+        return _normalizar_origen(origin_hdr) in permitidos
+
+    referer_hdr = (request.headers.get("referer") or "").strip()
+    if referer_hdr:
+        return _normalizar_origen(referer_hdr) in permitidos
+
+    return False

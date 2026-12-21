@@ -30,9 +30,11 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     allowed_hosts: str = "localhost,127.0.0.1"
+    forwarded_allow_ips: str = "127.0.0.1"
     frontend_url: str = "http://localhost:3000"
     public_api_url: str = "http://localhost:8000"
 
+    admin_token: SecretStr | None = None
     comprobante_token_secret: SecretStr | None = None
 
     mercadopago_access_token: SecretStr = SecretStr("")
@@ -85,6 +87,38 @@ class Settings(BaseSettings):
                 "postgresql+psycopg2://, mysql+pymysql:// o mariadb+pymysql://"
             )
         return value
+
+
+MIN_PRODUCTION_SECRET_LENGTH = 32
+
+
+def validar_secretos_produccion(settings: Settings | None = None) -> None:
+    """Fail-fast al iniciar en producción si faltan secretos críticos o son débiles."""
+    cfg = settings or get_settings()
+    if (cfg.environment or "").strip().lower() != "production":
+        return
+
+    admin_token = (
+        os.getenv("ADMIN_TOKEN")
+        or (cfg.admin_token.get_secret_value() if cfg.admin_token else "")
+    ).strip()
+    comprobante_secret = (
+        os.getenv("COMPROBANTE_TOKEN_SECRET")
+        or (cfg.comprobante_token_secret.get_secret_value() if cfg.comprobante_token_secret else "")
+    ).strip()
+
+    errores: list[str] = []
+    if len(admin_token) < MIN_PRODUCTION_SECRET_LENGTH:
+        errores.append(
+            f"ADMIN_TOKEN debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres en producción"
+        )
+    if len(comprobante_secret) < MIN_PRODUCTION_SECRET_LENGTH:
+        errores.append(
+            f"COMPROBANTE_TOKEN_SECRET debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres en producción"
+        )
+
+    if errores:
+        raise RuntimeError("Configuración de seguridad inválida para producción: " + "; ".join(errores))
 
 
 @lru_cache

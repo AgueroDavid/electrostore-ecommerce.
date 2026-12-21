@@ -10,7 +10,7 @@ const SWIPE_THRESHOLD_PX = 40;
 
 function sanitizarEnlaceBanner(raw?: string | null): { href: string; esInterno: boolean } | null {
   const enlace = (raw ?? '').trim();
-  if (!enlace) return null;
+  if (!enlace || /[\x00-\x1f\x7f]/.test(enlace)) return null;
 
   // Permitir rutas internas relativas pero rechazar protocol-relative (//) o backslash (/\)
   if (enlace.startsWith('/')) {

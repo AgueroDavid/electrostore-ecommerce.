@@ -10,6 +10,7 @@ import uuid
 import logging
 import asyncio
 import unicodedata
+import openpyxl
 import pandas as pd
 import mercadopago
 from collections import defaultdict
@@ -45,13 +46,15 @@ from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, Fore
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
-from app.core.config import get_settings
+from app.core.config import get_settings, validar_secretos_produccion
 from app.db.session import Base, engine, get_db, SessionLocal
 from app.security.admin_auth import (
     ADMIN_SESSION_COOKIE_NAME,
+    MUTATING_HTTP_METHODS,
     crear_admin_session_cookie,
     resolver_atributos_cookie,
     validar_admin_session_cookie,
+    validar_origen_csrf,
 )
 from app.security.file_validation import (
     leer_y_validar_imagen_async,
@@ -96,11 +99,17 @@ def verificar_admin(
     if not token_real:
         raise HTTPException(status_code=401, detail="No autorizado")
 
-    session_cookie = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
-    if session_cookie and validar_admin_session_cookie(session_cookie, token_real):
+    if x_admin_token and hmac.compare_digest(x_admin_token, token_real):
         return
 
-    if x_admin_token and hmac.compare_digest(x_admin_token, token_real):
+    session_cookie = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
+    if session_cookie and validar_admin_session_cookie(session_cookie, token_real):
+        if request.method.upper() in MUTATING_HTTP_METHODS:
+            if not validar_origen_csrf(request, _cors_origins):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Origen de solicitud no permitido (CSRF).",
+                )
         return
 
     raise HTTPException(status_code=401, detail="No autorizado")
@@ -496,10 +505,9 @@ async def enviar_comprobante_email_seguro(
         )
     except Exception:
         logger.exception(
-            "Error SMTP al enviar comprobante PDF de orden %s (es_reembolso=%s) a %s",
+            "Error SMTP al enviar comprobante PDF de orden %s (es_reembolso=%s)",
             orden_id,
             es_reembolso,
-            destinatario,
         )
         return False
 
@@ -695,6 +703,18 @@ class OrdenCreate(BaseModel):
         pattern=r"^[0-9+\-\s()]+$",
     )
 
+    @field_validator("items")
+    @classmethod
+    def _validar_items_sin_duplicados(cls, value: list[ItemOrdenCreate]) -> list[ItemOrdenCreate]:
+        vistos: set[int] = set()
+        for item in value:
+            if item.producto_id in vistos:
+                raise ValueError(
+                    "No se permiten productos duplicados en la misma orden; agrupá las cantidades en un solo ítem."
+                )
+            vistos.add(item.producto_id)
+        return value
+
     @field_validator("cliente_email")
     @classmethod
     def _validar_cliente_email(cls, value: str | None) -> str | None:
@@ -826,6 +846,8 @@ MAX_IMAGENES_POR_PRODUCTO = 6
 
 _settings_boot = get_settings()
 _is_production = _settings_boot.environment.strip().lower() == "production"
+if "pytest" not in sys.modules:
+    validar_secretos_produccion(_settings_boot)
 
 app = FastAPI(
     title="ElectroStore API",
@@ -945,6 +967,12 @@ def admin_logout(
     request: Request,
     response: Response,
 ):
+    if request.cookies.get(ADMIN_SESSION_COOKIE_NAME):
+        if not validar_origen_csrf(request, _cors_origins):
+            raise HTTPException(
+                status_code=403,
+                detail="Origen de solicitud no permitido (CSRF).",
+            )
     settings = get_settings()
     secure, samesite = resolver_atributos_cookie(settings.environment, request.url.scheme)
     response.delete_cookie(
@@ -1648,8 +1676,17 @@ def _validar_titulo_banner(titulo_raw: str | None) -> str:
     return titulo
 
 
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _contiene_caracteres_control(valor: str) -> bool:
+    return bool(_CONTROL_CHAR_RE.search(valor))
+
+
 def _es_url_externa_permitida(url: str) -> bool:
     """Permite únicamente `https://` con host válido (y `http://localhost|127.0.0.1` solo fuera de producción)."""
+    if _contiene_caracteres_control(url):
+        return False
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if not host:
@@ -1673,6 +1710,11 @@ def _normalizar_enlace_banner(enlace_raw: str | None) -> str | None:
         return None
     if len(enlace) > 500:
         raise HTTPException(status_code=400, detail="El enlace destino no puede superar los 500 caracteres")
+    if _contiene_caracteres_control(enlace):
+        raise HTTPException(
+            status_code=400,
+            detail="El enlace destino contiene caracteres de control no permitidos",
+        )
     if enlace.startswith("/"):
         if enlace.startswith("//") or enlace.startswith("/\\"):
             raise HTTPException(
@@ -2227,10 +2269,15 @@ def _eliminar_archivo_imagen_producto_local(imagen_url: str | None) -> bool:
     return False
 
 
-def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db: Session) -> None:
+def _guardar_imagenes_producto(
+    producto: Producto,
+    images: List[UploadFile],
+    db: Session,
+) -> list[str]:
+    """Valida todas las imágenes antes de escribir en disco y retorna las URLs guardadas para cleanup en rollback."""
     max_bytes = get_settings().max_upload_mb * 1024 * 1024
-    os.makedirs(IMAGES_DIR, exist_ok=True)
-    for idx, imagen in enumerate(images):
+    validadas: list[tuple[str, bytes, str]] = []
+    for imagen in images:
         if not imagen.filename:
             continue
         contenido, ext = leer_y_validar_imagen_sync(
@@ -2239,23 +2286,40 @@ def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db:
             max_bytes=max_bytes,
             ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG, WebP o GIF.",
         )
-        nombre_archivo = f"{uuid.uuid4().hex}{ext}"
-        destino = Path(IMAGES_DIR).resolve() / nombre_archivo
-        with open(destino, "wb") as buffer:
-            buffer.write(contenido)
-        logger.info(
-            "Imagen guardada para producto %s: %s -> %s (bytes=%s, existe=%s)",
-            producto.id, imagen.filename, destino,
-            destino.stat().st_size if destino.exists() else 0,
-            destino.exists(),
-        )
-        db.add(
-            ProductoImagen(
-                producto_id=producto.id,
-                url=f"/static/images/{nombre_archivo}",
-                orden=idx,
+        validadas.append((imagen.filename, contenido, ext))
+
+    if not validadas:
+        return []
+
+    os.makedirs(IMAGES_DIR, exist_ok=True)
+    urls_guardadas: list[str] = []
+    try:
+        for idx, (orig_name, contenido, ext) in enumerate(validadas):
+            nombre_archivo = f"{uuid.uuid4().hex}{ext}"
+            destino = Path(IMAGES_DIR).resolve() / nombre_archivo
+            with open(destino, "wb") as buffer:
+                buffer.write(contenido)
+            url_local = f"/static/images/{nombre_archivo}"
+            urls_guardadas.append(url_local)
+            logger.info(
+                "Imagen guardada para producto %s: %s -> %s (bytes=%s, existe=%s)",
+                producto.id, orig_name, destino,
+                destino.stat().st_size if destino.exists() else 0,
+                destino.exists(),
             )
-        )
+            db.add(
+                ProductoImagen(
+                    producto_id=producto.id,
+                    url=url_local,
+                    orden=idx,
+                )
+            )
+    except Exception:
+        for url_limpiar in urls_guardadas:
+            _eliminar_archivo_imagen_producto_local(url_limpiar)
+        raise
+
+    return urls_guardadas
 
 
 def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
@@ -2390,25 +2454,36 @@ def crear_producto(
         especificaciones_tecnicas=especs_final,
         activo=True,
     )
-    db.add(nuevo_producto)
-    db.flush()
+    archivos_guardados: list[str] = []
+    try:
+        db.add(nuevo_producto)
+        db.flush()
 
-    _guardar_imagenes_producto(nuevo_producto, images[:MAX_IMAGENES_POR_PRODUCTO], db)
-    db.flush()
-    orden_actual = db.scalar(
-        select(func.count(ProductoImagen.id)).where(ProductoImagen.producto_id == nuevo_producto.id)
-    ) or 0
-    cupo_restante = max(0, MAX_IMAGENES_POR_PRODUCTO - orden_actual)
-    for idx_url, url_ext in enumerate(urls_externas[:cupo_restante]):
-        db.add(
-            ProductoImagen(
-                producto_id=nuevo_producto.id,
-                url=url_ext,
-                orden=orden_actual + idx_url,
-            )
+        archivos_guardados = _guardar_imagenes_producto(
+            nuevo_producto,
+            images[:MAX_IMAGENES_POR_PRODUCTO],
+            db,
         )
+        db.flush()
+        orden_actual = db.scalar(
+            select(func.count(ProductoImagen.id)).where(ProductoImagen.producto_id == nuevo_producto.id)
+        ) or 0
+        cupo_restante = max(0, MAX_IMAGENES_POR_PRODUCTO - orden_actual)
+        for idx_url, url_ext in enumerate(urls_externas[:cupo_restante]):
+            db.add(
+                ProductoImagen(
+                    producto_id=nuevo_producto.id,
+                    url=url_ext,
+                    orden=orden_actual + idx_url,
+                )
+            )
 
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        for url_limpiar in archivos_guardados:
+            _eliminar_archivo_imagen_producto_local(url_limpiar)
+        raise
     db.expire_all()
     creado = db.scalars(
         select(Producto)
@@ -2543,21 +2618,39 @@ async def importar_productos_excel(
     contenido = await leer_y_validar_xlsx(archivo, max_bytes=max_bytes)
 
     try:
-        df = pd.read_excel(BytesIO(contenido))
+        wb = openpyxl.load_workbook(BytesIO(contenido), read_only=True, data_only=True)
+        try:
+            ws = wb.active
+            if ws is None:
+                df = pd.DataFrame()
+            else:
+                filas_iter = ws.iter_rows(values_only=True)
+                cabeceras = next(filas_iter, None)
+                if cabeceras is None:
+                    df = pd.DataFrame()
+                else:
+                    filas_datos: list[tuple] = []
+                    for fila in filas_iter:
+                        if all(c is None or str(c).strip() == "" for c in fila):
+                            continue
+                        filas_datos.append(fila)
+                        if len(filas_datos) > settings.max_excel_rows:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=(
+                                    f"El archivo supera el máximo permitido de {settings.max_excel_rows} filas."
+                                ),
+                            )
+                    df = pd.DataFrame(filas_datos, columns=list(cabeceras))
+        finally:
+            wb.close()
+    except HTTPException:
+        raise
     except Exception:
         logger.warning("No se pudo parsear el archivo Excel subido", exc_info=True)
         raise HTTPException(
             status_code=400,
             detail="No se pudo leer el archivo Excel. Verificá que sea un .xlsx válido.",
-        )
-
-    if len(df) > settings.max_excel_rows:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"El archivo supera el máximo permitido de {settings.max_excel_rows} filas "
-                f"(recibidas: {len(df)})."
-            ),
         )
 
     df.columns = [_normalizar_columna_excel(col) for col in df.columns]
@@ -2926,53 +3019,7 @@ async def actualizar_producto(
     else:
         ids_mantener = [img.id for img in producto.imagenes]
 
-    # Eliminar las imágenes que el usuario quitó y reordenar las que dejó
-    imagenes_actuales = list(producto.imagenes)
-    urls_conservadas: set[str] = set()
-    for img in imagenes_actuales:
-        if img.id not in ids_mantener:
-            if img.url.startswith("/static/"):
-                _eliminar_archivo_imagen_producto_local(img.url)
-                logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, img.url)
-            db.delete(img)
-        else:
-            # Actualiza el orden basándose en la posición del ID en el array JSON
-            img.orden = ids_mantener.index(img.id)
-            urls_conservadas.add(img.url)
-
-    db.flush()
-
-    # Guardar las NUEVAS imágenes a continuación de las existentes (máx. MAX_IMAGENES_POR_PRODUCTO)
-    orden_base = len(urls_conservadas)
-    if any(imagen.filename for imagen in images):
-        max_bytes = get_settings().max_upload_mb * 1024 * 1024
-        os.makedirs(IMAGES_DIR, exist_ok=True)
-        for imagen in images:
-            if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
-                break
-            if not imagen.filename:
-                continue
-            contenido_img, ext = await leer_y_validar_imagen_async(
-                imagen,
-                allowed_exts=ALLOWED_IMAGE_EXTS,
-                max_bytes=max_bytes,
-                ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG, WebP o GIF.",
-            )
-            nombre_archivo = f"{uuid.uuid4().hex}{ext}"
-            destino = Path(IMAGES_DIR).resolve() / nombre_archivo
-            with open(destino, "wb") as buffer:
-                buffer.write(contenido_img)
-            url_local = f"/static/images/{nombre_archivo}"
-            db.add(
-                ProductoImagen(
-                    producto_id=producto.id,
-                    url=url_local,
-                    orden=orden_base,
-                )
-            )
-            urls_conservadas.add(url_local)
-            orden_base += 1
-
+    # Validar URLs externas y archivos nuevos ANTES de borrar imágenes previas o escribir en disco
     imagen_url_raw = form_data.get("imagen_url") if "imagen_url" in form_data else imagen_url
     imagen_url_str = imagen_url_raw if isinstance(imagen_url_raw, str) else imagen_url
     imagenes_urls_raw = form_data.get("imagenes_urls") if "imagenes_urls" in form_data else imagenes_urls
@@ -2988,22 +3035,94 @@ async def actualizar_producto(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    for url_ext in urls_nuevas:
-        if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
-            break
-        if url_ext in urls_conservadas:
-            continue
-        db.add(
-            ProductoImagen(
-                producto_id=producto.id,
-                url=url_ext,
-                orden=orden_base,
-            )
-        )
-        urls_conservadas.add(url_ext)
-        orden_base += 1
+    # Calcular imágenes conservadas y marcar las eliminadas (el borrado físico ocurre post-commit)
+    imagenes_actuales = list(producto.imagenes)
+    urls_conservadas: set[str] = set()
+    urls_a_eliminar_post_commit: list[str] = []
+    imagenes_a_borrar_bd: list[ProductoImagen] = []
+    for img in imagenes_actuales:
+        if img.id not in ids_mantener:
+            if img.url.startswith("/static/"):
+                urls_a_eliminar_post_commit.append(img.url)
+            imagenes_a_borrar_bd.append(img)
+        else:
+            urls_conservadas.add(img.url)
 
-    db.commit()
+    cupo_nuevos_archivos = max(0, MAX_IMAGENES_POR_PRODUCTO - len(urls_conservadas))
+    nuevas_imagenes_validadas: list[tuple[bytes, str]] = []
+    if cupo_nuevos_archivos > 0 and any(imagen.filename for imagen in images):
+        max_bytes = get_settings().max_upload_mb * 1024 * 1024
+        for imagen in images:
+            if len(nuevas_imagenes_validadas) >= cupo_nuevos_archivos:
+                break
+            if not imagen.filename:
+                continue
+            contenido_img, ext = await leer_y_validar_imagen_async(
+                imagen,
+                allowed_exts=ALLOWED_IMAGE_EXTS,
+                max_bytes=max_bytes,
+                ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG, WebP o GIF.",
+            )
+            nuevas_imagenes_validadas.append((contenido_img, ext))
+
+    # Aplicar cambios en BD y escribir archivos nuevos con rollback seguro
+    nuevos_archivos_guardados: list[str] = []
+    try:
+        for img in imagenes_a_borrar_bd:
+            db.delete(img)
+        for img in imagenes_actuales:
+            if img.id in ids_mantener:
+                img.orden = ids_mantener.index(img.id)
+
+        db.flush()
+
+        orden_base = len(urls_conservadas)
+        if nuevas_imagenes_validadas:
+            os.makedirs(IMAGES_DIR, exist_ok=True)
+            for contenido_img, ext in nuevas_imagenes_validadas:
+                nombre_archivo = f"{uuid.uuid4().hex}{ext}"
+                destino = Path(IMAGES_DIR).resolve() / nombre_archivo
+                with open(destino, "wb") as buffer:
+                    buffer.write(contenido_img)
+                url_local = f"/static/images/{nombre_archivo}"
+                nuevos_archivos_guardados.append(url_local)
+                db.add(
+                    ProductoImagen(
+                        producto_id=producto.id,
+                        url=url_local,
+                        orden=orden_base,
+                    )
+                )
+                urls_conservadas.add(url_local)
+                orden_base += 1
+
+        for url_ext in urls_nuevas:
+            if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
+                break
+            if url_ext in urls_conservadas:
+                continue
+            db.add(
+                ProductoImagen(
+                    producto_id=producto.id,
+                    url=url_ext,
+                    orden=orden_base,
+                )
+            )
+            urls_conservadas.add(url_ext)
+            orden_base += 1
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        for url_limpiar in nuevos_archivos_guardados:
+            _eliminar_archivo_imagen_producto_local(url_limpiar)
+        raise
+
+    # Solo tras COMMIT exitoso eliminamos de disco los archivos quitados por el usuario
+    for url_vieja in urls_a_eliminar_post_commit:
+        if url_vieja not in urls_conservadas:
+            _eliminar_archivo_imagen_producto_local(url_vieja)
+            logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, url_vieja)
     db.expire_all()
     actualizado = db.scalars(
         select(Producto)
@@ -3406,9 +3525,35 @@ def _buscar_orden_idempotente(
 ) -> Orden | None:
     return db.scalars(
         select(Orden)
-        .options(selectinload(Orden.items).joinedload(ItemOrden.producto))
+        .options(
+            joinedload(Orden.cliente),
+            selectinload(Orden.items).joinedload(ItemOrden.producto),
+        )
         .where(Orden.idempotency_key == idempotency_key)
-    ).first()
+    ).unique().first()
+
+
+def _payload_coincide_con_orden(payload: OrdenCreate, orden: Orden) -> bool:
+    esperados = sorted((int(item.producto_id), int(item.cantidad)) for item in (orden.items or []))
+    recibidos = sorted((int(item.producto_id), int(item.cantidad)) for item in payload.items)
+    if esperados != recibidos or payload.tipo_envio != orden.tipo_envio:
+        return False
+    email_orden = _extraer_email_orden(orden)
+    email_payload = (payload.cliente_email or "").strip().lower()
+    if email_orden and email_payload and not hmac.compare_digest(email_orden, email_payload):
+        return False
+    return True
+
+
+def _resumen_error_mp(mp_response: object) -> tuple[object, object]:
+    """Extrae únicamente status y código de error de Mercado Pago sin volcar PII del pagador."""
+    if not isinstance(mp_response, dict):
+        return type(mp_response).__name__, None
+    resp = mp_response.get("response")
+    error_code = None
+    if isinstance(resp, dict):
+        error_code = resp.get("error") or resp.get("status_detail") or resp.get("message")
+    return mp_response.get("status"), error_code
 
 
 # Tarifas de envío dinámicas por prefijo de Código Postal argentino
@@ -3473,7 +3618,7 @@ async def crear_orden(
     idempotency_key: str = Header(
         ...,
         alias="Idempotency-Key",
-        min_length=1,
+        min_length=16,
         max_length=100,
     ),
 ):
@@ -3486,16 +3631,21 @@ async def crear_orden(
         )
 
     idempotency_key = idempotency_key.strip()
-    if not idempotency_key:
+    if len(idempotency_key) < 16:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Idempotency-Key no puede estar vacío.",
+            detail="Idempotency-Key debe tener al menos 16 caracteres.",
         )
 
     with db.begin():
         nueva_orden = _buscar_orden_idempotente(db, idempotency_key)
 
     if nueva_orden is not None:
+        if not _payload_coincide_con_orden(payload, nueva_orden):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La Idempotency-Key ya fue utilizada con un payload diferente.",
+            )
         if nueva_orden.init_point:
             return {
                 "id": nueva_orden.id,
@@ -3557,6 +3707,11 @@ async def crear_orden(
 
             if nueva_orden is None:
                 raise
+            if not _payload_coincide_con_orden(payload, nueva_orden):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="La Idempotency-Key ya fue utilizada con un payload diferente.",
+                )
             if nueva_orden.init_point:
                 return {
                     "id": nueva_orden.id,
@@ -3657,12 +3812,24 @@ async def crear_orden(
         )
 
     if not isinstance(preference_response, dict) or preference_response.get("status") not in [200, 201]:
-        logger.error("Mercado Pago rechazó la preferencia de la orden %s: %s", orden_id, preference_response)
+        mp_status, mp_err = _resumen_error_mp(preference_response)
+        logger.error(
+            "Mercado Pago rechazó la preferencia de la orden %s (status=%s, error=%s)",
+            orden_id,
+            mp_status,
+            mp_err,
+        )
         raise HTTPException(status_code=502, detail="Mercado Pago no aceptó la creación de la preferencia")
 
     respuesta_mp = preference_response.get("response") or {}
     if not isinstance(respuesta_mp, dict):
-        logger.error("Respuesta inválida de Mercado Pago para la orden %s: %s", orden_id, preference_response)
+        mp_status, mp_err = _resumen_error_mp(preference_response)
+        logger.error(
+            "Respuesta inválida de Mercado Pago para la orden %s (status=%s, error=%s)",
+            orden_id,
+            mp_status,
+            mp_err,
+        )
         raise HTTPException(status_code=502, detail="Mercado Pago devolvió una respuesta inválida")
 
     preference_id = respuesta_mp.get("id")
@@ -3672,7 +3839,13 @@ async def crear_orden(
         init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
         
     if not init_point:
-        logger.error("Mercado Pago no devolvió init_point para la orden %s: %s", orden_id, preference_response)
+        mp_status, mp_err = _resumen_error_mp(preference_response)
+        logger.error(
+            "Mercado Pago no devolvió init_point para la orden %s (status=%s, error=%s)",
+            orden_id,
+            mp_status,
+            mp_err,
+        )
         raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un enlace de pago válido")
 
     if preference_id is not None:
@@ -3772,7 +3945,13 @@ def _procesar_pago_mercadopago(
         )
 
     if not isinstance(payment_response, dict) or payment_response.get("status") != 200:
-        logger.error("Mercado Pago no devolvió el pago %s: %s", payment_id, payment_response)
+        mp_status, mp_err = _resumen_error_mp(payment_response)
+        logger.error(
+            "Mercado Pago no devolvió el pago %s (status=%s, error=%s)",
+            payment_id,
+            mp_status,
+            mp_err,
+        )
         return ResultadoPago(
             resultado="error",
             payment_id=payment_id,
@@ -4210,7 +4389,7 @@ async def reenviar_comprobante_admin(
             es_reembolso=es_reembolso,
         )
     except Exception:
-        logger.exception("Error SMTP al reenviar comprobante de orden %s a %s", orden_id, destinatario)
+        logger.exception("Error SMTP al reenviar comprobante de orden %s", orden_id)
         raise HTTPException(
             status_code=502,
             detail="No se pudo enviar el comprobante por correo electrónico",
@@ -4507,6 +4686,7 @@ scheduler = AsyncIOScheduler()
 
 @app.on_event("startup")
 def iniciar_tareas_programadas():
+    validar_secretos_produccion(get_settings())
     try:
         with SessionLocal() as db:
             _normalizar_orden_categorias(db)

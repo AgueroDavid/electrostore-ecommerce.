@@ -3,6 +3,8 @@ services:
     image: postgres:15-alpine
     container_name: ecommerce_db
     restart: always
+    security_opt:
+      - "no-new-privileges:true"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Definir POSTGRES_USER en el archivo .env raíz}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en el archivo .env raíz}

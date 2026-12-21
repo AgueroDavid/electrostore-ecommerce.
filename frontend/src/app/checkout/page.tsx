@@ -6,18 +6,18 @@ import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 
+const MP_ALLOWED_TLDS = ['com', 'com.ar', 'com.br', 'com.mx', 'com.co', 'com.pe', 'com.uy', 'cl'];
+
 function esInitPointMercadoPagoValido(rawUrl: unknown): rawUrl is string {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
-    return (
-      host === 'mercadopago.com' ||
-      host.endsWith('.mercadopago.com') ||
-      host === 'mercadopago.com.ar' ||
-      host.endsWith('.mercadopago.com.ar') ||
-      /^sandbox\.mercadopago\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)
+    return MP_ALLOWED_TLDS.some(
+      (tld) => host === `mercadopago.${tld}` || host.endsWith(`.mercadopago.${tld}`)
     );
   } catch {
     return false;

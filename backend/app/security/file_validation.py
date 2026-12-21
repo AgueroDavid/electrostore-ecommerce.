@@ -10,8 +10,12 @@ from fastapi import HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
 
 UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB
-MAX_XLSX_UNCOMPRESSED_RATIO = 10
+MAX_XLSX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024  # 25 MB reales descomprimidos
+MAX_XLSX_ZIP_ENTRIES = 200
 MAX_IMAGE_PIXELS_SAFE = 25_000_000  # ~5000x5000 px contra decompression bombs
+
+# Fijado una única vez al importar el módulo para evitar condiciones de carrera entre hilos.
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS_SAFE
 
 # Mapeo de extensiones permitidas -> formatos Pillow esperados
 _EXT_TO_PIL_FORMATS: dict[str, set[str]] = {
@@ -48,8 +52,6 @@ def _validar_bytes_imagen(contenido: bytes, ext: str) -> None:
         )
 
     formatos_esperados = _EXT_TO_PIL_FORMATS.get(ext, set())
-    prev_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS_SAFE
     try:
         with Image.open(BytesIO(contenido)) as img:
             formato_real = (img.format or "").upper()
@@ -59,8 +61,6 @@ def _validar_bytes_imagen(contenido: bytes, ext: str) -> None:
             status_code=400,
             detail="El archivo no es una imagen válida o está corrupto.",
         ) from exc
-    finally:
-        Image.MAX_IMAGE_PIXELS = prev_max_pixels
 
     if formato_real not in formatos_esperados:
         raise HTTPException(
@@ -135,8 +135,10 @@ async def leer_y_validar_xlsx(
     archivo: UploadFile,
     *,
     max_bytes: int,
+    max_uncompressed_bytes: int = MAX_XLSX_UNCOMPRESSED_BYTES,
+    max_zip_entries: int = MAX_XLSX_ZIP_ENTRIES,
 ) -> bytes:
-    """Lee un archivo .xlsx por chunks, valida magic bytes ZIP/OOXML y previene zip-bombs."""
+    """Lee un .xlsx por chunks, valida magic bytes ZIP/OOXML y mide descompresión real (anti zip-bomb)."""
     filename = (archivo.filename or "").strip()
     if not filename or not filename.lower().endswith(".xlsx"):
         raise HTTPException(
@@ -167,24 +169,40 @@ async def leer_y_validar_xlsx(
             detail="El archivo no tiene una firma válida de libro Excel (.xlsx / OOXML).",
         )
 
-    max_uncompressed = max_bytes * MAX_XLSX_UNCOMPRESSED_RATIO
     try:
         with zipfile.ZipFile(BytesIO(contenido), "r") as zf:
-            nombres = zf.namelist()
+            infos = zf.infolist()
+            if len(infos) > max_zip_entries:
+                raise HTTPException(
+                    status_code=413,
+                    detail="El archivo Excel contiene demasiadas entradas internas.",
+                )
+            nombres = {info.filename for info in infos}
             if "[Content_Types].xml" not in nombres:
                 raise HTTPException(
                     status_code=400,
                     detail="El archivo no contiene una estructura OOXML (.xlsx) válida.",
                 )
-            total_descomprimido = sum(info.file_size for info in zf.infolist())
-            if total_descomprimido > max_uncompressed:
-                raise HTTPException(
-                    status_code=413,
-                    detail="El archivo Excel descomprimido excede el límite seguro permitido.",
-                )
+
+            # Descomprimir por chunks midiendo bytes reales sin confiar en info.file_size
+            total_real = 0
+            for info in infos:
+                if info.is_dir():
+                    continue
+                with zf.open(info, "r") as member:
+                    while True:
+                        chunk = member.read(UPLOAD_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        total_real += len(chunk)
+                        if total_real > max_uncompressed_bytes:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="El archivo Excel descomprimido excede el límite seguro permitido.",
+                            )
     except HTTPException:
         raise
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError) as exc:
         raise HTTPException(
             status_code=400,
             detail="El archivo .xlsx está corrupto o no es un ZIP/OOXML válido.",
@@ -205,6 +223,7 @@ def validar_ruta_static_segura(url: str, static_dir: str) -> bool:
         or "%2e" in lower
         or "%2f" in lower
         or "%5c" in lower
+        or any(ord(c) < 32 or ord(c) == 127 for c in url)
     ):
         return False
 
@@ -213,12 +232,15 @@ def validar_ruta_static_segura(url: str, static_dir: str) -> bool:
         return False
 
     static_root = Path(static_dir).resolve()
-    candidato = (static_root / rel).resolve()
+    raw_path = static_root / rel
+    if raw_path.is_symlink():
+        return False
+    candidato = raw_path.resolve()
     return candidato != static_root and candidato.is_relative_to(static_root)
 
 
 def resolver_ruta_borrado_imagen_local(imagen_url: str | None, images_dir: str) -> Path | None:
-    """Resuelve de forma segura una ruta de archivo dentro de images_dir para borrado."""
+    """Resuelve de forma segura una ruta de archivo dentro de images_dir para borrado (rechaza symlinks)."""
     if not imagen_url or not imagen_url.startswith("/static/images/"):
         return None
     lower = imagen_url.lower()
@@ -229,6 +251,7 @@ def resolver_ruta_borrado_imagen_local(imagen_url: str | None, images_dir: str) 
         or "%2e" in lower
         or "%2f" in lower
         or "%5c" in lower
+        or any(ord(c) < 32 or ord(c) == 127 for c in imagen_url)
     ):
         return None
 
@@ -237,7 +260,10 @@ def resolver_ruta_borrado_imagen_local(imagen_url: str | None, images_dir: str) 
         return None
 
     images_root = Path(images_dir).resolve()
-    candidato = (images_root / rel).resolve()
+    raw_path = images_root / rel
+    if raw_path.is_symlink():
+        return None
+    candidato = raw_path.resolve()
     if candidato == images_root or not candidato.is_relative_to(images_root):
         return None
     return candidato

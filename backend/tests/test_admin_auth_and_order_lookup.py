@@ -96,8 +96,14 @@ class TestAdminCookieAuth:
         assert client.get("/api/ordenes").status_code == 200
         assert client.get("/api/metricas").status_code == 200
 
-        # Logout invalida la sesión
-        res_logout = client.post("/api/admin/logout")
+        # Logout con cookie requiere Origin válido (defensa CSRF) e invalida la sesión
+        res_logout_csrf = client.post("/api/admin/logout")
+        assert res_logout_csrf.status_code == 403
+
+        res_logout = client.post(
+            "/api/admin/logout",
+            headers={"Origin": "http://localhost:3000"},
+        )
         assert res_logout.status_code == 200
         assert res_logout.json()["authenticated"] is False
         assert client.get("/api/admin/me").status_code == 401

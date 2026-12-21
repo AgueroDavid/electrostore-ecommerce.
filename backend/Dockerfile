@@ -24,7 +24,8 @@ FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
-    ENVIRONMENT=production
+    ENVIRONMENT=production \
+    FORWARDED_ALLOW_IPS=127.0.0.1
 
 WORKDIR /app
 
@@ -34,12 +35,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && addgroup --system --gid 1001 appgroup \
     && adduser --system --uid 1001 --gid 1001 --no-create-home appuser
 
-COPY --from=builder /opt/venv /opt/venv
-COPY app ./app
-RUN mkdir -p /app/static/images && chown -R appuser:appgroup /app
+COPY --from=builder --chown=root:appgroup /opt/venv /opt/venv
+COPY --chown=root:appgroup app ./app
+RUN mkdir -p /app/static/images \
+    && chmod -R a-w /app/app \
+    && chown -R appuser:appgroup /app/static/images
 
 USER appuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]
