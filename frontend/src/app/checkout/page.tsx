@@ -6,11 +6,6 @@ import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 
-function getAdminToken(): string {
-  if (typeof window === 'undefined') return '';
-  return localStorage.getItem('X_ADMIN_TOKEN') || process.env.NEXT_PUBLIC_ADMIN_TOKEN || '';
-}
-
 function generateIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return crypto.randomUUID();
@@ -261,13 +256,11 @@ export default function CheckoutPage() {
     setProcesando(true);
 
     try {
-      const adminToken = getAdminToken();
       const respuesta = await fetch(`${API_URL}/api/ordenes`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'X-Admin-Token': adminToken,
           'Idempotency-Key': generateIdempotencyKey(),
         },
         signal: controller.signal,

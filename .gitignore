@@ -3,6 +3,8 @@ node_modules/
 .next/
 __pycache__/
 *.db
-.env
+.env*
+!.env.example
+!backend/.env.example
 backend/static/images/
 .opencode/

@@ -142,13 +142,11 @@ function describirAccion(
 
 interface AdminUndoProviderProps {
   children: ReactNode;
-  getAdminToken: () => string;
   onAfterUndo: (payload: AfterUndoPayload) => Promise<void>;
 }
 
 export function AdminUndoProvider({
   children,
-  getAdminToken,
   onAfterUndo,
 }: AdminUndoProviderProps) {
   const [stacks, setStacks] = useState<AdminUndoStacks>({
@@ -164,9 +162,6 @@ export function AdminUndoProvider({
 
   const onAfterUndoRef = useRef(onAfterUndo);
   onAfterUndoRef.current = onAfterUndo;
-
-  const getAdminTokenRef = useRef(getAdminToken);
-  getAdminTokenRef.current = getAdminToken;
 
   const updateStacks = useCallback(
     (updater: (prev: AdminUndoStacks) => AdminUndoStacks) => {
@@ -189,13 +184,8 @@ export function AdminUndoProvider({
       isUndoingRef.current = true;
       setIsUndoing(true);
 
-      const token = getAdminTokenRef.current();
       const jsonHeaders: HeadersInit = {
         'Content-Type': 'application/json',
-        'X-Admin-Token': token,
-      };
-      const authHeaders: HeadersInit = {
-        'X-Admin-Token': token,
       };
 
       try {
@@ -205,7 +195,7 @@ export function AdminUndoProvider({
           if (catEntry.tipo === 'crear') {
             const res = await fetch(`${API_URL}/api/categorias/${catEntry.categoriaId}`, {
               method: 'DELETE',
-              headers: authHeaders,
+              credentials: 'include',
             });
             if (!res.ok) {
               const err = await res.json().catch(() => null);
@@ -227,6 +217,7 @@ export function AdminUndoProvider({
           if (catEntry.tipo === 'renombrar') {
             const res = await fetch(`${API_URL}/api/categorias/${catEntry.categoriaId}`, {
               method: 'PUT',
+              credentials: 'include',
               headers: jsonHeaders,
               body: JSON.stringify({ nombre: catEntry.nombreAnterior }),
             });
@@ -250,6 +241,7 @@ export function AdminUndoProvider({
           if (catEntry.tipo === 'reordenar') {
             const res = await fetch(`${API_URL}/api/categorias/reordenar`, {
               method: 'PUT',
+              credentials: 'include',
               headers: jsonHeaders,
               body: JSON.stringify(catEntry.ordenAnterior),
             });
@@ -270,6 +262,7 @@ export function AdminUndoProvider({
           // catEntry.tipo === 'eliminar' -> CO-10 + remapeo de IDs (RN-17)
           const res = await fetch(`${API_URL}/api/categorias/restaurar`, {
             method: 'POST',
+            credentials: 'include',
             headers: jsonHeaders,
             body: JSON.stringify({
               nombre: catEntry.nombre,
@@ -336,7 +329,7 @@ export function AdminUndoProvider({
           if (prodEntry.tipo === 'crear') {
             const res = await fetch(`${API_URL}/api/productos/${prodEntry.productoId}`, {
               method: 'DELETE',
-              headers: authHeaders,
+              credentials: 'include',
             });
             if (!res.ok) {
               const err = await res.json().catch(() => null);
@@ -357,6 +350,7 @@ export function AdminUndoProvider({
               `${API_URL}/api/admin/productos/${prodEntry.productoId}/revertir`,
               {
                 method: 'POST',
+                credentials: 'include',
                 headers: jsonHeaders,
                 body: JSON.stringify({ activo: true }),
               }
@@ -396,6 +390,7 @@ export function AdminUndoProvider({
             `${API_URL}/api/admin/productos/${prodEntry.productoId}/revertir`,
             {
               method: 'POST',
+              credentials: 'include',
               headers: jsonHeaders,
               body: JSON.stringify(payload),
             }
@@ -421,6 +416,7 @@ export function AdminUndoProvider({
           `${API_URL}/api/admin/ordenes/${ordEntry.ordenId}/revertir-estado-envio`,
           {
             method: 'POST',
+            credentials: 'include',
             headers: jsonHeaders,
             body: JSON.stringify({
               estado_envio_anterior: ordEntry.estadoEnvioAnterior,

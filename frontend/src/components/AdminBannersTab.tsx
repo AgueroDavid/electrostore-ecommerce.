@@ -146,11 +146,7 @@ function SortableBannerRow({
   );
 }
 
-interface AdminBannersTabProps {
-  getAdminToken: () => string;
-}
-
-export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps) {
+export default function AdminBannersTab() {
   const [banners, setBanners] = useState<Banner[]>([]);
   const [cargando, setCargando] = useState(true);
 
@@ -183,7 +179,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
     setCargando(true);
     try {
       const res = await fetch(`${API_URL}/api/admin/banners`, {
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
         cache: 'no-store',
       });
       if (!res.ok) {
@@ -199,7 +195,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
     } finally {
       setCargando(false);
     }
-  }, [getAdminToken]);
+  }, []);
 
   useEffect(() => {
     void cargarBanners();
@@ -301,7 +297,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
 
       const res = await fetch(url, {
         method,
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
         body: formData,
       });
 
@@ -339,7 +335,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
 
       const res = await fetch(`${API_URL}/api/admin/banners/${banner.id}`, {
         method: 'PUT',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
         body: formData,
       });
       if (!res.ok) {
@@ -379,9 +375,9 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
     try {
       const res = await fetch(`${API_URL}/api/admin/banners/reordenar`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Admin-Token': getAdminToken(),
         },
         body: JSON.stringify(reordenados.map((b, idx) => ({ id: b.id, orden: idx }))),
       });
@@ -403,7 +399,7 @@ export default function AdminBannersTab({ getAdminToken }: AdminBannersTabProps)
     try {
       const res = await fetch(`${API_URL}/api/admin/banners/${bannerAEliminar.id}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
       if (!res.ok) {
         const err = await res.json().catch(() => null);

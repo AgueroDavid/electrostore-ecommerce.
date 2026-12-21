@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import hmac
 import shutil
 import uuid
 import logging
@@ -41,6 +42,12 @@ from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedl
 
 from app.core.config import get_settings
 from app.db.session import Base, engine, get_db, SessionLocal
+from app.security.admin_auth import (
+    ADMIN_SESSION_COOKIE_NAME,
+    crear_admin_session_cookie,
+    resolver_atributos_cookie,
+    validar_admin_session_cookie,
+)
 from app.security.webhook_signature import (
     WebhookSignatureError,
     validate_webhook_signature,
@@ -69,13 +76,21 @@ load_dotenv()
 
 
 def verificar_admin(
-    x_admin_token: str = Header(None, alias="X-Admin-Token"),
-    x_admin_token_url: str = Query(None, alias="x_admin_token"),
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
 ):
-    token_real = os.getenv("ADMIN_TOKEN")
-    token_recibido = x_admin_token or x_admin_token_url
-    if not token_real or token_recibido != token_real:
+    token_real = (os.getenv("ADMIN_TOKEN") or "").strip()
+    if not token_real:
         raise HTTPException(status_code=401, detail="No autorizado")
+
+    session_cookie = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
+    if session_cookie and validar_admin_session_cookie(session_cookie, token_real):
+        return
+
+    if x_admin_token and hmac.compare_digest(x_admin_token, token_real):
+        return
+
+    raise HTTPException(status_code=401, detail="No autorizado")
 
 
 mp_token_obj = get_settings().mercadopago_access_token
@@ -795,6 +810,58 @@ def root():
     return {"estado": "Servidor backend de e-commerce funcionando correctamente"}
 
 
+class AdminLoginIn(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+@app.post("/api/admin/login")
+@limiter.limit("10/minute")
+def admin_login(
+    request: Request,
+    payload: AdminLoginIn,
+    response: Response,
+):
+    token_real = (os.getenv("ADMIN_TOKEN") or "").strip()
+    if not token_real or not hmac.compare_digest(payload.token.strip(), token_real):
+        raise HTTPException(status_code=401, detail="Credenciales de administrador inválidas")
+
+    cookie_val, ttl = crear_admin_session_cookie(token_real)
+    settings = get_settings()
+    secure, samesite = resolver_atributos_cookie(settings.environment, request.url.scheme)
+    response.set_cookie(
+        key=ADMIN_SESSION_COOKIE_NAME,
+        value=cookie_val,
+        max_age=ttl,
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        path="/",
+    )
+    return {"authenticated": True, "expires_in": ttl}
+
+
+@app.post("/api/admin/logout")
+def admin_logout(
+    request: Request,
+    response: Response,
+):
+    settings = get_settings()
+    secure, samesite = resolver_atributos_cookie(settings.environment, request.url.scheme)
+    response.delete_cookie(
+        key=ADMIN_SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+    )
+    return {"authenticated": False}
+
+
+@app.get("/api/admin/me")
+def admin_me(_admin: None = Depends(verificar_admin)):
+    return {"authenticated": True}
+
+
 @app.get("/api/ordenes", response_model=list[OrdenOut])
 def listar_ordenes(
     db: Session = Depends(get_db),
@@ -881,6 +948,100 @@ class EstadoPagoOut(BaseModel):
     orden_id: int
     estado: str
     estado_envio: str | None = None
+
+
+class OrdenConsultaIn(BaseModel):
+    orden_id: int = Field(gt=0)
+    email: str = Field(min_length=3, max_length=254)
+
+
+class OrdenConsultaOut(BaseModel):
+    id: int
+    total: float
+    fecha_creacion: datetime
+    items: list[ItemOrdenOut]
+    tipo_envio: str
+    costo_envio: float = 0.0
+    estado: str
+    estado_envio: str | None = None
+    comprobante_disponible: bool = False
+    comprobante_token: str | None = None
+    comprobante_url: str | None = None
+
+
+def _extraer_email_orden(orden: Orden) -> str:
+    if orden.cliente and (orden.cliente.email or "").strip():
+        return orden.cliente.email.strip().lower()
+    if orden.direccion_envio:
+        try:
+            dir_data = (
+                json.loads(orden.direccion_envio)
+                if isinstance(orden.direccion_envio, str)
+                else orden.direccion_envio
+            )
+            if isinstance(dir_data, dict):
+                email_dest = str(dir_data.get("email_destinatario") or "").strip().lower()
+                if email_dest:
+                    return email_dest
+        except Exception:
+            pass
+    return ""
+
+
+@app.post("/api/ordenes/consultar", response_model=OrdenConsultaOut)
+@limiter.limit("10/minute")
+def consultar_orden_cliente(
+    request: Request,
+    payload: OrdenConsultaIn,
+    db: Session = Depends(get_db),
+):
+    email_ingresado = payload.email.strip().lower()
+    if "@" not in email_ingresado or "." not in email_ingresado.split("@", 1)[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Ingresá un correo electrónico válido.",
+        )
+
+    orden = db.scalars(
+        select(Orden)
+        .options(
+            joinedload(Orden.cliente),
+            joinedload(Orden.items).joinedload(ItemOrden.producto),
+        )
+        .where(Orden.id == payload.orden_id)
+    ).unique().first()
+
+    mensaje_no_encontrado = (
+        "No encontramos una compra que coincida con ese número de orden y correo electrónico."
+    )
+    if orden is None:
+        raise HTTPException(status_code=404, detail=mensaje_no_encontrado)
+
+    email_orden = _extraer_email_orden(orden)
+    if not email_orden or not hmac.compare_digest(email_orden, email_ingresado):
+        raise HTTPException(status_code=404, detail=mensaje_no_encontrado)
+
+    estado_norm = (orden.estado or "").lower()
+    comprobante_disponible = estado_norm in ESTADOS_COMPROBANTE_HABILITADOS
+    comprobante_token: str | None = None
+    comprobante_url: str | None = None
+    if comprobante_disponible:
+        comprobante_token = generar_comprobante_token(orden.id)
+        comprobante_url = f"/api/ordenes/{orden.id}/comprobante.pdf?token={comprobante_token}"
+
+    return OrdenConsultaOut(
+        id=orden.id,
+        total=float(orden.total),
+        fecha_creacion=orden.fecha_creacion,
+        items=[ItemOrdenOut.model_validate(item) for item in orden.items],
+        tipo_envio=orden.tipo_envio,
+        costo_envio=float(orden.costo_envio or 0.0),
+        estado=orden.estado,
+        estado_envio=orden.estado_envio,
+        comprobante_disponible=comprobante_disponible,
+        comprobante_token=comprobante_token,
+        comprobante_url=comprobante_url,
+    )
 
 
 @app.get("/api/ordenes/{orden_id}/estado-pago", response_model=EstadoPagoOut)

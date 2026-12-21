@@ -94,14 +94,6 @@ const normalizar = (texto: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
 
-function getAdminToken(): string {
-  return (
-    process.env.NEXT_PUBLIC_ADMIN_TOKEN ||
-    (typeof window !== 'undefined' ? localStorage.getItem('X_ADMIN_TOKEN') : '') ||
-    ''
-  );
-}
-
 const ESTADOS_PAGADOS = ['pagado', 'enviado', 'entregado'];
 const ESTADOS_COMPROBANTE = ['pagado', 'enviado', 'entregado', 'reembolsado'];
 const ESTADOS_NO_PAGADOS = ['pendiente', 'cancelado'];
@@ -117,30 +109,36 @@ async function obtenerDatosPanel(): Promise<{
   productos: Producto[];
   categorias: Categoria[];
   ordenes: Orden[];
+  unauthorized: boolean;
 }> {
-  const adminToken = getAdminToken();
-
-  const headers: HeadersInit = adminToken
-    ? {
-        Accept: 'application/json',
-        'X-Admin-Token': adminToken,
-      }
-    : {
-        Accept: 'application/json',
-      };
+  const headers: HeadersInit = {
+    Accept: 'application/json',
+  };
 
   const [resProd, resCat, resOrd] = await Promise.all([
-    fetch(`${API_URL}/api/productos?ver_todos=true`),
-    fetch(`${API_URL}/api/categorias`),
-    fetch(`${API_URL}/api/ordenes`, { headers }).catch(() =>
-      fetch(`${API_URL}/api/admin/ordenes`, { headers })
-    ),
+    fetch(`${API_URL}/api/productos?ver_todos=true`, { cache: 'no-store' }),
+    fetch(`${API_URL}/api/categorias`, { cache: 'no-store' }),
+    fetch(`${API_URL}/api/ordenes`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+    }),
   ]);
+
+  if (resOrd.status === 401) {
+    return {
+      productos: [],
+      categorias: [],
+      ordenes: [],
+      unauthorized: true,
+    };
+  }
 
   return {
     productos: resProd.ok ? await resProd.json() : [],
     categorias: resCat.ok ? await resCat.json() : [],
-    ordenes: resOrd && resOrd.ok ? await resOrd.json() : [],
+    ordenes: resOrd.ok ? await resOrd.json() : [],
+    unauthorized: false,
   };
 }
 
@@ -301,22 +299,185 @@ function SortableCategoriaItem({
 }
 
 export default function AdminPanel() {
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
+  const [adminKeyInput, setAdminKeyInput] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [iniciandoSesion, setIniciandoSesion] = useState(false);
+
   const afterUndoHandlerRef = useRef<(payload: AfterUndoPayload) => Promise<void>>(async () => {});
   const handleAfterUndo = useCallback(async (payload: AfterUndoPayload) => {
     await afterUndoHandlerRef.current(payload);
   }, []);
 
+  useEffect(() => {
+    let cancelado = false;
+    fetch(`${API_URL}/api/admin/me`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then((res) => {
+        if (!cancelado) {
+          setAuthStatus(res.ok ? 'authenticated' : 'unauthenticated');
+        }
+      })
+      .catch(() => {
+        if (!cancelado) setAuthStatus('unauthenticated');
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const tokenLimpio = adminKeyInput.trim();
+    if (!tokenLimpio) {
+      setLoginError('Ingresá la clave de administrador.');
+      return;
+    }
+
+    setIniciandoSesion(true);
+    setLoginError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/admin/login`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ token: tokenLimpio }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setLoginError(
+          res.status === 429
+            ? 'Demasiados intentos fallidos. Esperá un minuto e intentá nuevamente.'
+            : typeof data?.detail === 'string'
+              ? data.detail
+              : 'Credenciales inválidas.'
+        );
+        return;
+      }
+
+      setAdminKeyInput('');
+      setAuthStatus('authenticated');
+      toast.success('Sesión de administrador iniciada.');
+    } catch {
+      setLoginError('No se pudo conectar con el servidor para iniciar sesión.');
+    } finally {
+      setIniciandoSesion(false);
+    }
+  };
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch(`${API_URL}/api/admin/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Cerramos el estado local aunque falle la red
+    }
+    setAuthStatus('unauthenticated');
+    toast.info('Sesión cerrada.');
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    setAuthStatus('unauthenticated');
+    setLoginError('Tu sesión expiró. Iniciá sesión nuevamente.');
+  }, []);
+
+  if (authStatus === 'checking') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-8 text-center max-w-sm w-full">
+          <div className="animate-spin rounded-full h-8 w-8 border-3 border-slate-900 border-t-transparent mx-auto mb-3" />
+          <p className="text-sm text-slate-600">Verificando sesión de administrador...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus !== 'authenticated') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 sm:p-8 max-w-md w-full">
+          <div className="mb-6">
+            <h1 className="text-xl font-bold text-slate-900">Panel de Administración</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Iniciá sesión con la clave de administrador para gestionar ElectroStore.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-token-input"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1.5"
+              >
+                Clave de administrador
+              </label>
+              <input
+                id="admin-token-input"
+                type="password"
+                autoComplete="current-password"
+                value={adminKeyInput}
+                onChange={(e) => setAdminKeyInput(e.target.value)}
+                placeholder="Ingresá tu clave de administrador"
+                required
+                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white transition-colors"
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-lg text-xs font-medium bg-red-50 text-red-700 border border-red-200">
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={iniciandoSesion}
+              className="w-full h-10 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors"
+            >
+              {iniciandoSesion ? 'Ingresando...' : 'Ingresar al Panel'}
+            </button>
+          </form>
+
+          <div className="mt-5 pt-4 border-t border-slate-100 text-center">
+            <Link
+              href="/"
+              className="text-xs font-medium text-blue-600 hover:text-blue-700"
+            >
+              ← Volver a la tienda
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <AdminUndoProvider getAdminToken={getAdminToken} onAfterUndo={handleAfterUndo}>
-      <AdminPanelContent afterUndoHandlerRef={afterUndoHandlerRef} />
+    <AdminUndoProvider onAfterUndo={handleAfterUndo}>
+      <AdminPanelContent
+        afterUndoHandlerRef={afterUndoHandlerRef}
+        onLogout={handleLogout}
+        onUnauthorized={handleUnauthorized}
+      />
     </AdminUndoProvider>
   );
 }
 
 function AdminPanelContent({
   afterUndoHandlerRef,
+  onLogout,
+  onUnauthorized,
 }: {
   afterUndoHandlerRef: MutableRefObject<(payload: AfterUndoPayload) => Promise<void>>;
+  onLogout: () => Promise<void>;
+  onUnauthorized: () => void;
 }) {
   const { refrescarCategorias } = useCategorias();
   const { registerUndoAction } = useAdminUndo();
@@ -384,7 +545,11 @@ function AdminPanelContent({
   const cargarDatos = useCallback(async () => {
     setLoading(true);
     try {
-      const { productos, categorias, ordenes } = await obtenerDatosPanel();
+      const { productos, categorias, ordenes, unauthorized } = await obtenerDatosPanel();
+      if (unauthorized) {
+        onUnauthorized();
+        return;
+      }
       setProductos(productos);
       setCategorias(categorias);
       setOrdenes(ordenes);
@@ -393,7 +558,7 @@ function AdminPanelContent({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onUnauthorized]);
 
   const handleImportarExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0];
@@ -407,7 +572,7 @@ function AdminPanelContent({
 
       const res = await fetch(`${API_URL}/api/productos/importar`, {
         method: 'POST',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
         body: formData,
       });
 
@@ -443,11 +608,14 @@ function AdminPanelContent({
   const cargarMetricas = useCallback(async () => {
     try {
       setCargandoMetricas(true);
-      const adminToken = getAdminToken();
       const res = await fetch(`${API_URL}/api/metricas`, {
         credentials: 'include',
-        headers: adminToken ? { 'X-Admin-Token': adminToken } : undefined,
+        cache: 'no-store',
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!res.ok) throw new Error(`Error ${res.status}`);
       const data = await res.json();
       setMetricas(data);
@@ -457,7 +625,7 @@ function AdminPanelContent({
     } finally {
       setCargandoMetricas(false);
     }
-  }, []);
+  }, [onUnauthorized]);
 
   useEffect(() => {
     (async () => {
@@ -693,7 +861,7 @@ function AdminPanelContent({
         formData.append('imagenes_existentes', JSON.stringify(currentImages.map((img) => img.id)));
         const res = await fetch(`${API_URL}/api/admin/productos/${snapshotAnterior.id}`, {
           method: 'PUT',
-          headers: { 'X-Admin-Token': getAdminToken() },
+          credentials: 'include',
           body: formData,
         });
 
@@ -735,7 +903,7 @@ function AdminPanelContent({
       } else {
         const res = await fetch(`${API_URL}/api/productos`, {
           method: 'POST',
-          headers: { 'X-Admin-Token': getAdminToken() },
+          credentials: 'include',
           body: formData,
         });
 
@@ -775,7 +943,7 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/productos/${id}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
 
       if (!res.ok) throw new Error('Error al eliminar el producto');
@@ -802,7 +970,7 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${id}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
 
       if (!res.ok) {
@@ -827,9 +995,9 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/estado_envio`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Admin-Token': getAdminToken(),
         },
         body: JSON.stringify({ estado_envio: nuevoEstadoEnvio }),
       });
@@ -870,7 +1038,7 @@ function AdminPanelContent({
   const descargarEtiquetaEnvio = async (ordenId: number) => {
     try {
       const res = await fetch(`${API_URL}/api/ordenes/${ordenId}/etiqueta-envio`, {
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
       if (!res.ok) throw new Error(`Error ${res.status}`);
 
@@ -892,7 +1060,7 @@ function AdminPanelContent({
   const descargarComprobantePDF = async (ordenId: number) => {
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/comprobante.pdf`, {
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
       if (!res.ok) {
         const errorData = await res.json().catch(() => null);
@@ -922,7 +1090,7 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/admin/ordenes/${ordenId}/reenviar-comprobante`, {
         method: 'POST',
-        headers: { 'X-Admin-Token': getAdminToken() },
+        credentials: 'include',
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -947,9 +1115,9 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/categorias`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Admin-Token': getAdminToken(),
         },
         body: JSON.stringify({ nombre: nuevaCategoria.trim() }),
       });
@@ -1000,9 +1168,9 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/categorias/${cat.id}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Admin-Token': getAdminToken(),
         },
         body: JSON.stringify({ nombre: nuevoNombre }),
       });
@@ -1047,9 +1215,7 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/categorias/${categoriaAEliminar.id}`, {
         method: 'DELETE',
-        headers: {
-          'X-Admin-Token': getAdminToken(),
-        },
+        credentials: 'include',
       });
 
       if (!res.ok) {
@@ -1136,9 +1302,9 @@ function AdminPanelContent({
     try {
       const res = await fetch(`${API_URL}/api/categorias/reordenar`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Admin-Token': getAdminToken(),
         },
         body: JSON.stringify(nuevoOrden.map((c) => ({ id: c.id, orden: c.orden }))),
       });
@@ -1209,12 +1375,21 @@ function AdminPanelContent({
             <h1 className="text-xl font-bold text-slate-900">Panel de Administración</h1>
             <p className="text-xs sm:text-sm text-slate-500">Gestiona inventario, categorías y pedidos de ElectroStore</p>
           </div>
-          <Link
-            href="/"
-            className="inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
-          >
-            ← Ir a la Tienda
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/"
+              className="inline-flex items-center justify-center gap-2 h-9 px-3.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
+            >
+              ← Ir a la Tienda
+            </Link>
+            <button
+              type="button"
+              onClick={() => void onLogout()}
+              className="inline-flex items-center justify-center h-9 px-3.5 text-sm font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors"
+            >
+              Cerrar sesión
+            </button>
+          </div>
         </div>
 
         {/* Pestañas */}
@@ -1707,9 +1882,7 @@ function AdminPanelContent({
             )}
 
             {/* TAB: BANNERS */}
-            {activeTab === 'banners' && (
-              <AdminBannersTab getAdminToken={getAdminToken} />
-            )}
+            {activeTab === 'banners' && <AdminBannersTab />}
           </>
         )}
       </div>
@@ -2263,7 +2436,7 @@ function AdminPanelContent({
                     try {
                       const res = await fetch(`${API_URL}/api/ordenes/${ordenSeleccionada.id}/reembolso`, {
                         method: 'POST',
-                        headers: { 'X-Admin-Token': getAdminToken() },
+                        credentials: 'include',
                       });
                       const data = await res.json().catch(() => null);
                       if (res.ok) {
