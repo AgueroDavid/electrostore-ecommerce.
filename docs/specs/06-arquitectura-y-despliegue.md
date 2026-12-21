@@ -1,49 +1,49 @@
 # 06 — Documento de Arquitectura del Software (SAD — ElectroStore)
 
 > **Metodología:** Spec-Driven Development (SDD) — Documento de Arquitectura del Software (SAD) inspirado en las vistas arquitectónicas de **Craig Larman** (*Applying UML and Patterns*) y el modelo 4+1.  
-> **Alcance:** Refleja fielmente la arquitectura **actual** del repositorio ([backend/app/main.py](../../backend/app/main.py), [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py), [backend/app/andreani.py](../../backend/app/andreani.py), [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py), [docker-compose.yml](../../docker-compose.yml) y [frontend/package.json](../../frontend/package.json)) junto con sus decisiones arquitectónicas clave (ADRs).
+> **Alcance:** Refleja fielmente la arquitectura **actual** del repositorio ([backend/app/main.py](../../backend/app/main.py), [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py), [backend/app/andreani.py](../../backend/app/andreani.py), [backend/app/security/admin_auth.py](../../backend/app/security/admin_auth.py), [backend/app/security/file_validation.py](../../backend/app/security/file_validation.py), [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py), [backend/Dockerfile](../../backend/Dockerfile), [frontend/Dockerfile](../../frontend/Dockerfile), [frontend/next.config.ts](../../frontend/next.config.ts), [docker-compose.yml](../../docker-compose.yml) y [frontend/package.json](../../frontend/package.json)) junto con sus decisiones arquitectónicas clave (ADRs).
 
 ---
 
 ## 1. Vista Lógica (Capas y Componentes)
 
-ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un frontend SPA/SSR en **Next.js 16 + React 19** y una API REST en **FastAPI**. En el estado actual del backend, las capas de enrutamiento, esquemas Pydantic, modelos ORM SQLAlchemy, lógica de negocio, plantillas de correo y programación de tareas coexisten en [backend/app/main.py](../../backend/app/main.py) (~4.236 líneas), apoyado por módulos dedicados para configuración, sesión de BD, firma HMAC, cotización logística y emisión de comprobantes PDF (`comprobante_pdf.py`).
+ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un frontend SPA/SSR en **Next.js 16 + React 19** y una API REST en **FastAPI**. En el estado actual del backend, las capas de enrutamiento, esquemas Pydantic, modelos ORM SQLAlchemy, lógica de negocio, plantillas de correo escapadas y programación de tareas coexisten en [backend/app/main.py](../../backend/app/main.py), apoyado por módulos dedicados para configuración (`core/config.py`), sesión de BD (`db/session.py`), autenticación admin por cookie `HttpOnly` (`security/admin_auth.py`), validación segura de archivos y rutas (`security/file_validation.py`), firma HMAC de webhooks (`security/webhook_signature.py`), cotización logística (`andreani.py`) y emisión de comprobantes PDF (`comprobante_pdf.py`).
 
 ```mermaid
 flowchart TB
-    subgraph PRES["Capa de Presentacion (frontend/src/)"]
-        FE_CAT["Tienda, Banners, Filtros Facetados, PDP (ProductGallery, ProductShareMenu, ProductSpecsAccordion) + SSR Open Graph (generateMetadata)"]
-        FE_IMG["Resolucion Hibrida de Imagenes (resolveImageUrl: /static local + CDNs https://)"]
-        FE_CHK["Checkout, Retorno, Favoritos y Mis Compras (Cart / Favorites / CategoriasContext)"]
-        FE_ADM["Panel Admin (Inventario, AdminTechSpecsEditor, AdminBannersTab, Pedidos, Categorias, Metricas, AdminUndoContext)"]
+    subgraph PRES["Capa de Presentacion (frontend/src/ + next.config.ts)"]
+        FE_CAT["Tienda, Banners (sanitizacion //), Filtros Facetados, PDP + SSR Open Graph + Cabeceras CSP/XFO/nosniff"]
+        FE_IMG["Resolucion Hibrida de Imagenes (resolveImageUrl: /static/images + CDNs https://)"]
+        FE_CHK["Checkout (validacion host init_point MP), Retorno, Favoritos y Mis Compras (consulta puntual orden_id + email)"]
+        FE_ADM["Panel Admin (Login/Logout Cookie HttpOnly, Inventario, TechSpecs, BannersTab, Pedidos, Categorias, Metricas, Undo)"]
     end
 
     subgraph API["Capa API y Seguridad (backend/app/main.py + security/)"]
-        CORS["CORSMiddleware + StaticFiles (/static)"]
-        RL["SlowAPIMiddleware (Rate Limit 5/min en POST /api/ordenes)"]
-        AUTH["verificar_admin (X-Admin-Token)"]
-        HMAC["validate_webhook_signature + HMAC comprobanteToken (comprobante_pdf.py)"]
-        ROUTES["Endpoints REST FastAPI (43 rutas)"]
+        CORS["CORSMiddleware estricto + TrustedHostMiddleware + Security Headers + StaticFiles (/static)"]
+        RL["SlowAPIMiddleware (default 200/min + limites por endpoint: ordenes 5/min, login 10/min, consultar 10/min, cotizar 20/min, productos 60/min)"]
+        AUTH["verificar_admin (admin_auth.py: Cookie HttpOnly HMAC 12h + X-Admin-Token compare_digest)"]
+        HMAC["webhook_signature.py (firma temprana + 300s) + file_validation.py (anti-traversal, Pillow, anti zip-bomb) + comprobanteToken HMAC"]
+        ROUTES["Endpoints REST FastAPI (47 rutas + paginacion + handler 500 generico + /docs oculto en prod)"]
     end
 
     subgraph BIZ["Logica de Negocio y Automatizacion (backend/app/main.py + comprobante_pdf.py)"]
-        ORD_BIZ["Checkout, Reserva Atomica y Compensacion (crear_orden_con_reserva / _restaurar_stock_items)"]
+        ORD_BIZ["Checkout, Topes OrdenCreate, Reserva Atomica y Compensacion (crear_orden_con_reserva / _restaurar_stock_items)"]
         PAY_BIZ["Procesamiento Idempotente de Pagos y Reembolsos (confirmar_orden_pagada / reembolsar_orden)"]
-        CAT_BIZ["Catalogo, Banners, Multi-imagen (hasta 6), Excel Upsert, Specs JSONB, IVA y Undo CO-08..CO-12"]
+        CAT_BIZ["Catalogo, Banners, Multi-imagen (hasta 6), Excel Upsert (5 MB / 5000 filas), Specs JSONB (32 KB), IVA y Undo CO-08..CO-12"]
         PDF_BIZ["Comprobante PDF A4 Ley 27.743 + ARS + HMAC (comprobante_pdf.py / fpdf2) + Etiquetas Termicas (fpdf2)"]
         SCHED["AsyncIOScheduler (TTL 30 min cada 5 min / Stock diario 08:00) + Script paralelo backend/verificar_stock.py"]
     end
 
     subgraph INT["Integraciones Externas"]
         MP_SDK["SDK Mercado Pago (Preferencias, Consulta Pago, Reembolsos)"]
-        AND_MOD["backend/app/andreani.py (httpx async / Mock o API QA-Prod)"]
-        SMTP_MOD["FastMail / smtplib (Alertas HTML + Comprobante PDF adjunto)"]
+        AND_MOD["backend/app/andreani.py (httpx async timeout 10s + andreani_base_url)"]
+        SMTP_MOD["FastMail / smtplib (Alertas HTML con html.escape + Comprobante PDF adjunto)"]
         GEO_API["API Georef (datos.gob.ar) (consumida directo desde Checkout)"]
     end
 
     subgraph DATA["Capa de Persistencia (backend/app/db/session.py)"]
         ORM["SQLAlchemy 2.0 ORM (7 modelos) + Pool (10+20) + psycopg2 directo en mis-pedidos"]
-        PG[("PostgreSQL 15 (ecommerce_db)")]
+        PG[("PostgreSQL 15 (ecommerce_db · 127.0.0.1:5433)")]
         FS[("Almacenamiento Local backend/static/images/")]
     end
 
@@ -81,20 +81,24 @@ flowchart TB
     ORM --> PG
 ```
 
-### Mapa de ubicación física actual del backend
+### Mapa de ubicación física actual del backend y seguridad
 
 | Componente lógico | Ubicación actual en el repositorio | Observación arquitectónica |
 | :--- | :--- | :--- |
-| Configuración y secretos | [backend/app/core/config.py](../../backend/app/core/config.py) | `pydantic-settings` + caché `@lru_cache`. |
+| Configuración y secretos | [backend/app/core/config.py](../../backend/app/core/config.py) | `pydantic-settings` + caché `@lru_cache`, `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS=300` por defecto, `COMPROBANTE_TOKEN_SECRET`, `cors_origin_list` y `allowed_host_list`. |
 | Motor y sesiones de BD | [backend/app/db/session.py](../../backend/app/db/session.py) | `SessionLocal`, `Base`, pool síncrono (`pool_size=10`, `max_overflow=20`, `pool_pre_ping=True`). |
-| Validación HMAC de webhooks | [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py) | Wrapper del validador oficial del SDK de Mercado Pago. |
-| Cotizador logístico Andreani | [backend/app/andreani.py](../../backend/app/andreani.py) | Cliente `httpx.AsyncClient` con modo *mock* blindado cuando `ANDREANI_CONTRATO` está vacío o en `TEST`. |
-| Comprobantes PDF y tokens HMAC | [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py) | Emisión en memoria con **`fpdf2`** (`FPDF`) de comprobantes internos A4 no fiscales (`RN-18`) en formato ARS (`$ 1.234,56`) con desglose de Transparencia Fiscal (Ley 27.743: `Subtotal sin Impuestos Nacionales` e `IVA contenido estimado`), sello `ANULADO - REEMBOLSADO` y firma/validación HMAC-SHA256 (`comprobanteToken`). |
-| Monolito principal (rutas, ORM, negocio, SMTP, etiquetas, scheduler) | [backend/app/main.py](../../backend/app/main.py) | Concentra los 7 modelos SQLAlchemy (`Categoria`, `Producto`, `ProductoImagen`, `Usuario`, `Orden`, `ItemOrden`, `Banner`), 43 endpoints, lógica de reservas/pagos/reembolsos, Undo `CO-08..CO-12`, importación Excel multi-imagen (`CO-15`), `FastMail` y `AsyncIOScheduler`. |
+| Autenticación admin por cookie `HttpOnly` | [backend/app/security/admin_auth.py](../../backend/app/security/admin_auth.py) | Emisión y validación HMAC-SHA256 en tiempo constante (`hmac.compare_digest`) de cookie `HttpOnly` con TTL de 12 h ligada al `ADMIN_TOKEN` activo (rotarlo invalida sesiones previas) y resolución automática de flags `Secure`/`SameSite`. |
+| Validación de archivos y anti-Path Traversal | [backend/app/security/file_validation.py](../../backend/app/security/file_validation.py) | Lectura por chunks (64 KB) con tope `max_upload_mb` (5 MB), validación de magic bytes + `Pillow` (`Image.open().verify()` anti *decompression bombs*), control OOXML/ZIP anti *zip-bomb* para `.xlsx` y validación de rutas `/static/images/` con `Path(...).resolve().is_relative_to(...)`. |
+| Validación HMAC de webhooks | [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py) | Wrapper del validador oficial del SDK de Mercado Pago invocado **antes** de parsear el JSON entrante, con tolerancia temporal de 300 s. |
+| Cotizador logístico Andreani | [backend/app/andreani.py](../../backend/app/andreani.py) | Cliente `httpx.AsyncClient(timeout=10.0)` usando `settings.andreani_base_url`, con modo *mock* blindado cuando `ANDREANI_CONTRATO` está vacío o en `TEST`. |
+| Comprobantes PDF y tokens HMAC | [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py) | Emisión en memoria con **`fpdf2`** (`FPDF`) de comprobantes internos A4 no fiscales (`RN-18`) en formato ARS (`$ 1.234,56`) con desglose de Transparencia Fiscal (Ley 27.743), sello `ANULADO - REEMBOLSADO` y firma/validación HMAC-SHA256 (`COMPROBANTE_TOKEN_SECRET`). |
+| Monolito principal (rutas, ORM, negocio, SMTP, seguridad HTTP, scheduler) | [backend/app/main.py](../../backend/app/main.py) | Concentra los 7 modelos SQLAlchemy (`Categoria`, `Producto`, `ProductoImagen`, `Usuario`, `Orden`, `ItemOrden`, `Banner`), 47 endpoints (incl. `POST /api/admin/login`, `POST /api/admin/logout`, `GET /api/admin/me` y `POST /api/ordenes/consultar`), `TrustedHostMiddleware`, middleware de cabeceras de seguridad, handler global 500, ocultamiento de `/docs` en producción, `html.escape` en correos, topes JSONB (32 KB / 20 grupos / 30 ítems), `OrdenCreate` acotado, `FastMail` y `AsyncIOScheduler`. |
+| Cabeceras HTTP y CSP (Frontend) | [frontend/next.config.ts](../../frontend/next.config.ts) | Define `async headers()` con `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` y `Permissions-Policy`. |
+| Empaquetado y contenedores `non-root` | [backend/Dockerfile](../../backend/Dockerfile), [frontend/Dockerfile](../../frontend/Dockerfile), [backend/requirements.txt](../../backend/requirements.txt) | Compilación multi-stage con usuarios sin privilegios (`appuser` y `nextjs`), `.dockerignore` dedicados y 61 dependencias Python fijadas. |
 | Monitoreo de stock standalone | [backend/verificar_stock.py](../../backend/verificar_stock.py) | Script ejecutable por cron externo con `smtplib` y umbral `< 5`. |
-| SSR Open Graph de PDP | [frontend/src/app/productos/[id]/page.tsx](../../frontend/src/app/productos/[id]/page.tsx) | Server Component Next.js con `generateMetadata`: consulta `GET /api/productos/{id}` (`cache: 'no-store'`) y emite `og:title`, `og:description`, `og:image` (imagen principal índice `0` resuelta a URL absoluta) y `twitter:card=summary_large_image` para vistas previas enriquecidas en WhatsApp y Telegram. |
-| Carga híbrida de imágenes | [frontend/src/lib/config.ts](../../frontend/src/lib/config.ts) | Helper central `resolveImageUrl`: preserva intactas URLs externas `http://`, `https://`, `data:` y `blob:` (complementado con `referrerPolicy="no-referrer"` en `<img>` para CDNs de terceros) y antepone `NEXT_PUBLIC_API_URL` únicamente a rutas relativas locales (`/static/images/*`). |
-| Módulos UI de PDP y portada | [frontend/src/components/pdp/](../../frontend/src/components/pdp/), [frontend/src/components/HeroBannerCarousel.tsx](../../frontend/src/components/HeroBannerCarousel.tsx) | Componentes cohesionados: `ProductGallery`, `ProductShareMenu`, `ProductSpecsAccordion`, `ProductTechSpecs`, `ProductPurchasePanel`, `ProductShippingEstimator`, `RelatedProducts`, `HeroBannerCarousel`, `AdminBannersTab` y `AdminTechSpecsEditor`. |
+| SSR Open Graph de PDP | [frontend/src/app/productos/[id]/page.tsx](../../frontend/src/app/productos/[id]/page.tsx) | Server Component Next.js con `generateMetadata`: consulta `GET /api/productos/{id}` (`cache: 'no-store'`) y emite `og:title`, `og:description`, `og:image` y `twitter:card=summary_large_image`. |
+| Carga híbrida de imágenes | [frontend/src/lib/config.ts](../../frontend/src/lib/config.ts) | Helper central `resolveImageUrl` con `referrerPolicy="no-referrer"` para CDNs `https://` y rutas locales `/static/images/*`. |
+| Módulos UI de PDP, portada y seguridad cliente | [frontend/src/components/pdp/](../../frontend/src/components/pdp/), [frontend/src/components/HeroBannerCarousel.tsx](../../frontend/src/components/HeroBannerCarousel.tsx), [frontend/src/app/checkout/page.tsx](../../frontend/src/app/checkout/page.tsx), [frontend/src/app/mis-compras/page.tsx](../../frontend/src/app/mis-compras/page.tsx) | Componentes de PDP/portada con sanitización de enlaces de banners (bloqueo de `//` y `javascript:`), validación de dominio `https://` de Mercado Pago en `init_point` y consulta puntual de órdenes por `orden_id` + `email`. |
 
 ### Invariantes físicas de persistencia (PostgreSQL y SQLAlchemy)
 
@@ -166,23 +170,23 @@ flowchart LR
 ```mermaid
 flowchart LR
     subgraph CLIENT["Dispositivos de Usuarios"]
-        BRW_CLI["Navegador Cliente (Tienda, PDP/OG, Favoritos, Checkout, Mis Compras)"]
-        BRW_ADM["Navegador Administrador (Panel /admin + X-Admin-Token)"]
+        BRW_CLI["Navegador Cliente (Tienda, PDP/OG, Favoritos, Checkout, Mis Compras orden_id+email)"]
+        BRW_ADM["Navegador Administrador (Panel /admin + Cookie HttpOnly HMAC)"]
     end
 
     subgraph EDGE["Borde / Terminacion TLS"]
         PROXY["Reverse Proxy o Tunel HTTPS (Nginx, Caddy, Cloudflare Tunnel — PUBLIC_API_URL)"]
     end
 
-    subgraph APP_HOST["Host de Aplicacion (Single-Worker v1)"]
-        NEXT["Servidor Frontend Next.js 16 (Puerto 3000 · SSR Open Graph)"]
-        FAST["Servidor Backend FastAPI / Uvicorn (Puerto 8000 · PDF/HMAC + AsyncIOScheduler)"]
+    subgraph APP_HOST["Contenedores / Host de Aplicacion (Single-Worker v1 · non-root)"]
+        NEXT["Frontend Next.js 16 — Dockerfile multi-stage USER nextjs (:3000 · SSR OG + CSP/Headers)"]
+        FAST["Backend FastAPI / Uvicorn — Dockerfile multi-stage USER appuser (:8000 · TrustedHost + Security Headers + PDF/HMAC + Scheduler)"]
         VOL_IMG[("Volumen Local backend/static/images/")]
         CRON_EXT["Cron Externo (opcional) backend/verificar_stock.py"]
     end
 
     subgraph DOCKER["Contenedor Docker (docker-compose.yml)"]
-        PG_CONT[("ecommerce_db PostgreSQL 15 Alpine Puerto host 5433 -> 5432 Volumen postgres_data")]
+        PG_CONT[("ecommerce_db PostgreSQL 15 Alpine 127.0.0.1:5433 -> 5432 (credenciales por .env) Volumen postgres_data")]
     end
 
     subgraph CLOUD["Servicios Externos (HTTPS / TLS)"]
@@ -217,6 +221,13 @@ flowchart LR
 
 > **Requisito crítico de borde y terminación TLS:** Dado que Uvicorn sirve HTTP en el puerto local `8000`, en producción (o pruebas reales con Mercado Pago) es obligatorio anteponer un **Reverse Proxy con terminación TLS** (Nginx, Caddy o un túnel HTTPS como Cloudflare Tunnel/ngrok) que exponga `PUBLIC_API_URL` bajo un dominio HTTPS público (nunca `localhost`), requisito validado explícitamente por el backend antes de crear preferencias y exigido por Mercado Pago para `back_urls` y entrega de webhooks firmados (ver [Guía Checkout Pro](../mercadopago-checkout-pro.md)).
 
+### Controles de seguridad y endurecimiento en despliegue
+
+- **Sesión administrativa `HttpOnly` ([backend/app/security/admin_auth.py](../../backend/app/security/admin_auth.py)):** el panel `/admin` autentica vía `POST /api/admin/login` / `POST /api/admin/logout` / `GET /api/admin/me` emitiendo una cookie `HttpOnly` firmada con HMAC-SHA256 (TTL de 12 h, `SameSite=Lax` y `Secure` automático en HTTPS/producción) ligada a `ADMIN_TOKEN`; ningún secreto se compila en `NEXT_PUBLIC_*` ni se acepta por query string (`?x_admin_token=` eliminado). El header `X-Admin-Token` se conserva solo para clientes API/tests mediante `hmac.compare_digest`.
+- **Validación de archivos y defensa anti-Path Traversal ([backend/app/security/file_validation.py](../../backend/app/security/file_validation.py)):** todas las subidas de imágenes (productos y banners) y libros `.xlsx` se leen por chunks con tope `max_upload_mb` (5 MB), verificación de magic bytes + `Pillow` (`Image.open().verify()` + tope de píxeles) y control OOXML anti *zip-bomb* / 5000 filas; toda ruta local `/static/images/...` se valida con `Path(...).resolve().is_relative_to(...)` antes de aceptarla o borrar archivos.
+- **Perímetro HTTP (`TrustedHostMiddleware`, CORS y cabeceras):** FastAPI registra `TrustedHostMiddleware` (`ALLOWED_HOSTS`, con `localhost`, `127.0.0.1` y `testserver` habilitados en dev/test), CORS unificado desde `CORS_ORIGINS`/`FRONTEND_URL` con métodos y cabeceras explícitos, middleware de cabeceras (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`), handler global `500` sanitizado y `/docs` + `/redoc` + `/openapi.json` deshabilitados cuando `ENVIRONMENT=production`. En paralelo, [frontend/next.config.ts](../../frontend/next.config.ts) inyecta `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` y `Permissions-Policy`.
+- **Contenedores `non-root` y aislamiento de PostgreSQL:** [backend/Dockerfile](../../backend/Dockerfile) (`USER appuser`) y [frontend/Dockerfile](../../frontend/Dockerfile) (`USER nextjs`) usan compilación multi-stage sin privilegios `root` con dependencias fijadas en [backend/requirements.txt](../../backend/requirements.txt). En [docker-compose.yml](../../docker-compose.yml), PostgreSQL queda restringido exclusivamente a `127.0.0.1:5433:5432` y exige `POSTGRES_USER` / `POSTGRES_PASSWORD` desde `.env` (documentado en [.env.example](../../.env.example)).
+
 ---
 
 ## 4. Memorandos Técnicos — Decisiones Arquitectónicas (ADRs)
@@ -225,7 +236,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | **ADR-01** | **Reserva atómica de stock al crear la orden + TTL de 30 min** (`RN-04`, `RN-05`) | Evitar sobreventas cuando varios clientes intentan comprar las últimas unidades simultáneamente durante el pago en Checkout Pro. | Descontar stock recién al recibir el webhook `approved`. | **Ventaja:** elimina sobreventas y cobros sin stock. **Costo:** requiere compensación automática (cron cada 5 min), expiración sincronizada en Mercado Pago y restitución en cancelaciones, reembolsos y eliminaciones (`CO-02`, `CO-03`, `CO-05`, `CO-07`). |
 | **ADR-02** | **Bloqueo pesimista `FOR UPDATE` ordenado por ID; sin I/O de red en `crearOrden`, con retención controlada en `procesarReembolso`** | Prevenir *deadlocks* y doble compensación en operaciones concurrentes sobre `Producto` y `Orden`. | Bloqueo optimista con columna de versión y reintentos en aplicación, o mantener el lock de `Producto` durante toda la llamada a Mercado Pago en checkout. | **Ventaja:** simplicidad y consistencia fuerte garantizada por PostgreSQL. En `crearOrden`, liberar el lock antes de llamar a Mercado Pago maximiza el *throughput* del inventario; en `procesarReembolso`, retener `FOR UPDATE` solo sobre `Orden` durante el HTTP a Mercado Pago es un trade-off aceptado por baja concurrencia administrativa para imposibilitar dobles reembolsos. |
-| **ADR-03** | **Confirmación de pagos exclusivamente vía Webhook firmado (HMAC) + verificación directa en Mercado Pago** (`RN-07`, `RN-08`) | El cliente podría manipular parámetros de retorno del navegador o un tercero podría forjar llamadas HTTP al endpoint de webhook. | Confiar en el query string de `/api/mp/retorno/success` o aceptar el cuerpo del webhook sin consultar a Mercado Pago. | **Ventaja:** fuente única de verdad inmune a falsificaciones y desincronizaciones de navegador; reembolso automático si llega un pago aprobado no aplicable. **Costo:** exige URL pública HTTPS (`PUBLIC_API_URL`), manejo de idempotencia ante reintentos y respuesta rápida (< 22 s). |
-| **ADR-04** | **Idempotencia por `Idempotency-Key` único en BD + Rate Limiting con `slowapi` (5/min)** (`RN-09`) | Reintentos de red del cliente o doble envío en checkout podrían crear órdenes duplicadas y agotar el stock artificialmente. | Generación de órdenes sin clave de idempotencia o solo bloqueo en frontend. | **Ventaja:** protege tanto contra fallos de red como contra abuso de reservas (ataques de agotamiento de inventario). **Costo:** el frontend debe generar y propagar `Idempotency-Key` por intento de compra y manejar la respuesta `429`. |
+| **ADR-03** | **Confirmación de pagos exclusivamente vía Webhook firmado (HMAC temprano + 300 s) + verificación directa en Mercado Pago** (`RN-07`, `RN-08`) | El cliente podría manipular parámetros de retorno del navegador o un tercero podría forjar o reenviar notificaciones antiguas al endpoint de webhook. | Confiar en el query string de `/api/mp/retorno/success` o aceptar el cuerpo del webhook sin consultar a Mercado Pago. | **Ventaja:** fuente única de verdad inmune a falsificaciones, ataques de replay (ventana `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS=300`) y desincronizaciones de navegador; validación criptográfica antes de parsear el JSON y reembolso automático ante pagos no aplicables. **Costo:** exige URL pública HTTPS (`PUBLIC_API_URL`), manejo de idempotencia ante reintentos y respuesta rápida (< 22 s). |
+| **ADR-04** | **Idempotencia por `Idempotency-Key` único en BD + Rate Limiting global/por endpoint (`slowapi`) + topes en `OrdenCreate`** (`RN-09`) | Reintentos de red del cliente, bots o doble envío en checkout podrían crear órdenes duplicadas, abusar de APIs externas (Andreani) o agotar el stock artificialmente. | Generación de órdenes sin clave de idempotencia ni límites de cantidad/tasa. | **Ventaja:** protege contra fallos de red, fuerza bruta y acaparamiento de inventario (cuota global `200/min`, `POST /api/ordenes` `5/min`, `POST /api/admin/login` `10/min`, `POST /api/ordenes/consultar` `10/min`, `GET /api/envios/cotizar` `20/min`, `GET /api/productos` `60/min` + paginación, `max_order_items=50` y `cantidad <= 50`). **Costo:** el frontend debe generar y propagar `Idempotency-Key` por intento de compra y manejar respuestas `429`. |
 | **ADR-05** | **Borrado lógico (`activo = False`) separado del ocultamiento por `stock == 0`** (`RN-01`, `RN-03`) | Eliminar físicamente un producto rompería la integridad referencial e histórica de `ItemOrden`, facturas PDF y métricas; desactivar automáticamente un producto al agotarse dificultaría su reposición operativa. | Borrado físico (`DELETE`) de productos o cambiar `activo = False` automáticamente al llegar `stock == 0`. | **Ventaja:** trazabilidad contable intacta y reaparición automática en tienda en cuanto el administrador repone stock, manteniendo los agotados visibles en el panel de gestión. **Costo:** las consultas públicas del catálogo deben filtrar consistentemente `activo == True` y `stock > 0`. |
 | **ADR-06** | **Operación single-worker para v1 (un único proceso Uvicorn)** | En la primera versión productiva de ElectroStore se priorizó simplicidad operativa sin infraestructura auxiliar (sin Redis ni Object Storage): `AsyncIOScheduler` corre embebido en el proceso web, `slowapi` almacena contadores de rate limit en memoria RAM local y las imágenes de productos se escriben en el disco local (`backend/static/images/`). | Despliegue horizontal multi-worker/multi-nodo desde v1 con Redis, Object Storage y worker dedicado para tareas programadas. | **Ventaja:** despliegue mínimo, cero servicios externos de estado adicionales y `max_instances=1` efectivo dentro del proceso. **Restricciones obligatorias para escalar a múltiples workers:** (1) migrar el almacenamiento de `slowapi` a **Redis** para cuota global por IP; (2) extraer `AsyncIOScheduler` fuera del proceso web hacia un **cron/worker único** (evitando ejecuciones duplicadas del barrido TTL y alertas de stock); (3) mover `backend/static/images/` a **Object Storage** (S3/R2/GCS) o almacenamiento compartido; y (4) ajustar `pool_size`/`max_overflow` de SQLAlchemy acorde a `max_connections` de PostgreSQL. |
