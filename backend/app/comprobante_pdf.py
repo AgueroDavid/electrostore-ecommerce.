@@ -70,7 +70,9 @@ def _formato_ars(monto: Any) -> str:
         valor = float(monto)
     except (TypeError, ValueError):
         valor = 0.0
-    return f"$ {valor:,.2f}"
+    en_us = f"{valor:,.2f}"
+    es_ar = en_us.replace(",", "_").replace(".", ",").replace("_", ".")
+    return f"$ {es_ar}"
 
 
 def _obtener_secreto_comprobante() -> str:
@@ -317,18 +319,23 @@ def generar_comprobante_pdf_bytes(orden: Any) -> bytes:
     pdf.set_font("helvetica", size=9)
     pdf.set_text_color(51, 65, 85)
     bloque_cli = f"Nombre: {nombre_cli}\nEmail: {email_cli}\nTeléfono: {tel_cli}"
-    pdf.multi_cell(93, 5.5, text=_pdf_text(bloque_cli), border=1)
+    pdf.set_xy(10 + 1.5, y_bloques + 1.5)
+    pdf.multi_cell(90, 5.5, text=_pdf_text(bloque_cli), border=0)
     y_fin_izq = pdf.get_y()
 
-    pdf.set_xy(10 + 97, y_bloques)
     bloque_env = f"Modalidad: {modalidad_str}\nDirección: {direccion_str}"
     indicaciones = str(dir_data.get("indicaciones") or "").strip()
     if indicaciones and modalidad_str == "Envío a domicilio":
         bloque_env += f"\nRef.: {indicaciones}"
-    pdf.multi_cell(93, 5.5, text=_pdf_text(bloque_env), border=1)
+    pdf.set_xy(10 + 97 + 1.5, y_bloques + 1.5)
+    pdf.multi_cell(90, 5.5, text=_pdf_text(bloque_env), border=0)
     y_fin_der = pdf.get_y()
 
-    pdf.set_y(max(y_fin_izq, y_fin_der) + 5)
+    alto_bloques = max(y_fin_izq, y_fin_der) - y_bloques + 1.5
+    pdf.rect(10, y_bloques, 93, alto_bloques)
+    pdf.rect(10 + 97, y_bloques, 93, alto_bloques)
+
+    pdf.set_y(y_bloques + alto_bloques + 5)
 
     # Tabla de ítems con precios históricos congelados (RN-18)
     pdf.set_fill_color(30, 41, 59)
@@ -379,19 +386,6 @@ def generar_comprobante_pdf_bytes(orden: Any) -> bytes:
         )
 
     costo_envio = float(getattr(orden, "costo_envio", 0.0) or 0.0)
-    if costo_envio > 0:
-        pdf.cell(95, 8, text=_pdf_text("Costo de Envío Logístico"), border=1)
-        pdf.cell(20, 8, text="1", border=1, align="C")
-        pdf.cell(37, 8, text=_pdf_text(_formato_ars(costo_envio)), border=1, align="R")
-        pdf.cell(
-            38,
-            8,
-            text=_pdf_text(_formato_ars(costo_envio)),
-            border=1,
-            align="R",
-            new_x="LMARGIN",
-            new_y="NEXT",
-        )
 
     # Totales
     pdf.ln(3)

@@ -313,8 +313,8 @@ def test_comprobante_preserva_precio_historico_tras_cambio_de_catalogo(client, d
     )
     assert r.status_code == 200
     texto = _extract_pdf_text(r.content)
-    assert "12,500.00" in texto
-    assert "28,500.00" in texto
+    assert "12.500,00" in texto
+    assert "28.500,00" in texto
     assert "99,999.00" not in texto
 
 

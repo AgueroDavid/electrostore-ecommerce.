@@ -340,11 +340,12 @@ def test_comprobante_pdf_incluye_leyenda_transparencia_fiscal_sin_alterar_total(
     # 121000 / 1.21 = 100000.00; 110500 / 1.105 = 100000.00 -> Subtotal neto = 200000.00, IVA = 31500.00
     assert "Ley 27.743" in texto
     assert "Subtotal sin Impuestos Nacionales:" in texto
-    assert "$ 200,000.00" in texto
+    assert "$ 200.000,00" in texto
     assert "IVA contenido estimado:" in texto
-    assert "$ 31,500.00" in texto
+    assert "$ 31.500,00" in texto
     # El total abonado permanece intacto
-    assert "$ 235,000.00" in texto
+    assert "$ 235.000,00" in texto
+    assert "Costo de Env" not in texto
     assert calcular_precio_sin_impuestos(450000, 21.0) == 371900.83
     assert calcular_precio_sin_impuestos(450000, 10.5) == 407239.82
     assert calcular_precio_sin_impuestos(450000, 0.0) == 450000.0
