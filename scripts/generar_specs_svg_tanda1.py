@@ -51,6 +51,7 @@ def generar_01_modelo_dominio() -> Path:
         "Categoria",
         "Producto",
         "ImagenProducto",
+        "BannerPromocional",
         "Cliente",
         "CarritoDeCompras",
         "ItemCarrito",
@@ -59,6 +60,7 @@ def generar_01_modelo_dominio() -> Path:
         "Envio",
         "DireccionEntrega",
         "Pago",
+        "ComprobanteInterno",
     }
     missing = expected - set(classes)
     assert not missing, f"Faltan clases conceptuales en 01-modelo-dominio.md: {missing}"
@@ -77,15 +79,20 @@ def generar_01_modelo_dominio() -> Path:
     c_pro = d.conceptual_class(995, 86, "Producto", classes["Producto"], min_width=205)
     c_cat = d.conceptual_class(1345, 114, "Categoria", classes["Categoria"], min_width=195)
 
-    # ---- Fila 2: Orden, ItemOrden, ImagenProducto ----
+    # ---- Fila 2: Orden, ItemOrden, ImagenProducto, BannerPromocional ----
     c_ord = d.conceptual_class(0, 385, "Orden", classes["Orden"], min_width=205)
     c_ior = d.conceptual_class(385, 396, "ItemOrden", classes["ItemOrden"], min_width=220)
-    c_img = d.conceptual_class(995, 396, "ImagenProducto", classes["ImagenProducto"], min_width=205)
+    img_y = max(445.0, c_pro.bottom + 82.0)
+    c_img = d.conceptual_class(995, img_y, "ImagenProducto", classes["ImagenProducto"], min_width=205)
+    c_ban = d.conceptual_class(1345, 340, "BannerPromocional", classes["BannerPromocional"], min_width=195)
 
     # ---- Fila 3: Pago, Envio, DireccionEntrega ----
     c_pag = d.conceptual_class(0, 665, "Pago", classes["Pago"], min_width=205)
     c_env = d.conceptual_class(385, 650, "Envio", classes["Envio"], min_width=220)
     c_dir = d.conceptual_class(790, 575, "DireccionEntrega", classes["DireccionEntrega"], min_width=235)
+
+    # ---- Fila 4: ComprobanteInterno (debajo de Pago, conectado a Orden por corredor izquierdo) ----
+    c_cmp = d.conceptual_class(0, 868, "ComprobanteInterno", classes["ComprobanteInterno"], min_width=225)
 
     # ---- Asociaciones y Composiciones exactas (sin flechas de navegabilidad) ----
 
@@ -141,15 +148,15 @@ def generar_01_modelo_dominio() -> Path:
         label_pos=((c_pro.right + c_cat.left) / 2.0, y4 + 20),
     )
 
-    # 5. Producto (1) ◆-- (0..*) ImagenProducto : posee ▼
+    # 5. Producto (1) ◆-- (0..6) ImagenProducto : posee ▼
     x_pro = c_pro.cx
     d.association(
         [(x_pro, c_pro.bottom), (x_pro, c_img.top)],
         composition_start=True,
         mult_start="1",
-        mult_end="0..*",
+        mult_end="0..6",
         mult_start_offset=(16, 26),
-        mult_end_offset=(22, -12),
+        mult_end_offset=(24, -12),
         label="posee",
         reading_dir="down",
         label_pos=(x_pro + 44, (c_pro.bottom + c_img.top) / 2.0 + 4),
@@ -238,32 +245,51 @@ def generar_01_modelo_dominio() -> Path:
         label_pos=((c_env.right + c_dir.left) / 2.0, y11 + 20),
     )
 
+    # 12. Orden (1) -- (0..1) ComprobanteInterno : emite ▼ (corredor izquierdo libre x=-76)
+    cmp_corridor_x = -76.0
+    d.association(
+        [(c_ord.left, c_ord.cy), (cmp_corridor_x, c_ord.cy), (cmp_corridor_x, c_cmp.cy), (c_cmp.left, c_cmp.cy)],
+        mult_start="1",
+        mult_end="0..1",
+        mult_start_offset=(-18, -10),
+        mult_end_offset=(-24, -10),
+        label="emite",
+        reading_dir="down",
+        label_pos=(cmp_corridor_x - 4, (c_ord.cy + c_cmp.cy) / 2.0),
+    )
+
     # Nota UML aclaratoria (esquina inferior derecha)
-    d.uml_note(
+    note_y = max(610.0, c_img.bottom + 36.0, c_ban.bottom + 36.0)
+    note1 = d.uml_note(
         1120,
-        595,
+        note_y,
         [
             "Reglas conceptuales clave:",
             "• Pago representa la solicitud única de cobro",
             "  de la orden (multiplicidad 1..1 aun si expira).",
             "• DireccionEntrega solo existe cuando",
             "  Envio.modalidad = envio_domicilio (0..1).",
+            "• ComprobanteInterno (0..1): solo en órdenes",
+            "  pagadas/reembolsadas (ARS + Ley 27.743).",
+            "• Producto incluye precioSinImpuestos (Ley 27.743)",
+            "  y hasta 6 imágenes ordenadas (0..6).",
+            "• BannerPromocional es autónomo en portada.",
             "• Sin métodos ni claves foráneas (Craig Larman).",
         ],
-        min_width=380,
+        min_width=405,
     )
 
     # Nota de leyenda UML
     d.uml_note(
         1120,
-        742,
+        note1.bottom + 18.0,
         [
             "Notación UML 2.0 (Modelo de Dominio):",
             "◆── Composición (ciclo de vida dependiente)",
             "─── Asociación conceptual (sin flecha)",
             "▶ ◀ ▼ Dirección de lectura del verbo",
         ],
-        min_width=380,
+        min_width=405,
     )
 
     out_path = OUT_DIR / "01-modelo-dominio.svg"
@@ -297,20 +323,31 @@ def generar_02_casos_de_uso() -> Path:
 
     # ---- Casos de Uso (9 óvalos dentro del límite del sistema) ----
     uc_cx = 595.0
-    uc08 = d.use_case_oval(uc_cx, 165, "CU-08: Consultar Catálogo Público", min_rx=220, fill="#F0FDF4")
-    uc01 = d.use_case_oval(uc_cx, 250, "CU-01: Procesar Compra y Checkout", min_rx=220)
-    uc02 = d.use_case_oval(uc_cx, 335, "CU-02: Confirmar o Rechazar Pago vía Webhook", min_rx=220)
-    uc03 = d.use_case_oval(uc_cx, 420, "CU-03: Liberar Órdenes Pendientes Expiradas", min_rx=220)
-    uc07 = d.use_case_oval(uc_cx, 505, "CU-07: Monitorear y Alertar Stock Bajo y Agotado", min_rx=220)
-    uc04 = d.use_case_oval(uc_cx, 590, "CU-04: Gestionar Catálogo e Importación Masiva", min_rx=220)
+    uc08 = d.use_case_oval(
+        uc_cx,
+        165,
+        ["CU-08: Consultar Catálogo, Favoritos", "y Compartir Producto"],
+        min_rx=225,
+        fill="#F0FDF4",
+    )
+    uc01 = d.use_case_oval(uc_cx, 250, "CU-01: Procesar Compra y Checkout", min_rx=225)
+    uc02 = d.use_case_oval(uc_cx, 335, "CU-02: Confirmar o Rechazar Pago vía Webhook", min_rx=225)
+    uc03 = d.use_case_oval(uc_cx, 420, "CU-03: Liberar Órdenes Pendientes Expiradas", min_rx=225)
+    uc07 = d.use_case_oval(uc_cx, 505, "CU-07: Monitorear y Alertar Stock Bajo y Agotado", min_rx=225)
+    uc04 = d.use_case_oval(
+        uc_cx,
+        590,
+        ["CU-04: Gestionar Catálogo, Banners", "e Importación (.xlsx)"],
+        min_rx=225,
+    )
     uc05 = d.use_case_oval(
         uc_cx,
         678,
         ["CU-05: Gestionar Órdenes, Logística", "y Comprobantes PDF"],
-        min_rx=220,
+        min_rx=225,
     )
-    uc06 = d.use_case_oval(uc_cx, 768, "CU-06: Procesar Reembolso", min_rx=220)
-    uc09 = d.use_case_oval(uc_cx, 855, "CU-09: Consultar Métricas de Ventas", min_rx=220, fill="#F0FDF4")
+    uc06 = d.use_case_oval(uc_cx, 768, "CU-06: Procesar Reembolso", min_rx=225)
+    uc09 = d.use_case_oval(uc_cx, 855, "CU-09: Consultar Métricas de Ventas", min_rx=225, fill="#F0FDF4")
 
     # ---- Actores Secundarios / Externos (derecha — cajas «actor») ----
     a_geo = d.actor_box(1160, 145, "API Georef", stereotype="«actor»", min_width=180)
@@ -338,15 +375,19 @@ def generar_02_casos_de_uso() -> Path:
     d.use_case_link(uc01.perimeter_point(*a_and.anchor("left", 0.5)), a_and.anchor("left", 0.5))
     d.use_case_link(uc01.perimeter_point(*a_mp.anchor("left", 0.25)), a_mp.anchor("left", 0.25))
 
-    # CU-02 -> Mercado Pago (iniciador asíncrono + verificación) y Servicio SMTP
+    # CU-02 -> Mercado Pago (iniciador asíncrono + verificación) y Servicio SMTP (alertas + comprobante PDF)
     d.use_case_link(uc02.perimeter_point(*a_mp.anchor("left", 0.5)), a_mp.anchor("left", 0.5))
-    d.use_case_link(uc02.perimeter_point(*a_smtp.anchor("left", 0.3)), a_smtp.anchor("left", 0.3))
+    d.use_case_link(uc02.perimeter_point(*a_smtp.anchor("left", 0.2)), a_smtp.anchor("left", 0.2))
 
     # CU-07 -> Servicio SMTP
-    d.use_case_link(uc07.perimeter_point(*a_smtp.anchor("left", 0.65)), a_smtp.anchor("left", 0.65))
+    d.use_case_link(uc07.perimeter_point(*a_smtp.anchor("left", 0.45)), a_smtp.anchor("left", 0.45))
 
-    # CU-06 -> Mercado Pago
+    # CU-05 -> Servicio SMTP (reenvío manual de comprobante PDF)
+    d.use_case_link(uc05.perimeter_point(*a_smtp.anchor("left", 0.7)), a_smtp.anchor("left", 0.7))
+
+    # CU-06 -> Mercado Pago y Servicio SMTP (comprobante ANULADO - REEMBOLSADO)
     d.use_case_link(uc06.perimeter_point(*a_mp.anchor("left", 0.8)), a_mp.anchor("left", 0.8))
+    d.use_case_link(uc06.perimeter_point(*a_smtp.anchor("left", 0.9)), a_smtp.anchor("left", 0.9))
 
     # ---- Relación «extend» (punteada con punta abierta): CU-07 -> CU-02 ----
     ext_x = 950.0

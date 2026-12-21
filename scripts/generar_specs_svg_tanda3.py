@@ -50,45 +50,45 @@ def _verificar_fuentes() -> None:
 def generar_06a_vista_logica() -> Path:
     d = LarmanDiagram(
         title="ElectroStore — Vista Lógica: Capas y Componentes (UML 2.0)",
-        subtitle="Arquitectura real del repositorio: Next.js 16 + FastAPI (~2.537 líneas en backend/app/main.py) + PostgreSQL 15",
+        subtitle="Arquitectura real del repositorio: Next.js 16 (SSR OG + resolveImageUrl) + FastAPI (~4.237 líneas + comprobante_pdf.py/fpdf2) + PostgreSQL 15",
         margin=42.0,
     )
     d.add_header(0, 0)
 
     # Paquete 1: Presentación (arriba)
-    p_pres = d.uml_package(0, 82, 1360, 140, "Capa de Presentación (frontend/)", fill="#F8FAFC")
-    fe_cat = d.uml_component(28, 126, "Tienda Pública y Detalle", subtitle_lines=["Next.js 16 / React 19"], min_width=290)
-    fe_chk = d.uml_component(460, 126, "Checkout, Retorno y Carrito", subtitle_lines=["CartContext / CategoriasContext"], min_width=310)
-    fe_adm = d.uml_component(920, 126, "Panel de Administración", subtitle_lines=["Inventario, Pedidos, Categorías, Métricas"], min_width=340)
+    p_pres = d.uml_package(0, 82, 1360, 148, "Capa de Presentación (frontend/src/)", fill="#F8FAFC")
+    fe_cat = d.uml_component(28, 124, "Tienda Pública y PDP Modular", subtitle_lines=["Next.js 16 + generateMetadata OG", "Gallery/ShareMenu/SpecsAccordion"], min_width=325)
+    fe_chk = d.uml_component(450, 124, "Checkout, Imágenes y Mis Compras", subtitle_lines=["resolveImageUrl (/static + https://)", "Cart / Favorites / Comprobante PDF"], min_width=330)
+    fe_adm = d.uml_component(885, 124, "Panel de Administración (/admin)", subtitle_lines=["Inventario, TechSpecs, BannersTab", "Pedidos, Categorías, Métricas, Undo"], min_width=375)
 
     # Paquete 2: Capa API y Seguridad
-    p_api = d.uml_package(0, 260, 1360, 146, "Capa API y Seguridad (backend/app/main.py + security/)", fill="#F8FAFC")
-    c_cors = d.uml_component(28, 306, "CORS + StaticFiles", subtitle_lines=["/static/images/*"], min_width=220)
-    c_rl = d.uml_component(295, 306, "SlowAPIMiddleware", subtitle_lines=["Rate Limit 5/min en checkout"], min_width=235)
-    c_rts = d.uml_component(575, 306, "Endpoints REST FastAPI", subtitle_lines=["28 rutas HTTP + esquemas Pydantic"], min_width=265)
-    c_auth = d.uml_component(885, 306, "verificar_admin", subtitle_lines=["X-Admin-Token"], min_width=190)
-    c_hmac = d.uml_component(1105, 306, "WebhookSignature", subtitle_lines=["security/webhook_signature.py"], min_width=230)
+    p_api = d.uml_package(0, 266, 1360, 146, "Capa API y Seguridad (backend/app/main.py + security/)", fill="#F8FAFC")
+    c_cors = d.uml_component(28, 312, "CORS + StaticFiles", subtitle_lines=["/static/images/*"], min_width=220)
+    c_rl = d.uml_component(295, 312, "SlowAPIMiddleware", subtitle_lines=["Rate Limit 5/min en checkout"], min_width=235)
+    c_rts = d.uml_component(575, 312, "Endpoints REST FastAPI", subtitle_lines=["43 rutas HTTP + esquemas Pydantic"], min_width=265)
+    c_auth = d.uml_component(885, 312, "verificar_admin", subtitle_lines=["X-Admin-Token"], min_width=185)
+    c_hmac = d.uml_component(1095, 312, "HMAC Seguridad", subtitle_lines=["WebhookSignature + comprobanteToken"], min_width=245)
 
-    # Paquete 3: Lógica de Negocio (Monolito actual)
-    p_biz = d.uml_package(0, 446, 1360, 154, "Lógica de Negocio y Automatización (concentrada en backend/app/main.py)", fill="#FFFBEB")
-    b_ord = d.uml_component(24, 492, "Checkout y Reservas", subtitle_lines=["crear_orden_con_reserva", "_restaurar_stock_items"], min_width=240)
-    b_pay = d.uml_component(288, 492, "Pagos y Reembolsos", subtitle_lines=["confirmar_orden_pagada", "reembolsar_orden"], min_width=240)
-    b_cat = d.uml_component(552, 492, "Catálogo y Excel", subtitle_lines=["Borrado lógico activo", "pandas / savepoints"], min_width=235)
-    b_pdf = d.uml_component(812, 492, "Documentos PDF", subtitle_lines=["fpdf2 en memoria", "Factura A4 / Etiqueta 100x150"], min_width=250)
-    b_sch = d.uml_component(1086, 492, "Scheduler y Cron", subtitle_lines=["AsyncIOScheduler (TTL / 08:00)", "+ backend/verificar_stock.py"], min_width=252)
+    # Paquete 3: Lógica de Negocio (Monolito actual + comprobante_pdf.py)
+    p_biz = d.uml_package(0, 452, 1360, 154, "Lógica de Negocio y Automatización (backend/app/main.py + comprobante_pdf.py)", fill="#FFFBEB")
+    b_ord = d.uml_component(24, 498, "Checkout y Reservas", subtitle_lines=["crear_orden_con_reserva", "_restaurar_stock_items"], min_width=240)
+    b_pay = d.uml_component(288, 498, "Pagos y Reembolsos", subtitle_lines=["confirmar_orden_pagada", "reembolsar_orden + SMTP PDF"], min_width=240)
+    b_cat = d.uml_component(552, 498, "Catálogo, Banners y Excel", subtitle_lines=["Specs JSONB, IVA, Galería 0..6", "Excel upsert (openpyxl/pandas)"], min_width=235)
+    b_pdf = d.uml_component(812, 498, "Documentos PDF (fpdf2)", subtitle_lines=["comprobante_pdf.py (A4 ARS + Ley 27.743)", "+ Etiqueta térmica 100x150 mm"], min_width=255)
+    b_sch = d.uml_component(1090, 498, "Scheduler y Cron", subtitle_lines=["AsyncIOScheduler (TTL / 08:00)", "+ backend/verificar_stock.py"], min_width=248)
 
     # Paquete 4 (abajo izquierda): Persistencia
-    p_data = d.uml_package(0, 650, 620, 260, "Capa de Persistencia (backend/app/db/session.py)", fill="#F8FAFC")
-    d_orm = d.uml_component(28, 696, "SQLAlchemy 2.0 ORM", subtitle_lines=["Pool (10+20) + psycopg2 en", "reembolso y mis-pedidos"], min_width=265)
-    d_pg = d.uml_database(360, 694, "PostgreSQL 15", subtitle_lines=["ecommerce_db", "FOR UPDATE / uq_idempotency"], min_width=225)
-    d_fs = d.uml_database(28, 804, "Disco Local", subtitle_lines=["backend/static/images/"], min_width=240, fill="#F1F5F9")
+    p_data = d.uml_package(0, 656, 620, 260, "Capa de Persistencia (backend/app/db/session.py)", fill="#F8FAFC")
+    d_orm = d.uml_component(28, 702, "SQLAlchemy 2.0 ORM", subtitle_lines=["7 modelos (incl. Banner) + Pool", "psycopg2 solo en mis-pedidos"], min_width=265)
+    d_pg = d.uml_database(360, 700, "PostgreSQL 15", subtitle_lines=["ecommerce_db", "FOR UPDATE / uq_idempotency"], min_width=225)
+    d_fs = d.uml_database(28, 810, "Disco Local", subtitle_lines=["backend/static/images/"], min_width=240, fill="#F1F5F9")
 
     # Paquete 5 (abajo derecha): Integraciones Externas
-    p_ext = d.uml_package(670, 650, 690, 260, "Integraciones Externas (HTTPS / TLS)", fill="#F8FAFC")
-    e_mp = d.uml_component(700, 696, "Mercado Pago SDK", stereotype="«external»", subtitle_lines=["Preferencias, Pago, Reembolso"], min_width=290, fill="#EFF6FF")
-    e_and = d.uml_component(1035, 696, "Andreani (andreani.py)", stereotype="«external»", subtitle_lines=["httpx async / Mock o QA-Prod"], min_width=295, fill="#EFF6FF")
-    e_smtp = d.uml_component(700, 804, "Servicio SMTP", stereotype="«external»", subtitle_lines=["FastMail / smtplib (TLS 587)"], min_width=290, fill="#EFF6FF")
-    e_geo = d.uml_component(1035, 804, "API Georef", stereotype="«external»", subtitle_lines=["datos.gob.ar (desde Checkout)"], min_width=295, fill="#EFF6FF")
+    p_ext = d.uml_package(670, 656, 690, 260, "Integraciones Externas (HTTPS / TLS)", fill="#F8FAFC")
+    e_mp = d.uml_component(700, 702, "Mercado Pago SDK", stereotype="«external»", subtitle_lines=["Preferencias, Pago, Reembolso"], min_width=290, fill="#EFF6FF")
+    e_and = d.uml_component(1035, 702, "Andreani (andreani.py)", stereotype="«external»", subtitle_lines=["httpx async / Mock o QA-Prod"], min_width=295, fill="#EFF6FF")
+    e_smtp = d.uml_component(700, 810, "Servicio SMTP", stereotype="«external»", subtitle_lines=["FastMail / smtplib (alertas + PDF)"], min_width=290, fill="#EFF6FF")
+    e_geo = d.uml_component(1035, 810, "API Georef", stereotype="«external»", subtitle_lines=["datos.gob.ar (desde Checkout)"], min_width=295, fill="#EFF6FF")
 
     # ---- Conectores limpios ----
     # Presentación -> API
@@ -228,7 +228,8 @@ def generar_06c_vista_despliegue() -> Path:
 
     # Columna 1: Dispositivos de Usuarios
     n_cli = d.uml_node_3d(0, 100, 225, 110, "Navegador Cliente", stereotype="«device»")
-    d.text_label(n_cli.cx, n_cli.top + 66, "Tienda / Checkout / Retorno", size=11.0, anchor="middle", fill="#475569")
+    d.text_label(n_cli.cx, n_cli.top + 66, "Tienda / PDP+OG / Favoritos", size=10.8, anchor="middle", fill="#475569")
+    d.text_label(n_cli.cx, n_cli.top + 84, "Checkout / Mis Compras", size=10.8, anchor="middle", fill="#475569")
 
     n_adm = d.uml_node_3d(0, 260, 225, 110, "Navegador Admin", stereotype="«device»")
     d.text_label(n_adm.cx, n_adm.top + 66, "Panel /admin + X-Admin-Token", size=11.0, anchor="middle", fill="#475569")
@@ -241,8 +242,8 @@ def generar_06c_vista_despliegue() -> Path:
 
     # Columna 3: Host de Aplicación (Single-Worker v1)
     n_host = d.uml_node_3d(685, 86, 330, 395, "Host de Aplicación (v1)", stereotype="«executionEnvironment»", fill="#F8FAFC")
-    c_next = d.uml_component(715, 152, "Frontend Next.js 16", subtitle_lines=["Puerto interno :3000"], min_width=270)
-    c_fast = d.uml_component(715, 240, "Backend FastAPI / Uvicorn", subtitle_lines=["Puerto :8000 + AsyncIOScheduler"], min_width=270, fill="#EFF6FF")
+    c_next = d.uml_component(715, 152, "Frontend Next.js 16", subtitle_lines=["Puerto :3000 (SSR Open Graph)"], min_width=270)
+    c_fast = d.uml_component(715, 240, "Backend FastAPI / Uvicorn", subtitle_lines=["Puerto :8000 + PDF/HMAC + Scheduler"], min_width=270, fill="#EFF6FF")
     c_vol = d.uml_database(715, 332, "Volumen Local", subtitle_lines=["backend/static/images/"], min_width=130, fill="#F1F5F9")
     c_cron = d.uml_component(860, 336, "Cron Externo", stereotype="«opcional»", subtitle_lines=["verificar_stock.py"], min_width=125)
 
@@ -253,11 +254,13 @@ def generar_06c_vista_despliegue() -> Path:
     d.text_label(n_dock.cx, n_dock.top + 108, "Volumen persistente: postgres_data", size=11.0, anchor="middle", fill="#475569")
 
     # Columna 4: Servicios Externos (HTTPS / TLS)
-    n_cloud = d.uml_node_3d(1130, 86, 285, 480, "Servicios Externos", stereotype="«cloud / HTTPS»", fill="#F8FAFC")
-    x_mp = d.uml_component(1158, 156, "Mercado Pago", stereotype="«external»", subtitle_lines=["Checkout Pro + Webhooks HMAC"], min_width=228, fill="#EFF6FF")
-    x_and = d.uml_component(1158, 256, "Andreani API", stereotype="«external»", subtitle_lines=["Tarifas QA / Producción"], min_width=228, fill="#EFF6FF")
-    x_sm = d.uml_component(1158, 356, "Servidor SMTP", stereotype="«external»", subtitle_lines=["STARTTLS 587 / SSL"], min_width=228, fill="#EFF6FF")
-    x_geo = d.uml_component(1158, 456, "API Georef", stereotype="«external»", subtitle_lines=["apis.datos.gob.ar"], min_width=228, fill="#EFF6FF")
+    n_cloud = d.uml_node_3d(1130, 86, 295, 625, "Servicios Externos", stereotype="«cloud / HTTPS»", fill="#F8FAFC")
+    x_mp = d.uml_component(1156, 146, "Mercado Pago", stereotype="«external»", subtitle_lines=["Checkout Pro + Webhooks HMAC"], min_width=242, fill="#EFF6FF")
+    x_and = d.uml_component(1156, 238, "Andreani API", stereotype="«external»", subtitle_lines=["Tarifas QA / Producción"], min_width=242, fill="#EFF6FF")
+    x_sm = d.uml_component(1156, 330, "Servidor SMTP", stereotype="«external»", subtitle_lines=["STARTTLS 587 / PDF adjunto"], min_width=242, fill="#EFF6FF")
+    x_geo = d.uml_component(1156, 422, "API Georef", stereotype="«external»", subtitle_lines=["apis.datos.gob.ar"], min_width=242, fill="#EFF6FF")
+    x_cdn = d.uml_component(1156, 514, "CDNs Externos", stereotype="«external»", subtitle_lines=["URLs https:// (resolveImageUrl)"], min_width=242, fill="#EFF6FF")
+    x_bot = d.uml_component(1156, 606, "Bots Open Graph", stereotype="«external»", subtitle_lines=["WhatsApp / Telegram (SSR OG)"], min_width=242, fill="#EFF6FF")
 
     # ---- Conectores físicos ----
     d.uml_connector([(n_cli.right, n_cli.cy), (n_px.left - 2, n_px.cy - 20)], label="HTTPS", label_pos=(278, 178))
@@ -266,16 +269,24 @@ def generar_06c_vista_despliegue() -> Path:
     d.uml_connector([(n_px.right, n_px.cy - 26), (c_next.left - 2, c_next.cy)], label=":3000", label_pos=(632, 198))
     d.uml_connector([(n_px.right, n_px.cy + 26), (c_fast.left - 2, c_fast.cy)], label=":8000", label_pos=(632, 266))
 
-    d.uml_connector([(c_next.cx, c_next.bottom), (c_fast.cx, c_fast.top - 2)], dashed=True)
+    d.uml_connector([(c_next.cx, c_next.bottom), (c_fast.cx, c_fast.top - 2)], label="SSR / generateMetadata", label_pos=(c_next.cx + 76, 226), dashed=True)
     d.uml_connector([(c_fast.cx - 50, c_fast.bottom), (c_vol.cx, c_vol.top - 2)])
 
     # Host -> Docker PostgreSQL
     d.uml_connector([(n_host.cx, n_host.bottom), (n_dock.cx, n_dock.top - 16)], label="TCP 5433 (SQLAlchemy / psycopg2)", label_pos=(n_host.cx + 108, 522))
 
     # Backend -> Externos y Webhooks MP -> Reverse Proxy
-    d.uml_connector([(c_fast.right, c_fast.cy - 12), (x_mp.left - 2, x_mp.cy + 10)], label="HTTPS", label_pos=(1075, 224))
-    d.uml_connector([(c_fast.right, c_fast.cy + 8), (x_and.left - 2, x_and.cy)], label="HTTPS", label_pos=(1075, 286))
-    d.uml_connector([(c_fast.right, c_fast.cy + 22), (1065, c_fast.cy + 22), (1065, x_sm.cy), (x_sm.left - 2, x_sm.cy)], label="TLS 587", label_pos=(1078, 376))
+    d.uml_connector([(c_fast.right, c_fast.cy - 12), (x_mp.left - 2, x_mp.cy + 10)], label="HTTPS", label_pos=(1075, 214))
+    d.uml_connector([(c_fast.right, c_fast.cy + 4), (x_and.left - 2, x_and.cy)], label="HTTPS", label_pos=(1075, 272))
+    d.uml_connector([(c_fast.right, c_fast.cy + 20), (1065, c_fast.cy + 20), (1065, x_sm.cy), (x_sm.left - 2, x_sm.cy)], label="TLS 587", label_pos=(1078, 352))
+
+    # Bots Open Graph -> Reverse Proxy (por abajo)
+    d.uml_connector(
+        [(x_bot.cx, x_bot.bottom), (x_bot.cx, 738), (n_px.cx, 738), (n_px.cx, n_px.bottom + 2)],
+        label="GET /productos/{id} (Open Graph SSR)",
+        label_pos=((x_bot.cx + n_px.cx) / 2.0, 728),
+        dashed=True,
+    )
 
     # Webhook entrante MP -> Reverse Proxy (por arriba)
     d.uml_connector(
@@ -389,7 +400,7 @@ def generar_07a_dsd_crear_orden() -> Path:
             (div_new, "Orden nueva o reanudación válida en pendiente"),
         ],
     )
-    d.seq_message(x_os - 6, x_r, m_id1, "OrdenCheckoutDTO(ordenId, enlacePago)", kind="return")
+    d.seq_message(x_os - 6, x_r, m_id1, "OrdenCheckoutDTO(ordenId, enlacePago, comprobanteToken)", kind="return")
     d.seq_message(x_os - 6, x_r, m_409, "ConflictoEstadoError (409)", kind="return")
 
     d.seq_frame(238, opt_lp_y, 432, opt_lp_end - opt_lp_y, "opt", guard="ordenExistente == None y envio_domicilio", guard_x=335.0)
@@ -422,7 +433,7 @@ def generar_07a_dsd_crear_orden() -> Path:
     d.seq_message(x_os - 6, x_r, m_400, "ErrorDisponibilidad (400)", kind="return")
 
     d.seq_frame(40, opt_pp_y, 1565, opt_pp_end - opt_pp_y, "opt", guard="Reserva confirmada o reanudación pendiente (fuera del lock de stock — ADR-02)")
-    d.seq_message(x_os + 6, x_pp, m_pp_req, "crearPreferenciaCobro(nuevaOrden, ttlMinutos = 30)", kind="sync", label_x=(x_os + x_pp) / 2.0)
+    d.seq_message(x_os + 6, x_pp, m_pp_req, "crearPreferenciaCobro(nuevaOrden, comprobanteToken, ttlMinutos = 30)", kind="sync", label_x=(x_os + x_pp) / 2.0)
 
     d.seq_frame(
         58,
@@ -435,7 +446,7 @@ def generar_07a_dsd_crear_orden() -> Path:
     )
     d.seq_message(x_pp, x_os + 6, m_pp_ok, "PreferenciaDTO(preferenciaId, enlacePago)", kind="return", label_x=(x_os + x_pp) / 2.0)
     d.seq_message(x_os + 6, x_or, m_or_sav, "guardarDatosPreferencia(ordenId, preferenciaId, enlacePago)", kind="sync", label_x=(x_os + x_or) / 2.0)
-    d.seq_message(x_os - 6, x_r, m_201, "OrdenCheckoutDTO(ordenId, enlacePago — 201)", kind="return")
+    d.seq_message(x_os - 6, x_r, m_201, "OrdenCheckoutDTO(ordenId, enlacePago, comprobanteToken — 201)", kind="return")
 
     d.seq_message(x_pp, x_os + 6, m_pp_er, "PasarelaError (conserva reserva para reintento o TTL 30 min)", kind="return", label_x=(x_os + x_pp) / 2.0)
     d.seq_message(x_os - 6, x_r, m_503, "ErrorReintentable (502 / 503)", kind="return")
@@ -516,15 +527,17 @@ def generar_07b_dsd_webhook_pago() -> Path:
     div_chg = m_rej_3 + 24.0        # 1676
     m_chg_1 = div_chg + 56.0        # 1732
     m_chg_2 = m_chg_1 + 40.0        # 1772
-    m_chg_3 = m_chg_2 + 42.0        # 1814
+    m_chg_2b = m_chg_2 + 40.0       # 1812
+    m_chg_2c = m_chg_2b + 40.0      # 1852
+    m_chg_3 = m_chg_2c + 42.0       # 1894
 
-    div_pnd = m_chg_3 + 24.0        # 1838
-    m_pnd = div_pnd + 56.0          # 1894
+    div_pnd = m_chg_3 + 24.0        # 1918
+    m_pnd = div_pnd + 56.0          # 1974
 
-    alt3_end = m_pnd + 24.0         # 1918
-    alt2_end = alt3_end + 18.0      # 1936
-    alt1_end = alt2_end + 18.0      # 1954
-    bot_y = alt1_end + 28.0         # 1982
+    alt3_end = m_pnd + 24.0         # 1998
+    alt2_end = alt3_end + 18.0      # 2016
+    alt1_end = alt2_end + 18.0      # 2034
+    bot_y = alt1_end + 28.0         # 2062
 
     d.seq_lifeline(x_wr, top_y, bot_y, ":WebhookRouter", stereotype="«controller»", min_width=145)
     d.seq_lifeline(x_wsv, top_y, bot_y, [":WebhookSignature", "Verifier"], stereotype="«security»", min_width=165)
@@ -599,7 +612,7 @@ def generar_07b_dsd_webhook_pago() -> Path:
     d.seq_message(x_ps + 6, x_is, m_ev_req, "evaluarAlertasPostVenta(orden.items)", kind="sync", label_x=(x_ps + x_is) / 2.0)
     d.seq_message(x_is, x_ps + 6, m_ev_res, "alertasStock (agotados == 0, bajos < 5)", kind="return", label_x=(x_ps + x_is) / 2.0)
     d.seq_message(x_ps + 6, x_ns, m_ns_enq, "encolarAlertasPostCommit(orden, alertas, bgTasks)", kind="sync", label_x=(x_ps + x_ns) / 2.0)
-    d.seq_message(x_ns, x_cp, m_cp_snd, "enviarCorreos(venta, stock)", kind="async")
+    d.seq_message(x_ns, x_cp, m_cp_snd, "enviarCorreos(venta, stock, comprobantePDF)", kind="async")
     d.seq_message(x_ps - 6, x_wr, m_wh_ok, "ResultadoPago(ok — 200)", kind="return", label_x=(x_wr + x_ps) / 2.0)
 
     d.seq_message(x_os, x_ps + 6, m_id_res, "ResultadoConfirmacion(yaPagadaMismoPago = True)", kind="return", label_x=(x_ps + x_os) / 2.0)
@@ -626,6 +639,8 @@ def generar_07b_dsd_webhook_pago() -> Path:
 
     d.seq_message(x_ps + 6, x_os, m_chg_1, "reembolsarYRestituir(ordenId, paymentId)", kind="sync", label_x=(x_ps + x_os) / 2.0)
     d.seq_message(x_os, x_is, m_chg_2, "restituirStock(orden.items)", kind="sync")
+    d.seq_message(x_ps + 6, x_ns, m_chg_2b, "encolarComprobanteAnuladoPostCommit(orden, bgTasks)", kind="sync", label_x=(x_ps + x_ns) / 2.0)
+    d.seq_message(x_ns, x_cp, m_chg_2c, "enviarComprobanteAnuladoPDF(orden)", kind="async")
     d.seq_message(x_ps - 6, x_wr, m_chg_3, "ResultadoPago(refunded — 200)", kind="return", label_x=(x_wr + x_ps) / 2.0)
 
     d.seq_message(x_ps - 6, x_wr, m_pnd, "ResultadoPago(pending — 200)", kind="return", label_x=(x_wr + x_ps) / 2.0)
@@ -641,12 +656,12 @@ def generar_07b_dsd_webhook_pago() -> Path:
 def generar_07c_dsd_reembolso() -> Path:
     d = LarmanDiagram(
         title="DSD-03a — procesarReembolso (CO-05 — Diseño Caja Blanca)",
-        subtitle="Compensación unificada con InventarioService.restituirStock() y retención controlada de FOR UPDATE en Orden (ADR-02)",
+        subtitle="Compensación unificada con InventarioService.restituirStock(), retención controlada de FOR UPDATE y PDF anulado vía CorreoPort",
         margin=42.0,
     )
     d.add_header(0, 0)
 
-    x_r, x_ps, x_or, x_pp, x_is = 100.0, 360.0, 640.0, 950.0, 1255.0
+    x_r, x_ps, x_or, x_pp, x_is, x_cp = 100.0, 355.0, 625.0, 925.0, 1220.0, 1510.0
     top_y = 92.0
 
     m_req = 204.0
@@ -661,24 +676,28 @@ def generar_07c_dsd_reembolso() -> Path:
     m_is_req = m_mp_ok + 42.0      # 530
     m_is_res = m_is_req + 40.0     # 570
     m_or_upd = m_is_res + 42.0     # 612
-    m_200 = m_or_upd + 42.0        # 654
+    opt_cp_y = m_or_upd + 22.0     # 634
+    m_cp_snd = opt_cp_y + 56.0     # 690
+    opt_cp_end = m_cp_snd + 24.0   # 714
+    m_200 = opt_cp_end + 40.0      # 754
 
-    div_er = m_200 + 24.0          # 678
-    m_mp_er = div_er + 56.0        # 734
-    m_503 = m_mp_er + 42.0         # 776
-    alt2_end = m_503 + 24.0        # 800
+    div_er = m_200 + 24.0          # 778
+    m_mp_er = div_er + 56.0        # 834
+    m_503 = m_mp_er + 42.0         # 876
+    alt2_end = m_503 + 24.0        # 900
 
-    div_else = alt2_end + 18.0     # 818
-    note_cl_y = div_else + 34.0    # 852
-    m_else = note_cl_y + 68.0      # 920
-    alt1_end = m_else + 24.0       # 944
-    bot_y = alt1_end + 28.0        # 972
+    div_else = alt2_end + 18.0     # 918
+    note_cl_y = div_else + 34.0    # 952
+    m_else = note_cl_y + 68.0      # 1020
+    alt1_end = m_else + 24.0       # 1044
+    bot_y = alt1_end + 28.0        # 1072
 
     d.seq_lifeline(x_r, top_y, bot_y, ":OrdenesRouter", stereotype="«controller»", min_width=145)
     d.seq_lifeline(x_ps, top_y, bot_y, ":PagoService", stereotype="«service»", min_width=145)
     d.seq_lifeline(x_or, top_y, bot_y, ":OrdenRepository", stereotype="«repository»", min_width=155)
     d.seq_lifeline(x_pp, top_y, bot_y, ["PasarelaPagoPort", "(MercadoPagoAdapter)"], stereotype="«adapter»", header_fill=COLOR_SURFACE, min_width=195)
     d.seq_lifeline(x_is, top_y, bot_y, ":InventarioService", stereotype="«service»", min_width=155)
+    d.seq_lifeline(x_cp, top_y, bot_y, ["CorreoPort", "(FastMailAdapter)"], stereotype="«adapter»", header_fill=COLOR_SURFACE, min_width=180)
 
     d.seq_activation(x_ps, m_req - 4, alt1_end - 8)
     d.seq_message(x_r, x_ps - 6, m_req, "procesarReembolso(ordenId)", kind="sync")
@@ -690,7 +709,7 @@ def generar_07c_dsd_reembolso() -> Path:
     d.seq_frame(
         24,
         alt1_y,
-        1325,
+        1580,
         alt1_end - alt1_y,
         "alt",
         guard="orden.estado == pagado y posee cobro registrado",
@@ -701,7 +720,7 @@ def generar_07c_dsd_reembolso() -> Path:
     d.seq_frame(
         42,
         alt2_y,
-        1288,
+        1544,
         alt2_end - alt2_y,
         "alt",
         guard="Reembolso aceptado por Mercado Pago (200 / 201)",
@@ -712,7 +731,17 @@ def generar_07c_dsd_reembolso() -> Path:
     d.seq_message(x_ps + 6, x_is - 6, m_is_req, "restituirStock(orden.items) [FOR UPDATE ORDER BY Producto.id]", kind="sync", label_x=(x_ps + x_is) / 2.0)
     d.seq_message(x_is - 6, x_ps + 6, m_is_res, "stockRestituido", kind="return", label_x=(x_ps + x_is) / 2.0)
     d.seq_message(x_ps + 6, x_or, m_or_upd, "marcarReembolsadaYLimpiarEnvio(orden) [COMMIT]", kind="sync")
-    d.seq_message(x_ps - 6, x_r, m_200, "ReembolsoConfirmado (200)", kind="return")
+    d.seq_frame(
+        280,
+        opt_cp_y,
+        1288,
+        opt_cp_end - opt_cp_y,
+        "opt",
+        guard="Post-COMMIT y cliente.email presente (no bloqueante)",
+        guard_x=380.0,
+    )
+    d.seq_message(x_ps + 6, x_cp, m_cp_snd, "enviarComprobanteAnuladoPDF(orden)", kind="async", label_x=(x_ps + x_cp) / 2.0)
+    d.seq_message(x_ps - 6, x_r, m_200, "ReembolsoConfirmado (200, comprobanteEnviado)", kind="return")
 
     d.seq_message(x_pp, x_ps + 6, m_mp_er, "PasarelaError [ROLLBACK — libera lock sin cambios]", kind="return", label_x=(x_ps + x_pp) / 2.0)
     d.seq_message(x_ps - 6, x_r, m_503, "ErrorPasarela (502 / 503)", kind="return")

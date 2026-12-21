@@ -43,6 +43,8 @@ def _verificar_operaciones_dss() -> None:
         "procesarReembolso",
         "actualizarEstadoOrden",
         "eliminarOrden",
+        "importarCatalogoExcel",
+        "consultarFichaProducto",
     ):
         assert op in md_text, f"Falta la operación {op} en 05-diagramas-secuencia-sistema.md"
 
@@ -111,8 +113,12 @@ def generar_05a_dss_checkout() -> Path:
     m_ret = m_pay + 40.0              # 1640
     m_est_req = m_ret + 42.0          # 1682
     m_est_res = m_est_req + 40.0      # 1722
-    opt3_end = m_est_res + 24.0       # 1746
-    bot_y = opt3_end + 26.0           # 1772
+    opt4_y = m_est_res + 20.0         # 1742
+    m_pdf_req = opt4_y + 56.0         # 1798
+    m_pdf_res = m_pdf_req + 40.0      # 1838
+    opt4_end = m_pdf_res + 24.0       # 1862
+    opt3_end = opt4_end + 18.0        # 1880
+    bot_y = opt3_end + 26.0           # 1906
 
     # Líneas de vida
     d.seq_lifeline(x_c, top_y, bot_y, "Cliente", is_actor=True)
@@ -156,7 +162,7 @@ def generar_05a_dss_checkout() -> Path:
         ],
     )
     d.seq_message(x_s - 6, x_c, m_rl, "rechazoLimiteTasa", kind="return")
-    d.seq_message(x_s - 6, x_c, m_id1, "ordenExistente(ordenId, enlacePago)", kind="return")
+    d.seq_message(x_s - 6, x_c, m_id1, "ordenExistente(ordenId, enlacePago, comprobanteToken)", kind="return")
     d.seq_message(x_s - 6, x_c, m_id2, "rechazoConflictoEstado", kind="return")
 
     d.seq_frame(368, opt2_y, 737, opt2_end - opt2_y, "opt", guard="Modalidad envio_domicilio", guard_x=460.0)
@@ -193,7 +199,7 @@ def generar_05a_dss_checkout() -> Path:
         dividers=[(div_mp_err, "Falla temporal o rechazo de Mercado Pago")],
     )
     d.seq_message(x_mp, x_s + 6, m_mp_ok, "enlacePago", kind="return", label_x=(x_s + x_mp) / 2.0)
-    d.seq_message(x_s - 6, x_c, m_cli_ok, "ordenCreada(ordenId, enlacePago)", kind="return")
+    d.seq_message(x_s - 6, x_c, m_cli_ok, "ordenCreada(ordenId, enlacePago, comprobanteToken)", kind="return")
 
     d.seq_message(x_mp, x_s + 6, m_mp_err, "errorPasarela", kind="return", label_x=(x_s + x_mp) / 2.0)
     d.seq_message(x_s - 6, x_c, m_cli_err, "errorTemporalReintentable(claveIdempotencia)", kind="return")
@@ -204,10 +210,15 @@ def generar_05a_dss_checkout() -> Path:
     # Dibujo opt 3
     d.seq_frame(20, opt3_y, 1390, opt3_end - opt3_y, "opt", guard="Si se obtuvo enlacePago")
     d.seq_message(x_c, x_mp, m_pay, "completarPago(enlacePago)", kind="sync", label_x=(x_c + x_mp) / 2.0)
-    d.seq_message(x_mp, x_c, m_ret, "redireccionRetorno(ordenId)", kind="return", label_x=(x_c + x_mp) / 2.0)
+    d.seq_message(x_mp, x_c, m_ret, "redireccionRetorno(ordenId, comprobanteToken)", kind="return", label_x=(x_c + x_mp) / 2.0)
     d.seq_activation(x_s, m_est_req - 4, m_est_res + 4)
     d.seq_message(x_c, x_s - 6, m_est_req, "consultarEstadoPago(ordenId)", kind="sync")
     d.seq_message(x_s - 6, x_c, m_est_res, "estadoResumido(ordenId, estadoComercial, estadoLogistico)", kind="return")
+
+    d.seq_frame(40, opt4_y, 505, opt4_end - opt4_y, "opt", guard="estadoComercial en pagado, enviado, entregado o reembolsado")
+    d.seq_activation(x_s, m_pdf_req - 4, m_pdf_res + 4)
+    d.seq_message(x_c, x_s - 6, m_pdf_req, "generarComprobantePDF(ordenId, comprobanteToken)", kind="sync")
+    d.seq_message(x_s - 6, x_c, m_pdf_res, "documentoComprobanteA4PDF (ARS + Ley 27.743)", kind="return")
 
     out_path = OUT_DIR / "05a-dss-checkout.svg"
     d.save(str(out_path))
@@ -251,37 +262,41 @@ def generar_05b_dss_webhook_pago() -> Path:
     loop_end = alt_st_end + 16.0     # 962
 
     m_venta = loop_end + 40.0        # 1002
-    div_idemp = m_venta + 24.0       # 1026
-    note_id_y = div_idemp + 34.0     # 1060
-    m_idemp = note_id_y + 66.0       # 1126
+    m_pdf_ok = m_venta + 40.0        # 1042
+    div_idemp = m_pdf_ok + 24.0      # 1066
+    note_id_y = div_idemp + 34.0     # 1100
+    m_idemp = note_id_y + 66.0       # 1166
 
-    div_noap = m_idemp + 24.0        # 1150
-    m_ref_req = div_noap + 56.0      # 1206
-    alt_ref_y = m_ref_req + 22.0     # 1228
-    m_ref_ok1 = alt_ref_y + 56.0     # 1284
-    m_ref_ok2 = m_ref_ok1 + 42.0     # 1326
-    div_ref_er = m_ref_ok2 + 24.0    # 1350
-    m_ref_er1 = div_ref_er + 56.0    # 1406
-    m_ref_er2 = m_ref_er1 + 42.0     # 1448
-    alt_ref_end = m_ref_er2 + 24.0   # 1472
-    alt4_end = alt_ref_end + 18.0    # 1490
+    div_noap = m_idemp + 24.0        # 1190
+    m_ref_req = div_noap + 56.0      # 1246
+    alt_ref_y = m_ref_req + 22.0     # 1268
+    m_ref_ok1 = alt_ref_y + 56.0     # 1324
+    m_ref_ok2 = m_ref_ok1 + 42.0     # 1366
+    div_ref_er = m_ref_ok2 + 24.0    # 1390
+    m_ref_er1 = div_ref_er + 56.0    # 1446
+    m_ref_er2 = m_ref_er1 + 42.0     # 1488
+    alt_ref_end = m_ref_er2 + 24.0   # 1512
+    alt4_end = alt_ref_end + 18.0    # 1530
 
-    div_rej = alt4_end + 18.0        # 1508
-    note_rej_y = div_rej + 34.0      # 1542
-    m_rej = note_rej_y + 66.0        # 1608
+    div_rej = alt4_end + 18.0        # 1548
+    note_rej_y = div_rej + 34.0      # 1582
+    m_rej = note_rej_y + 66.0        # 1648
 
-    div_chg = m_rej + 24.0           # 1632
-    note_chg_y = div_chg + 34.0      # 1666
-    m_chg = note_chg_y + 66.0        # 1732
+    div_chg = m_rej + 24.0           # 1672
+    note_chg_y = div_chg + 34.0      # 1706
+    m_chg = note_chg_y + 66.0        # 1772
+    opt_chg_y = m_chg + 22.0         # 1794
+    m_chg_pdf = opt_chg_y + 56.0     # 1850
+    opt_chg_end = m_chg_pdf + 24.0   # 1874
 
-    div_pnd = m_chg + 24.0           # 1756
-    note_pnd_y = div_pnd + 34.0      # 1790
-    m_pnd = note_pnd_y + 66.0        # 1856
+    div_pnd = opt_chg_end + 18.0     # 1892
+    note_pnd_y = div_pnd + 34.0      # 1926
+    m_pnd = note_pnd_y + 66.0        # 1992
 
-    alt3_end = m_pnd + 24.0          # 1880
-    alt2_end = alt3_end + 18.0       # 1898
-    alt1_end = alt2_end + 18.0       # 1916
-    bot_y = alt1_end + 26.0          # 1942
+    alt3_end = m_pnd + 24.0          # 2016
+    alt2_end = alt3_end + 18.0       # 2034
+    alt1_end = alt2_end + 18.0       # 2052
+    bot_y = alt1_end + 26.0          # 2078
 
     d.seq_lifeline(x_mpw, top_y, bot_y, ["Mercado Pago", "(Webhook)"], stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE)
     d.seq_lifeline(x_s, top_y + 8, bot_y, ":Sistema ElectroStore", underlined=True, min_width=190)
@@ -368,6 +383,7 @@ def generar_05b_dss_webhook_pago() -> Path:
     d.seq_message(x_s + 6, x_smtp, m_st4, "enviarAlertaStockBajo(producto, stock)", kind="async", label_x=(x_s + x_smtp) / 2.0)
 
     d.seq_message(x_s + 6, x_smtp, m_venta, "enviarAlertaNuevaVenta(orden)", kind="async", label_x=(x_s + x_smtp) / 2.0)
+    d.seq_message(x_s + 6, x_smtp, m_pdf_ok, "enviarComprobanteClientePDF(orden, comprobanteA4PDF)", kind="async", label_x=(x_s + x_smtp) / 2.0)
 
     d.seq_note_right(x_s, note_id_y, "Procesamiento idempotente sin reenviar correos", gap=18.0, min_width=290)
     d.seq_message(x_s - 6, x_mpw, m_idemp, "confirmacionRecepcion", kind="return")
@@ -392,6 +408,23 @@ def generar_05b_dss_webhook_pago() -> Path:
 
     d.seq_note_right(x_s, note_chg_y, "Si pendiente o pagado: marca reembolsado, limpia envío y restituye stock", gap=18.0, min_width=400)
     d.seq_message(x_s - 6, x_mpw, m_chg, "confirmacionRecepcion", kind="return")
+    d.seq_frame(
+        408,
+        opt_chg_y,
+        882,
+        opt_chg_end - opt_chg_y,
+        "opt",
+        guard="Transición real concretada hacia reembolsado (post-COMMIT)",
+        guard_x=520.0,
+    )
+    d.seq_message(
+        x_s + 6,
+        x_smtp,
+        m_chg_pdf,
+        "enviarComprobanteAnuladoPDF(orden, comprobanteAnuladoPDF)",
+        kind="async",
+        label_x=(x_s + x_smtp) / 2.0,
+    )
 
     d.seq_note_right(x_s, note_pnd_y, "Conserva estado pendiente y reserva de stock", gap=18.0, min_width=290)
     d.seq_message(x_s - 6, x_mpw, m_pnd, "confirmacionRecepcion", kind="return")
@@ -487,12 +520,12 @@ def generar_05d_dss_monitoreo_stock() -> Path:
 def generar_05e_dss_reembolso() -> Path:
     d = LarmanDiagram(
         title="DSS-03.3 — Reembolso Administrativo (CU-06 / CO-05)",
-        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Idempotencia, devolución en Mercado Pago y restitución de stock",
+        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Idempotencia, devolución en Mercado Pago, restitución y PDF anulado",
         margin=42.0,
     )
     d.add_header(0, 0)
 
-    x_adm, x_s, x_mp = 120.0, 500.0, 920.0
+    x_adm, x_s, x_mp, x_smtp = 120.0, 490.0, 880.0, 1260.0
     top_y = 92.0
 
     m_req = 228.0
@@ -506,20 +539,24 @@ def generar_05e_dss_reembolso() -> Path:
     alt2_y = m_mp_req + 22.0      # 488
     m_mp_ok = alt2_y + 56.0       # 544
     note_ok_y = m_mp_ok + 18.0    # 562 (h~36 -> 598)
-    m_adm_ok = note_ok_y + 68.0   # 630
+    opt_sm_y = note_ok_y + 54.0   # 616
+    m_sm_pdf = opt_sm_y + 56.0    # 672
+    opt_sm_end = m_sm_pdf + 24.0  # 696
+    m_adm_ok = opt_sm_end + 40.0  # 736
 
-    div_mp_er = m_adm_ok + 24.0   # 654
-    m_mp_er = div_mp_er + 56.0    # 710
-    note_er_y = m_mp_er + 18.0    # 728 (h~36 -> 764)
-    m_adm_er = note_er_y + 68.0   # 796
+    div_mp_er = m_adm_ok + 24.0   # 760
+    m_mp_er = div_mp_er + 56.0    # 816
+    note_er_y = m_mp_er + 18.0    # 834 (h~36 -> 870)
+    m_adm_er = note_er_y + 68.0   # 902
 
-    alt2_end = m_adm_er + 24.0    # 820
-    alt1_end = alt2_end + 18.0    # 838
-    bot_y = alt1_end + 28.0       # 866
+    alt2_end = m_adm_er + 24.0    # 926
+    alt1_end = alt2_end + 18.0    # 944
+    bot_y = alt1_end + 28.0       # 972
 
     d.seq_lifeline(x_adm, top_y, bot_y, "Administrador", is_actor=True)
     d.seq_lifeline(x_s, top_y + 18, bot_y, ":Sistema ElectroStore", underlined=True, min_width=195)
     d.seq_lifeline(x_mp, top_y + 12, bot_y, "Mercado Pago", stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE)
+    d.seq_lifeline(x_smtp, top_y, bot_y, ["Servicio de Correo", "SMTP"], stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE)
 
     d.seq_activation(x_s, m_req - 4, alt1_end - 8)
     d.seq_message(x_adm, x_s - 6, m_req, "procesarReembolso(ordenId)", kind="sync")
@@ -527,7 +564,7 @@ def generar_05e_dss_reembolso() -> Path:
     d.seq_frame(
         25,
         alt1_y,
-        990,
+        1330,
         alt1_end - alt1_y,
         "alt",
         guard="Orden ya reembolsada anteriormente",
@@ -543,15 +580,32 @@ def generar_05e_dss_reembolso() -> Path:
     d.seq_frame(
         45,
         alt2_y,
-        950,
+        1290,
         alt2_end - alt2_y,
         "alt",
         guard="Reembolso aceptado por Mercado Pago",
         dividers=[(div_mp_er, "Rechazo o falla de comunicación con Mercado Pago")],
     )
     d.seq_message(x_mp, x_s + 6, m_mp_ok, "reembolsoConfirmado", kind="return")
-    d.seq_note_right(x_s, note_ok_y, "Restituye stock, marca reembolsado y limpia estado logístico", gap=18.0, min_width=340)
-    d.seq_message(x_s - 6, x_adm, m_adm_ok, "reembolsoProcesado", kind="return")
+    d.seq_note_right(x_s, note_ok_y, "Restituye stock, marca reembolsado, limpia estado logístico y hace COMMIT", gap=18.0, min_width=400)
+    d.seq_frame(
+        412,
+        opt_sm_y,
+        896,
+        opt_sm_end - opt_sm_y,
+        "opt",
+        guard="Post-COMMIT y cliente.email presente (no bloqueante)",
+        guard_x=512.0,
+    )
+    d.seq_message(
+        x_s + 6,
+        x_smtp,
+        m_sm_pdf,
+        "enviarComprobanteAnuladoPDF(orden, comprobanteAnuladoPDF)",
+        kind="async",
+        label_x=(x_s + x_smtp) / 2.0,
+    )
+    d.seq_message(x_s - 6, x_adm, m_adm_ok, "reembolsoProcesado(comprobanteEnviado)", kind="return")
 
     d.seq_message(x_mp, x_s + 6, m_mp_er, "errorReembolso", kind="return")
     d.seq_note_right(x_s, note_er_y, "Rollback íntegro sin alterar orden ni inventario", gap=18.0, min_width=290)
@@ -564,13 +618,13 @@ def generar_05e_dss_reembolso() -> Path:
 
 def generar_05f_dss_gestion_ordenes() -> Path:
     d = LarmanDiagram(
-        title="DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04 y CO-07)",
-        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Subflujos A–E: estados, comprobantes PDF y eliminación física segura",
+        title="DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04, CO-07 y CO-13)",
+        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Subflujos A–F: estados, comprobantes PDF, reenvío SMTP y eliminación segura",
         margin=42.0,
     )
     d.add_header(0, 0)
 
-    x_adm, x_s = 130.0, 560.0
+    x_adm, x_s, x_smtp = 130.0, 560.0, 990.0
     top_y = 92.0
 
     # ---- Subflujo A ----
@@ -621,19 +675,28 @@ def generar_05f_dss_gestion_ordenes() -> Path:
     mE_3 = divE_3 + 56.0          # 1562
     altE_end = mE_3 + 24.0        # 1586
     optE_end = altE_end + 18.0    # 1604
-    bot_y = optE_end + 28.0       # 1632
+
+    # ---- Subflujo F ----
+    optF_y = optE_end + 22.0      # 1626
+    mF_req = optF_y + 56.0        # 1682
+    mF_sm = mF_req + 42.0         # 1724
+    mF_ok = mF_sm + 40.0          # 1764
+    mF_ret = mF_ok + 42.0         # 1806
+    optF_end = mF_ret + 24.0      # 1830
+    bot_y = optF_end + 28.0       # 1858
 
     d.seq_lifeline(x_adm, top_y, bot_y, "Administrador", is_actor=True)
     d.seq_lifeline(x_s, top_y + 18, bot_y, ":Sistema ElectroStore", underlined=True, min_width=195)
+    d.seq_lifeline(x_smtp, top_y, bot_y, ["Servicio de Correo", "SMTP"], stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE)
 
     # Subflujo A
-    d.seq_frame(25, optA_y, 965, optA_end - optA_y, "opt", guard="Subflujo A — Actualizar estado comercial")
+    d.seq_frame(25, optA_y, 1060, optA_end - optA_y, "opt", guard="Subflujo A — Actualizar estado comercial")
     d.seq_activation(x_s, mA_req - 4, altA_end - 8)
     d.seq_message(x_adm, x_s - 6, mA_req, "actualizarEstadoOrden(ordenId, nuevoEstado)", kind="sync")
     d.seq_frame(
         45,
         altA_y,
-        925,
+        1020,
         altA_end - altA_y,
         "alt",
         guard="Transición válida (pendiente->pagado, pagado->enviado, enviado->entregado)",
@@ -648,13 +711,13 @@ def generar_05f_dss_gestion_ordenes() -> Path:
     d.seq_message(x_s - 6, x_adm, mA_3, "rechazoTransicion", kind="return")
 
     # Subflujo B
-    d.seq_frame(25, optB_y, 965, optB_end - optB_y, "opt", guard="Subflujo B — Actualizar estado logístico")
+    d.seq_frame(25, optB_y, 1060, optB_end - optB_y, "opt", guard="Subflujo B — Actualizar estado logístico")
     d.seq_activation(x_s, mB_req - 4, altB_end - 8)
     d.seq_message(x_adm, x_s - 6, mB_req, "actualizarEstadoEnvio(ordenId, nuevoEstadoEnvio)", kind="sync")
     d.seq_frame(
         45,
         altB_y,
-        925,
+        1020,
         altB_end - altB_y,
         "alt",
         guard="Orden en estado pagado o enviado y valor válido",
@@ -664,25 +727,25 @@ def generar_05f_dss_gestion_ordenes() -> Path:
     d.seq_message(x_s - 6, x_adm, mB_2, "rechazoGestionLogistica", kind="return")
 
     # Subflujo C
-    d.seq_frame(25, optC_y, 965, optC_end - optC_y, "opt", guard="Subflujo C — Emitir comprobante de compra (Factura PDF)")
+    d.seq_frame(25, optC_y, 1060, optC_end - optC_y, "opt", guard="Subflujo C — Descargar comprobante de compra PDF (CO-13 / RN-18)")
     d.seq_activation(x_s, mC_req - 4, mC_ret + 4)
-    d.seq_message(x_adm, x_s - 6, mC_req, "emitirFacturaPDF(ordenId)", kind="sync")
-    d.seq_message(x_s - 6, x_adm, mC_ret, "documentoFacturaPDF", kind="return")
+    d.seq_message(x_adm, x_s - 6, mC_req, "generarComprobantePDF(ordenId, canal=admin)", kind="sync")
+    d.seq_message(x_s - 6, x_adm, mC_ret, "documentoComprobanteA4PDF (ARS + Ley 27.743)", kind="return")
 
     # Subflujo D
-    d.seq_frame(25, optD_y, 965, optD_end - optD_y, "opt", guard="Subflujo D — Emitir etiqueta térmica de envío (100x150 mm)")
+    d.seq_frame(25, optD_y, 1060, optD_end - optD_y, "opt", guard="Subflujo D — Emitir etiqueta térmica de envío (100x150 mm)")
     d.seq_activation(x_s, mD_req - 4, mD_ret + 4)
     d.seq_message(x_adm, x_s - 6, mD_req, "emitirEtiquetaEnvioPDF(ordenId)", kind="sync")
     d.seq_message(x_s - 6, x_adm, mD_ret, "documentoEtiquetaTermica100x150PDF", kind="return")
 
     # Subflujo E
-    d.seq_frame(25, optE_y, 965, optE_end - optE_y, "opt", guard="Subflujo E — Eliminar orden físicamente (CO-07)")
+    d.seq_frame(25, optE_y, 1060, optE_end - optE_y, "opt", guard="Subflujo E — Eliminar orden físicamente (CO-07)")
     d.seq_activation(x_s, mE_req - 4, altE_end - 8)
     d.seq_message(x_adm, x_s - 6, mE_req, "eliminarOrden(ordenId)", kind="sync")
     d.seq_frame(
         45,
         altE_y,
-        925,
+        1020,
         altE_end - altE_y,
         "alt",
         guard="Orden en estado pendiente",
@@ -699,7 +762,205 @@ def generar_05f_dss_gestion_ordenes() -> Path:
 
     d.seq_message(x_s - 6, x_adm, mE_3, "rechazoEstadoNoEliminable", kind="return")
 
+    # Subflujo F
+    d.seq_frame(25, optF_y, 1060, optF_end - optF_y, "opt", guard="Subflujo F — Reenviar comprobante PDF por correo (CO-13 / RN-18)")
+    d.seq_activation(x_s, mF_req - 4, mF_ret + 4)
+    d.seq_message(x_adm, x_s - 6, mF_req, "reenviarComprobantePDF(ordenId)", kind="sync")
+    d.seq_message(x_s + 6, x_smtp, mF_sm, "enviarComprobantePDF(orden, comprobanteA4PDF)", kind="sync")
+    d.seq_message(x_smtp, x_s + 6, mF_ok, "confirmacionEnvio", kind="return")
+    d.seq_message(x_s - 6, x_adm, mF_ret, "comprobanteReenviado", kind="return")
+
     out_path = OUT_DIR / "05f-dss-gestion-ordenes.svg"
+    d.save(str(out_path))
+    return out_path
+
+
+def generar_05g_dss_importar_excel() -> Path:
+    d = LarmanDiagram(
+        title="DSS-05 — Importación Masiva Excel Multi-Imagen y Especificaciones (CU-04 Subflujo F / CO-15)",
+        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Savepoint por fila, upsert, IVA/cuotas/specs y hasta 6 URLs sin duplicados",
+        margin=42.0,
+    )
+    d.add_header(0, 0)
+
+    x_adm, x_s = 140.0, 580.0
+    top_y = 92.0
+
+    m_req = 220.0
+    alt1_y = m_req + 22.0             # 242
+    m_rej = alt1_y + 56.0             # 298
+    div_ok = m_rej + 24.0             # 322
+
+    loop_y = div_ok + 34.0            # 356
+    alt2_y = loop_y + 34.0            # 390
+    n_ok1 = alt2_y + 36.0             # 426 (2 lines ~ 52)
+    n_ok2 = n_ok1 + 66.0              # 492 (1 line ~ 36)
+    div_row_err = n_ok2 + 54.0        # 546
+    n_err = div_row_err + 36.0        # 582
+    alt2_end = n_err + 58.0           # 640
+    loop_end = alt2_end + 18.0        # 658
+
+    n_com = loop_end + 18.0           # 676
+    m_res = n_com + 66.0              # 742
+    alt1_end = m_res + 24.0           # 766
+    bot_y = alt1_end + 28.0           # 794
+
+    d.seq_lifeline(x_adm, top_y, bot_y, "Administrador", is_actor=True)
+    d.seq_lifeline(x_s, top_y + 18, bot_y, ":Sistema ElectroStore", underlined=True, min_width=195)
+
+    d.seq_activation(x_s, m_req - 4, alt1_end - 8)
+    d.seq_message(x_adm, x_s - 6, m_req, "importarCatalogoExcel(archivoXlsx)", kind="sync")
+
+    d.seq_frame(
+        25,
+        alt1_y,
+        1040,
+        alt1_end - alt1_y,
+        "alt",
+        guard="Credencial inválida, archivo no .xlsx, vacío o sin columnas nombre / precio",
+        dividers=[(div_ok, "Archivo válido")],
+    )
+    d.seq_message(x_s - 6, x_adm, m_rej, "rechazoValidacionArchivo", kind="return")
+
+    d.seq_frame(
+        45,
+        loop_y,
+        1000,
+        loop_end - loop_y,
+        "loop",
+        guard="Para cada fila de la planilla (savepoint independiente)",
+    )
+    d.seq_frame(
+        65,
+        alt2_y,
+        960,
+        alt2_end - alt2_y,
+        "alt",
+        guard="Datos válidos (precio/stock >= 0, IVA, cuotas, specs, URLs http/https)",
+        dividers=[(div_row_err, "Error de validación en la fila")],
+    )
+    d.seq_note_right(
+        x_s,
+        n_ok1,
+        [
+            "Resuelve/crea categoría; extrae hasta 6 URLs",
+            "(separadas por | o salto de línea + imagen_url_2..6) sin duplicados",
+        ],
+        gap=18.0,
+        min_width=405,
+    )
+    d.seq_note_right(
+        x_s,
+        n_ok2,
+        "Crea producto nuevo o actualiza producto activo homónimo (upsert)",
+        gap=18.0,
+        min_width=405,
+    )
+    d.seq_note_right(
+        x_s,
+        n_err,
+        "Revierte únicamente esa fila y registra {fila, nombre, error}",
+        gap=18.0,
+        min_width=385,
+    )
+
+    d.seq_note_right(x_s, n_com, "Confirma filas válidas (COMMIT global)", gap=18.0, min_width=270)
+    d.seq_message(
+        x_s - 6,
+        x_adm,
+        m_res,
+        ["resumenImportacion(totalFilas, creados,", "actualizados, errores, detalleErrores)"],
+        kind="return",
+    )
+
+    out_path = OUT_DIR / "05g-dss-importar-excel.svg"
+    d.save(str(out_path))
+    return out_path
+
+
+def generar_05h_dss_ficha_producto() -> Path:
+    d = LarmanDiagram(
+        title="DSS-06 — Carga de Ficha de Producto (PDP), Open Graph y Compartir (CU-08)",
+        subtitle="Diagrama de Secuencia del Sistema (Caja Negra) — Galería ordenada 0..6, Ley 27.743, Open Graph SSR, envío y relacionados",
+        margin=42.0,
+    )
+    d.add_header(0, 0)
+
+    x_cli, x_s, x_and = 120.0, 520.0, 940.0
+    top_y = 92.0
+
+    m_req = 220.0
+    alt_y = m_req + 22.0              # 242
+    m_404 = alt_y + 56.0              # 298
+    div_ok = m_404 + 24.0             # 322
+
+    n_og = div_ok + 36.0              # 358 (2 lines ~ 52)
+    m_det = n_og + 76.0               # 434
+
+    opt1_y = m_det + 22.0             # 456
+    m_e1 = opt1_y + 56.0              # 512
+    m_e2 = m_e1 + 40.0                # 552
+    m_e3 = m_e2 + 40.0                # 592
+    m_e4 = m_e3 + 40.0                # 632
+    opt1_end = m_e4 + 24.0            # 656
+
+    opt2_y = opt1_end + 20.0          # 676
+    m_r1 = opt2_y + 56.0              # 732
+    m_r2 = m_r1 + 42.0                # 774
+    opt2_end = m_r2 + 24.0            # 798
+
+    alt_end = opt2_end + 18.0         # 816
+    bot_y = alt_end + 28.0            # 844
+
+    d.seq_lifeline(x_cli, top_y, bot_y, "Cliente", is_actor=True)
+    d.seq_lifeline(x_s, top_y + 18, bot_y, ":Sistema ElectroStore", underlined=True, min_width=195)
+    d.seq_lifeline(x_and, top_y + 12, bot_y, "Andreani", stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE)
+
+    d.seq_activation(x_s, m_req - 4, m_det + 6)
+    d.seq_message(x_cli, x_s - 6, m_req, "consultarFichaProducto(productoId)", kind="sync")
+
+    d.seq_frame(
+        25,
+        alt_y,
+        1015,
+        alt_end - alt_y,
+        "alt",
+        guard="Producto inexistente o dado de baja lógica (activo = false)",
+        dividers=[(div_ok, "Producto activo")],
+    )
+    d.seq_message(x_s - 6, x_cli, m_404, "productoNoEncontrado", kind="return")
+
+    d.seq_note_right(
+        x_s,
+        n_og,
+        [
+            "Emite metadatos Open Graph SSR (foto índice 0, nombre,",
+            "precio ARS) y deriva precioSinImpuestos (Ley 27.743)",
+        ],
+        gap=18.0,
+        min_width=365,
+    )
+    d.seq_message(
+        x_s - 6,
+        x_cli,
+        m_det,
+        ["detalleProducto(datos, galeriaOrdenada0a6,", "especificacionesTecnicas, cuotas, iva)"],
+        kind="return",
+    )
+
+    d.seq_frame(45, opt1_y, 975, opt1_end - opt1_y, "opt", guard="Estimar costo de envío desde la ficha")
+    d.seq_activation(x_s, m_e1 - 4, m_e4 + 4)
+    d.seq_message(x_cli, x_s - 6, m_e1, "cotizarEnvio(codigoPostal, peso, valor)", kind="sync")
+    d.seq_message(x_s + 6, x_and, m_e2, "solicitarTarifa(codigoPostal, peso, valor)", kind="sync")
+    d.seq_message(x_and, x_s + 6, m_e3, "tarifaEstimada(costoEnvio, plazoEstimadoDias)", kind="return")
+    d.seq_message(x_s - 6, x_cli, m_e4, "cotizacionEnvio", kind="return")
+
+    d.seq_frame(45, opt2_y, 575, opt2_end - opt2_y, "opt", guard="Cargar productos relacionados")
+    d.seq_activation(x_s, m_r1 - 4, m_r2 + 4)
+    d.seq_message(x_cli, x_s - 6, m_r1, "consultarCatalogo(categoriaId, excluyendoActual)", kind="sync")
+    d.seq_message(x_s - 6, x_cli, m_r2, "productosRelacionados (hasta 4 activos con stock > 0)", kind="return")
+
+    out_path = OUT_DIR / "05h-dss-ficha-producto.svg"
     d.save(str(out_path))
     return out_path
 
@@ -715,6 +976,8 @@ def main() -> None:
         generar_05d_dss_monitoreo_stock,
         generar_05e_dss_reembolso,
         generar_05f_dss_gestion_ordenes,
+        generar_05g_dss_importar_excel,
+        generar_05h_dss_ficha_producto,
     ]
     for fn in generadores:
         out_path = fn()

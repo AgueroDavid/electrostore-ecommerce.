@@ -56,6 +56,8 @@ SEMANTIC_MAP: dict[str, list[tuple[str, str]]] = {
         ("05d-dss-monitoreo-stock.svg", "DSS-03.2 — Barrido Diario de Stock Bajo (08:00)"),
         ("05e-dss-reembolso.svg", "DSS-03.3 — Reembolso Administrativo"),
         ("05f-dss-gestion-ordenes.svg", "DSS-04 — Gestión Administrativa de Órdenes"),
+        ("05g-dss-importar-excel.svg", "DSS-05 — Importación Masiva Excel Multi-Imagen y Especificaciones"),
+        ("05h-dss-ficha-producto.svg", "DSS-06 — Carga de Ficha de Producto (PDP), Open Graph y Compartir"),
     ],
     "06-arquitectura-y-despliegue.md": [
         ("06a-vista-logica.svg", "Vista Lógica — Capas y Componentes de ElectroStore"),
@@ -92,7 +94,7 @@ def transform_readme(content: str) -> str:
     )
     regen_note = (
         "> **Generación automática (UML 2.0 / Craig Larman y BCE en Python puro):** "
-        "Esta versión paralela con los 23 diagramas vectoriales SVG (texto `<text>` puro, sin `<foreignObject>` ni Puppeteer) "
+        "Esta versión paralela con los 25 diagramas vectoriales SVG (texto `<text>` puro, sin `<foreignObject>` ni Puppeteer) "
         "se regenera a partir de `docs/specs/` ejecutando `python3 scripts/generar_specs_svg_all.py`. "
         "No edites estos archivos manualmente; aplica los cambios en `docs/specs/` y vuelve a ejecutar el generador.\n\n"
     )
@@ -134,7 +136,7 @@ def sync_markdowns() -> None:
 def main() -> None:
     print("=== Tanda 1 (Análisis: 01, 02, 04a, 04b) ===")
     tanda1.main()
-    print("\n=== Tanda 2 (DSS Caja Negra: 05a–05f) ===")
+    print("\n=== Tanda 2 (DSS Caja Negra: 05a–05h) ===")
     tanda2.main()
     print("\n=== Tanda 3 (SAD 06a–06c y DSD Caja Blanca 07a–07d) ===")
     tanda3.main()
@@ -142,7 +144,9 @@ def main() -> None:
     tanda4.main()
     print("\n=== Sincronizando Markdowns en docs/specs-svg/ ===")
     sync_markdowns()
-    print("Listo: 23 SVGs UML 2.0 y 9 Markdowns generados en docs/specs-svg/.")
+    total_svgs = len(list(DIAGRAMS_DIR.glob("*.svg")))
+    total_mds = len(list(DST_DIR.glob("*.md")))
+    print(f"Listo: {total_svgs} SVGs UML 2.0 y {total_mds} Markdowns generados en docs/specs-svg/.")
 
 
 if __name__ == "__main__":

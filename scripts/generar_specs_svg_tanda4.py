@@ -57,6 +57,7 @@ def _verificar_elementos_bce() -> None:
         "Categoria",
         "Producto",
         "ImagenProducto",
+        "BannerPromocional",
         "Cliente",
         "Orden",
         "ItemOrden",
@@ -214,15 +215,16 @@ def generar_08a_clases_analisis_bce() -> Path:
     # ------------------------------------------------------------------
     x_ent = 1170.0
     ent_spec = [
-        ("E_DIR", 172.0, "DireccionEntrega"),
-        ("E_CLI", 272.0, "Cliente"),
-        ("E_CAT", 372.0, "Categoria"),
-        ("E_IMG", 472.0, "ImagenProducto"),
-        ("E_PROD", 572.0, "Producto"),
-        ("E_ORD", 672.0, "Orden"),
-        ("E_ITEM", 772.0, "ItemOrden"),
-        ("E_PAG", 872.0, "Pago"),
-        ("E_ENV", 972.0, "Envio"),
+        ("E_DIR", 162.0, "DireccionEntrega"),
+        ("E_CLI", 254.0, "Cliente"),
+        ("E_BAN", 346.0, "BannerPromocional"),
+        ("E_CAT", 438.0, "Categoria"),
+        ("E_IMG", 530.0, "ImagenProducto"),
+        ("E_PROD", 622.0, "Producto"),
+        ("E_ORD", 714.0, "Orden"),
+        ("E_ITEM", 806.0, "ItemOrden"),
+        ("E_PAG", 898.0, "Pago"),
+        ("E_ENV", 990.0, "Envio"),
     ]
     ent_in: dict[str, tuple[float, float]] = {}
     for key, cy, name in ent_spec:
@@ -255,6 +257,8 @@ def generar_08a_clases_analisis_bce() -> Path:
         ("B_MP", "C_WH"),
         ("B_TEMP", "C_STK"),
         ("B_TEMP", "C_EXP"),
+        ("B_SMTP", "C_ORD"),
+        ("B_SMTP", "C_REM"),
         ("B_SMTP", "C_WH"),
         ("B_SMTP", "C_STK"),
     ]
@@ -266,6 +270,7 @@ def generar_08a_clases_analisis_bce() -> Path:
         ("C_CHK", "E_ITEM"),
         ("C_CHK", "E_PAG"),
         ("C_CHK", "E_ENV"),
+        ("C_CAT", "E_BAN"),
         ("C_CAT", "E_CAT"),
         ("C_CAT", "E_IMG"),
         ("C_CAT", "E_PROD"),
@@ -535,7 +540,7 @@ def generar_08b_rca_checkout() -> Path:
             (div_nw, "Orden nueva o reanudación válida en pendiente"),
         ],
     )
-    d.seq_message(x_cc - 6, x_iu + 6, m_ex1, "retornarEnlaceCobro(orden)", kind="return", auto_wrap=True)
+    d.seq_message(x_cc - 6, x_iu + 6, m_ex1, "retornarEnlaceCobro(orden, comprobanteToken)", kind="return", auto_wrap=True)
     d.seq_message(x_iu - 6, x_cli, m_ex2, "redirigirAPasarela(enlace)", kind="return", auto_wrap=True)
 
     d.seq_message(x_cc - 6, x_iu + 6, m_ce1, "rechazoPorConflictoDeEstado", kind="return", auto_wrap=True)
@@ -587,7 +592,7 @@ def generar_08b_rca_checkout() -> Path:
     d.seq_message(x_mp, x_cc + 6, m_mp_ok, "enlaceCobro", kind="return", label_x=(x_cc + x_mp) / 2.0)
     d.seq_message(x_cc + 6, x_ord, m_rg1, "registrarEnlaceCobro(enlaceCobro)", kind="sync", label_x=(x_cc + x_ord) / 2.0)
     d.seq_message(x_ord, x_cc + 6, m_rg2, "confirmado", kind="return", label_x=(x_cc + x_ord) / 2.0)
-    d.seq_message(x_cc - 6, x_iu + 6, m_ok1, "compraIniciada(ordenId, enlaceCobro)", kind="return", auto_wrap=True)
+    d.seq_message(x_cc - 6, x_iu + 6, m_ok1, "compraIniciada(ordenId, enlaceCobro, comprobanteToken)", kind="return", auto_wrap=True)
     d.seq_message(x_iu - 6, x_cli, m_ok2, "redirigirAPasarela(enlaceCobro)", kind="return", auto_wrap=True)
 
     d.seq_message(x_mp, x_cc + 6, m_mp_er, "errorTemporalPasarela", kind="return", label_x=(x_cc + x_mp) / 2.0)
@@ -672,8 +677,9 @@ def generar_08c_rca_webhook_alertas() -> Path:
     loop_end = alt_st_end + NEST_PAD
 
     m_vta = loop_end + 44.0
+    m_pdf_ok = m_vta + STEP
 
-    div_id = m_vta + BOT_PAD
+    div_id = m_pdf_ok + BOT_PAD
     m_id1 = div_id + TOP_PAD
     m_id2 = m_id1 + STEP
 
@@ -711,7 +717,8 @@ def generar_08c_rca_webhook_alertas() -> Path:
     m_cg1r = m_cg1 + STEP             # Orden -->> Control: ok
     m_cg2 = m_cg1r + STEP             # Control -> Producto: restituirStockReservado(items)
     m_cg2r = m_cg2 + STEP             # Producto -->> Control: stockRestituido
-    opt_cg_end = m_cg2r + BOT_PAD
+    m_cg_pdf = m_cg2r + STEP          # Control ->> InterfazSMTP: enviarComprobanteAnuladoPDF(orden)
+    opt_cg_end = m_cg_pdf + BOT_PAD
     m_cg3 = opt_cg_end + STEP
     m_cg4 = m_cg3 + STEP
 
@@ -826,6 +833,7 @@ def generar_08c_rca_webhook_alertas() -> Path:
     d.seq_message(x_cstk + 6, x_smtp, m_st4, "enviarAlertaStockBajo(prod, st)", kind="async", auto_wrap=True)
 
     d.seq_message(x_cwh + 6, x_smtp, m_vta, "enviarAlertaNuevaVenta(orden)", kind="async", label_x=(x_cwh + x_smtp) / 2.0)
+    d.seq_message(x_cwh + 6, x_smtp, m_pdf_ok, "enviarComprobanteClientePDF(orden)", kind="async", label_x=(x_cwh + x_smtp) / 2.0)
 
     # Idempotente
     d.seq_message(x_cwh - 6, x_bmp + 6, m_id1, "confirmacionIdempotente", kind="return", auto_wrap=True)
@@ -861,12 +869,13 @@ def generar_08c_rca_webhook_alertas() -> Path:
     d.seq_message(x_cwh - 6, x_bmp + 6, m_rj3, "confirmacionRecepcion", kind="return", auto_wrap=True)
     d.seq_message(x_bmp - 6, x_mpa, m_rj4, "acuseRecibo", kind="return", auto_wrap=True)
 
-    # Reembolsado / contracargo (con retornos punteados consistentes de Orden y Producto)
-    d.seq_frame(540, opt_cg_y, 625, opt_cg_end - opt_cg_y, "opt", guard="Orden en estado pendiente o pagado")
+    # Reembolsado / contracargo (con retornos punteados consistentes de Orden y Producto + PDF anulado)
+    d.seq_frame(540, opt_cg_y, 1110, opt_cg_end - opt_cg_y, "opt", guard="Orden en estado pendiente o pagado")
     d.seq_message(x_cwh + 6, x_ord, m_cg1, "marcarReembolsadaYLimpiarEnvio()", kind="sync", auto_wrap=True)
     d.seq_message(x_ord, x_cwh + 6, m_cg1r, "ok", kind="return")
     d.seq_message(x_cwh + 6, x_prod, m_cg2, "restituirStockReservado(items)", kind="sync", label_x=(x_cwh + x_prod) / 2.0)
     d.seq_message(x_prod, x_cwh + 6, m_cg2r, "stockRestituido", kind="return", label_x=(x_cwh + x_prod) / 2.0)
+    d.seq_message(x_cwh + 6, x_smtp, m_cg_pdf, "enviarComprobanteAnuladoPDF(orden)", kind="async", label_x=(x_cwh + x_smtp) / 2.0)
     d.seq_message(x_cwh - 6, x_bmp + 6, m_cg3, "confirmacionRecepcion", kind="return", auto_wrap=True)
     d.seq_message(x_bmp - 6, x_mpa, m_cg4, "acuseRecibo", kind="return", auto_wrap=True)
 
@@ -961,22 +970,23 @@ def generar_08d_rca_expiracion_ttl() -> Path:
 def generar_08e_rca_reembolso() -> Path:
     d = LarmanDiagram(
         title="RCA-03b — Realización de Análisis BCE: Reembolso Administrativo (CU-06 / CO-05)",
-        subtitle="Retorno previo de elegibilidad antes del alt y puente bidireccional InterfazMercadoPago — Mercado Pago",
+        subtitle="Retorno previo de elegibilidad, puente bidireccional con Mercado Pago y envío de comprobante anulado vía InterfazSMTP",
         margin=42.0,
     )
     d.seq_msg_font_size = 12.5
     d.seq_guard_font_size = 12.0
     d.add_header(0, 0)
 
-    # 7 participantes (6 internos/actor admin + actor externo Mercado Pago en el extremo derecho)
-    x_adm, x_badm, x_crem, x_ord, x_prod, x_bmp, x_mp = (
+    # 8 participantes (incluye InterfazSMTP en el extremo derecho para comprobante anulado post-commit)
+    x_adm, x_badm, x_crem, x_ord, x_prod, x_bmp, x_mp, x_smtp = (
         85.0,
-        310.0,
-        555.0,
-        815.0,
-        1045.0,
-        1290.0,
-        1535.0,
+        305.0,
+        545.0,
+        795.0,
+        1020.0,
+        1255.0,
+        1490.0,
+        1715.0,
     )
     top_y = 92.0
     TOP_PAD = 64.0
@@ -1000,8 +1010,11 @@ def generar_08e_rca_reembolso() -> Path:
     m_ok3 = m_ok2 + STEP      # Producto -> Control: stockRestituido
     m_ok4 = m_ok3 + STEP      # Control -> Orden: marcarReembolsadaYLimpiarEnvio
     m_ok5 = m_ok4 + STEP      # Orden -> Control: ordenReembolsada
-    m_ok6 = m_ok5 + STEP      # Control -> IU_PanelAdmin: reembolsoConfirmado
-    m_ok7 = m_ok6 + STEP      # IU_PanelAdmin -> Admin: mostrarConfirmacionReembolso
+    opt_sm_y = m_ok5 + 22.0
+    m_ok_sm = opt_sm_y + TOP_PAD  # Control ->> InterfazSMTP: enviarComprobanteAnuladoPDF(orden)
+    opt_sm_end = m_ok_sm + BOT_PAD
+    m_ok6 = opt_sm_end + STEP     # Control -> IU_PanelAdmin: reembolsoConfirmado(comprobanteEnviado)
+    m_ok7 = m_ok6 + STEP          # IU_PanelAdmin -> Admin: mostrarConfirmacionReembolso
 
     div_er = m_ok7 + BOT_PAD
     m_er0 = div_er + TOP_PAD  # MP -> InterfazMP: errorPasarela
@@ -1025,6 +1038,7 @@ def generar_08e_rca_reembolso() -> Path:
     d.seq_bce_lifeline(x_prod, top_y, bot_y, "entity", ":Producto")
     d.seq_bce_lifeline(x_bmp, top_y, bot_y, "boundary", [":Interfaz", "MercadoPago"])
     d.seq_lifeline(x_mp, top_y, bot_y, "Mercado Pago", stereotype="«actor»", underlined=False, header_fill=COLOR_SURFACE, min_width=145)
+    d.seq_bce_lifeline(x_smtp, top_y, bot_y, "boundary", ":InterfazSMTP")
 
     # Barras de activación en fronteras (IU_PanelAdmin, InterfazMercadoPago) y control
     d.seq_activation(x_badm, m_1 - 4, m_no2 + 10.0)
@@ -1039,7 +1053,7 @@ def generar_08e_rca_reembolso() -> Path:
     d.seq_frame(
         20,
         alt1_y,
-        1585,
+        1760,
         alt1_end - alt1_y,
         "alt",
         guard="estado == pagado y referenciaPago != null",
@@ -1051,7 +1065,7 @@ def generar_08e_rca_reembolso() -> Path:
     d.seq_frame(
         38,
         alt2_y,
-        1549,
+        1724,
         alt2_end - alt2_y,
         "alt",
         guard="Devolución confirmada por pasarela",
@@ -1063,7 +1077,16 @@ def generar_08e_rca_reembolso() -> Path:
     d.seq_message(x_prod, x_crem + 6, m_ok3, "stockRestituido", kind="return", label_x=(x_crem + x_prod) / 2.0)
     d.seq_message(x_crem + 6, x_ord, m_ok4, "marcarReembolsadaYLimpiarEnvio()", kind="sync", auto_wrap=True)
     d.seq_message(x_ord, x_crem + 6, m_ok5, "ordenReembolsada", kind="return")
-    d.seq_message(x_crem - 6, x_badm + 6, m_ok6, "reembolsoConfirmado", kind="return")
+    d.seq_frame(
+        455,
+        opt_sm_y,
+        1292,
+        opt_sm_end - opt_sm_y,
+        "opt",
+        guard="Post-confirmación y cliente con correo registrado",
+    )
+    d.seq_message(x_crem + 6, x_smtp, m_ok_sm, "enviarComprobanteAnuladoPDF(orden)", kind="async", label_x=(x_crem + x_smtp) / 2.0)
+    d.seq_message(x_crem - 6, x_badm + 6, m_ok6, "reembolsoConfirmado(comprobanteEnviado)", kind="return", auto_wrap=True)
     d.seq_message(x_badm - 6, x_adm, m_ok7, "mostrarConfirmacionReembolso", kind="return", auto_wrap=True)
 
     d.seq_message(x_mp, x_bmp + 6, m_er0, "errorPasarela", kind="return")
