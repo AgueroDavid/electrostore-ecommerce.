@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1624 909" width="1624" height="909" role="img" aria-label="ElectroStore — Modelo de Dominio Conceptual (UML 2.0 / Craig Larman)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-151 -39 1733 1097" width="1733" height="1097" role="img" aria-label="ElectroStore — Modelo de Dominio Conceptual (UML 2.0 / Craig Larman)">
   <defs>
     <style>
       .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
@@ -18,7 +18,7 @@
       <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
     </marker>
   </defs>
-  <rect x="-42" y="-39" width="1624" height="909" fill="#FFFFFF"/>
+  <rect x="-151" y="-39" width="1733" height="1097" fill="#FFFFFF"/>
   <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
   <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
 <polyline points="195.0,159.5 335.0,159.5" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -26,17 +26,18 @@
 <polyline points="561.0,160.0 685.0,160.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="850.0,160.0 995.0,160.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="1200.0,159.5 1345.0,159.5" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-<polygon points="1097.5,234.0 1091.5,242.0 1097.5,250.0 1103.5,242.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
-<polyline points="1097.5,250.0 1097.5,396.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1097.5,348.0 1091.5,356.0 1097.5,364.0 1103.5,356.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
+<polyline points="1097.5,364.0 1097.5,445.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="97.5,225.0 97.5,385.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="205.0,441.5 213.0,447.5 221.0,441.5 213.0,435.5" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
 <polyline points="221.0,441.5 385.0,441.5" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="605.0,441.5 910.0,441.5 910.0,201.4 995.0,201.4" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="605.0,441.5 910.0,441.5 910.0,290.4 995.0,290.4" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="102.5,495.0 102.5,665.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="205.0,473.0 213.0,479.0 221.0,473.0 213.0,467.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
 <polyline points="221.0,473.0 295.0,473.0 295.0,724.0 385.0,724.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="605.0,724.0 613.0,730.0 621.0,724.0 613.0,718.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
 <polyline points="621.0,724.0 790.0,724.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="0.0,440.0 -76.0,440.0 -76.0,942.0 0.0,942.0" fill="none" stroke="#1E293B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
   <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
   <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
@@ -71,13 +72,13 @@
 <rect x="1239.9" y="166.5" width="65.2" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
 <polygon points="1251.5,170.9 1242.3,175.5 1251.5,180.1" fill="#0F172A"/>
 <text x="1255.9" y="179.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" fill="#1D4ED8">agrupa</text>
-<rect x="1106.7" y="248.5" width="13.6" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="1113.5" y="260.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">1</text>
-<rect x="1103.4" y="372.5" width="32.1" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="1119.5" y="384.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">0..*</text>
-<rect x="1112.5" y="306.0" width="58.0" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
-<text x="1135.5" y="319.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" text-anchor="middle" fill="#1D4ED8">posee</text>
-<polygon points="1156.9,310.4 1166.1,310.4 1161.5,319.6" fill="#0F172A"/>
+<rect x="1106.7" y="362.5" width="13.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="1113.5" y="374.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">1</text>
+<rect x="1105.4" y="421.5" width="32.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="1121.5" y="433.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">0..6</text>
+<rect x="1112.5" y="387.5" width="58.0" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
+<text x="1135.5" y="400.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" text-anchor="middle" fill="#1D4ED8">posee</text>
+<polygon points="1156.9,391.9 1166.1,391.9 1161.5,401.1" fill="#0F172A"/>
 <rect x="105.4" y="231.5" width="28.2" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="119.5" y="243.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">0..1</text>
 <rect x="103.4" y="361.5" width="32.1" height="15.5" rx="3" fill="#FFFFFF"/>
@@ -94,8 +95,8 @@
 <polygon points="319.3,452.9 328.5,457.5 319.3,462.1" fill="#0F172A"/>
 <rect x="612.9" y="420.0" width="32.1" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="629.0" y="431.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">0..*</text>
-<rect x="972.2" y="179.9" width="13.6" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="979.0" y="191.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">1</text>
+<rect x="972.2" y="268.9" width="13.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="979.0" y="280.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">1</text>
 <rect x="712.4" y="418.5" width="90.3" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
 <text x="751.5" y="431.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" text-anchor="middle" fill="#1D4ED8">referencia</text>
 <polygon points="789.0,422.9 798.2,427.5 789.0,432.1" fill="#0F172A"/>
@@ -120,6 +121,13 @@
 <rect x="652.4" y="731.0" width="90.3" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
 <text x="691.5" y="744.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" text-anchor="middle" fill="#1D4ED8">entrega en</text>
 <polygon points="729.0,735.4 738.2,740.0 729.0,744.6" fill="#0F172A"/>
+<rect x="-24.8" y="418.5" width="13.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="-18.0" y="430.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">1</text>
+<rect x="-38.1" y="920.5" width="28.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="-24.0" y="932.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" font-style="normal" text-anchor="middle" fill="#0F172A">0..1</text>
+<rect x="-108.3" y="678.0" width="56.6" height="18.0" rx="3" fill="#FFFFFF" fill-opacity="0.95"/>
+<text x="-86.0" y="691.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" font-style="italic" text-anchor="middle" fill="#1D4ED8">emite</text>
+<polygon points="-65.3,682.4 -56.1,682.4 -60.7,691.6" fill="#0F172A"/>
 <g class="conceptual-class">
   <rect x="0.0" y="96.0" width="195.0" height="129.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
   <rect x="0.0" y="96.0" width="195.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
@@ -143,14 +151,20 @@
   <text x="699.0" y="179.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">cantidad</text>
 </g>
 <g class="conceptual-class">
-  <rect x="995.0" y="86.0" width="205.0" height="148.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
+  <rect x="995.0" y="86.0" width="205.0" height="262.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
   <rect x="995.0" y="86.0" width="205.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="1097.5" y="108.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">Producto</text>
   <text x="1009.0" y="141.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">nombre</text>
   <text x="1009.0" y="160.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">descripcion</text>
-  <text x="1009.0" y="179.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">precio</text>
-  <text x="1009.0" y="198.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">stock</text>
-  <text x="1009.0" y="217.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">activo</text>
+  <text x="1009.0" y="179.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">marca</text>
+  <text x="1009.0" y="198.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">precio</text>
+  <text x="1009.0" y="217.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">alicuotaIva</text>
+  <text x="1009.0" y="236.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">precioSinImpuestos</text>
+  <text x="1009.0" y="255.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">stock</text>
+  <text x="1009.0" y="274.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">envioGratis</text>
+  <text x="1009.0" y="293.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">cuotasSinInteres</text>
+  <text x="1009.0" y="312.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">especificacionesTecnicas</text>
+  <text x="1009.0" y="331.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">activo</text>
 </g>
 <g class="conceptual-class">
   <rect x="1345.0" y="114.0" width="195.0" height="91.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
@@ -175,11 +189,22 @@
   <text x="399.0" y="470.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">precioUnitarioHistorico</text>
 </g>
 <g class="conceptual-class">
-  <rect x="995.0" y="396.0" width="205.0" height="91.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
-  <rect x="995.0" y="396.0" width="205.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
-  <text x="1097.5" y="418.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">ImagenProducto</text>
-  <text x="1009.0" y="451.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">url</text>
-  <text x="1009.0" y="470.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">ordenVisualizacion</text>
+  <rect x="995.0" y="445.0" width="205.0" height="91.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
+  <rect x="995.0" y="445.0" width="205.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="1097.5" y="467.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">ImagenProducto</text>
+  <text x="1009.0" y="500.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">url</text>
+  <text x="1009.0" y="519.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">ordenVisualizacion</text>
+</g>
+<g class="conceptual-class">
+  <rect x="1345.0" y="340.0" width="195.0" height="167.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
+  <rect x="1345.0" y="340.0" width="195.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="1442.5" y="362.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">BannerPromocional</text>
+  <text x="1359.0" y="395.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">titulo</text>
+  <text x="1359.0" y="414.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">imagenUrl</text>
+  <text x="1359.0" y="433.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">enlaceDestino</text>
+  <text x="1359.0" y="452.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">ordenVisualizacion</text>
+  <text x="1359.0" y="471.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">activo</text>
+  <text x="1359.0" y="490.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">fechaCreacion</text>
 </g>
 <g class="conceptual-class">
   <rect x="0.0" y="665.0" width="205.0" height="129.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
@@ -215,22 +240,37 @@
   <text x="804.0" y="782.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">codigoPostal</text>
   <text x="804.0" y="801.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">indicaciones</text>
 </g>
-<g class="uml-note">
-  <polygon points="1120.0,595.0 1486.0,595.0 1500.0,609.0 1500.0,713.0 1120.0,713.0" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <polyline points="1486.0,595.0 1486.0,609.0 1500.0,609.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <text x="1132.0" y="615.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Reglas conceptuales clave:</text>
-  <text x="1132.0" y="632.3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• Pago representa la solicitud única de cobro</text>
-  <text x="1132.0" y="648.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  de la orden (multiplicidad 1..1 aun si expira).</text>
-  <text x="1132.0" y="664.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• DireccionEntrega solo existe cuando</text>
-  <text x="1132.0" y="681.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  Envio.modalidad = envio_domicilio (0..1).</text>
-  <text x="1132.0" y="697.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• Sin métodos ni claves foráneas (Craig Larman).</text>
+<g class="conceptual-class">
+  <rect x="0.0" y="868.0" width="225.0" height="148.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.6"/>
+  <rect x="0.0" y="868.0" width="225.0" height="34.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="112.5" y="890.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">ComprobanteInterno</text>
+  <text x="14.0" y="923.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">numeroComprobante</text>
+  <text x="14.0" y="942.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">leyendaNoFiscal</text>
+  <text x="14.0" y="961.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">subtotalSinImpuestos</text>
+  <text x="14.0" y="980.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">ivaContenidoEstimado</text>
+  <text x="14.0" y="999.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.0" fill="#334155">selloAnulacion</text>
 </g>
 <g class="uml-note">
-  <polygon points="1120.0,742.0 1486.0,742.0 1500.0,756.0 1500.0,827.3 1120.0,827.3" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <polyline points="1486.0,742.0 1486.0,756.0 1500.0,756.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <text x="1132.0" y="762.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Notación UML 2.0 (Modelo de Dominio):</text>
-  <text x="1132.0" y="779.3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">◆── Composición (ciclo de vida dependiente)</text>
-  <text x="1132.0" y="795.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">─── Asociación conceptual (sin flecha)</text>
-  <text x="1132.0" y="811.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">▶ ◀ ▼ Dirección de lectura del verbo</text>
+  <polygon points="1120.0,610.0 1511.0,610.0 1525.0,624.0 1525.0,809.6 1120.0,809.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="1511.0,610.0 1511.0,624.0 1525.0,624.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="1132.0" y="630.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Reglas conceptuales clave:</text>
+  <text x="1132.0" y="647.3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• Pago representa la solicitud única de cobro</text>
+  <text x="1132.0" y="663.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  de la orden (multiplicidad 1..1 aun si expira).</text>
+  <text x="1132.0" y="679.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• DireccionEntrega solo existe cuando</text>
+  <text x="1132.0" y="696.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  Envio.modalidad = envio_domicilio (0..1).</text>
+  <text x="1132.0" y="712.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• ComprobanteInterno (0..1): solo en órdenes</text>
+  <text x="1132.0" y="728.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  pagadas/reembolsadas (ARS + Ley 27.743).</text>
+  <text x="1132.0" y="745.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• Producto incluye precioSinImpuestos (Ley 27.743)</text>
+  <text x="1132.0" y="761.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">  y hasta 6 imágenes ordenadas (0..6).</text>
+  <text x="1132.0" y="777.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• BannerPromocional es autónomo en portada.</text>
+  <text x="1132.0" y="794.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">• Sin métodos ni claves foráneas (Craig Larman).</text>
+</g>
+<g class="uml-note">
+  <polygon points="1120.0,827.6 1511.0,827.6 1525.0,841.6 1525.0,913.0 1120.0,913.0" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="1511.0,827.6 1511.0,841.6 1525.0,841.6" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="1132.0" y="848.6" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">Notación UML 2.0 (Modelo de Dominio):</text>
+  <text x="1132.0" y="864.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">◆── Composición (ciclo de vida dependiente)</text>
+  <text x="1132.0" y="881.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">─── Asociación conceptual (sin flecha)</text>
+  <text x="1132.0" y="897.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" fill="#713F12">▶ ◀ ▼ Dirección de lectura del verbo</text>
 </g>
 </svg>

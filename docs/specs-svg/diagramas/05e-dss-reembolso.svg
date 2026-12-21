@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1099 947" width="1099" height="947" role="img" aria-label="DSS-03.3 — Reembolso Administrativo (CU-06 / CO-05)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1439 1053" width="1439" height="1053" role="img" aria-label="DSS-03.3 — Reembolso Administrativo (CU-06 / CO-05)">
   <defs>
     <style>
       .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
@@ -18,11 +18,12 @@
       <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
     </marker>
   </defs>
-  <rect x="-42" y="-39" width="1099" height="947" fill="#FFFFFF"/>
+  <rect x="-42" y="-39" width="1439" height="1053" fill="#FFFFFF"/>
   <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
-<line x1="120.0" y1="189.0" x2="120.0" y2="866.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="500.0" y1="147.0" x2="500.0" y2="866.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="920.0" y1="157.0" x2="920.0" y2="866.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="120.0" y1="189.0" x2="120.0" y2="972.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="490.0" y1="147.0" x2="490.0" y2="972.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="880.0" y1="157.0" x2="880.0" y2="972.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1260.0" y1="170.0" x2="1260.0" y2="972.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
   <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
 <g class="uml-actor-human">
@@ -34,24 +35,33 @@
   <text x="120.0" y="184.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Administrador</text>
 </g>
 <g class="uml-lifeline-head">
-  <rect x="402.5" y="110.0" width="195.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
-  <text x="500.0" y="132.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
+  <rect x="392.5" y="110.0" width="195.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="490.0" y="132.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
 </g>
 <g class="uml-lifeline-head">
-  <rect x="850.0" y="104.0" width="140.0" height="53.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
-  <text x="920.0" y="126.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
-  <text x="920.0" y="142.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Mercado Pago</text>
+  <rect x="810.0" y="104.0" width="140.0" height="53.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="880.0" y="126.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="880.0" y="142.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Mercado Pago</text>
 </g>
-<rect x="494.0" y="224.0" width="12.0" height="606.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+<g class="uml-lifeline-head">
+  <rect x="1181.3" y="92.0" width="157.3" height="78.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="1260.0" y="114.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="1260.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Servicio de Correo</text>
+  <text x="1260.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">SMTP</text>
+</g>
+<rect x="484.0" y="224.0" width="12.0" height="712.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
   <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
 <g class="uml-seq-frame">
-  <rect x="25.0" y="250.0" width="990.0" height="588.0" fill="none" stroke="#475569" stroke-width="1.4"/>
-  <line x1="25.0" y1="330.0" x2="1015.0" y2="330.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
-  <line x1="25.0" y1="410.0" x2="1015.0" y2="410.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <rect x="25.0" y="250.0" width="1330.0" height="694.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="25.0" y1="330.0" x2="1355.0" y2="330.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="25.0" y1="410.0" x2="1355.0" y2="410.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="45.0" y="488.0" width="950.0" height="332.0" fill="none" stroke="#475569" stroke-width="1.4"/>
-  <line x1="45.0" y1="654.0" x2="995.0" y2="654.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <rect x="45.0" y="488.0" width="1290.0" height="438.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="45.0" y1="760.0" x2="1335.0" y2="760.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="412.0" y="616.0" width="896.0" height="80.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
   <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
 <g class="uml-seq-tab">
@@ -70,43 +80,52 @@
 </g>
 <rect x="106.0" y="492.0" width="253.1" height="15.0" rx="3" fill="#FFFFFF"/>
 <text x="111.0" y="503.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Reembolso aceptado por Mercado Pago]</text>
-<rect x="50.0" y="659.0" width="323.7" height="15.0" rx="3" fill="#FFFFFF"/>
-<text x="55.0" y="670.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Rechazo o falla de comunicación con Mercado Pago]</text>
+<rect x="50.0" y="765.0" width="323.7" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="55.0" y="776.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Rechazo o falla de comunicación con Mercado Pago]</text>
+<g class="uml-seq-tab">
+  <polygon points="412.0,616.0 468.0,616.0 468.0,632.0 462.0,638.0 412.0,638.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="422.0" y="631.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="507.0" y="620.0" width="345.8" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="512.0" y="631.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Post-COMMIT y cliente.email presente (no bloqueante)]</text>
   <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
-<line x1="120.0" y1="228.0" x2="494.0" y2="228.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
-<rect x="218.4" y="208.5" width="177.3" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.0" y="220.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">procesarReembolso(ordenId)</text>
-<line x1="494.0" y1="306.0" x2="120.0" y2="306.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="225.8" y="286.5" width="162.4" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.0" y="298.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">confirmacionIdempotente</text>
-<line x1="494.0" y1="386.0" x2="120.0" y2="386.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="229.7" y="366.5" width="154.6" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.0" y="378.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoConflictoEstado</text>
-<line x1="506.0" y1="466.0" x2="920.0" y2="466.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
-<rect x="595.1" y="446.5" width="235.8" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="713.0" y="458.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">crearReembolsoTotal(referenciaPago)</text>
-<line x1="920.0" y1="544.0" x2="506.0" y2="544.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="643.8" y="524.5" width="138.3" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="713.0" y="536.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">reembolsoConfirmado</text>
-<line x1="494.0" y1="630.0" x2="120.0" y2="630.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="240.6" y="610.5" width="132.8" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.0" y="622.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">reembolsoProcesado</text>
-<line x1="920.0" y1="710.0" x2="506.0" y2="710.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="660.4" y="690.5" width="105.2" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="713.0" y="702.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorReembolso</text>
-<line x1="494.0" y1="796.0" x2="120.0" y2="796.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="228.6" y="776.5" width="156.8" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.0" y="788.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorPasarelaReembolso</text>
+<line x1="120.0" y1="228.0" x2="484.0" y2="228.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="213.4" y="208.5" width="177.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="302.0" y="220.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">procesarReembolso(ordenId)</text>
+<line x1="484.0" y1="306.0" x2="120.0" y2="306.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="220.8" y="286.5" width="162.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="302.0" y="298.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">confirmacionIdempotente</text>
+<line x1="484.0" y1="386.0" x2="120.0" y2="386.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="224.7" y="366.5" width="154.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="302.0" y="378.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoConflictoEstado</text>
+<line x1="496.0" y1="466.0" x2="880.0" y2="466.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="570.1" y="446.5" width="235.8" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="688.0" y="458.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">crearReembolsoTotal(referenciaPago)</text>
+<line x1="880.0" y1="544.0" x2="496.0" y2="544.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="618.8" y="524.5" width="138.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="688.0" y="536.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">reembolsoConfirmado</text>
+<line x1="496.0" y1="672.0" x2="1260.0" y2="672.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-open-arrow)"/>
+<rect x="681.5" y="652.5" width="387.0" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="875.0" y="664.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarComprobanteAnuladoPDF(orden, comprobanteAnuladoPDF)</text>
+<line x1="484.0" y1="736.0" x2="120.0" y2="736.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="170.9" y="716.5" width="262.3" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="302.0" y="728.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">reembolsoProcesado(comprobanteEnviado)</text>
+<line x1="880.0" y1="816.0" x2="496.0" y2="816.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="635.4" y="796.5" width="105.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="688.0" y="808.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorReembolso</text>
+<line x1="484.0" y1="902.0" x2="120.0" y2="902.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="223.6" y="882.5" width="156.8" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="302.0" y="894.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">errorPasarelaReembolso</text>
 <text x="0.0" y="22.0" class="diag-title">DSS-03.3 — Reembolso Administrativo (CU-06 / CO-05)</text>
-<text x="0.0" y="44.0" class="diag-subtitle">Diagrama de Secuencia del Sistema (Caja Negra) — Idempotencia, devolución en Mercado Pago y restitución de stock</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Diagrama de Secuencia del Sistema (Caja Negra) — Idempotencia, devolución en Mercado Pago, restitución y PDF anulado</text>
 <g class="uml-note">
-  <polygon points="524.0,562.0 896.9,562.0 908.9,574.0 908.9,597.6 524.0,597.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <polyline points="896.9,562.0 896.9,574.0 908.9,574.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <text x="536.0" y="582.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Restituye stock, marca reembolsado y limpia estado logístico</text>
+  <polygon points="514.0,562.0 965.3,562.0 977.3,574.0 977.3,597.6 514.0,597.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="965.3,562.0 965.3,574.0 977.3,574.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="526.0" y="582.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Restituye stock, marca reembolsado, limpia estado logístico y hace COMMIT</text>
 </g>
 <g class="uml-note">
-  <polygon points="524.0,728.0 818.2,728.0 830.2,740.0 830.2,763.6 524.0,763.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <polyline points="818.2,728.0 818.2,740.0 830.2,740.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
-  <text x="536.0" y="748.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Rollback íntegro sin alterar orden ni inventario</text>
+  <polygon points="514.0,834.0 808.2,834.0 820.2,846.0 820.2,869.6 514.0,869.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <polyline points="808.2,834.0 808.2,846.0 820.2,846.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
+  <text x="526.0" y="854.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" fill="#713F12">Rollback íntegro sin alterar orden ni inventario</text>
 </g>
 </svg>

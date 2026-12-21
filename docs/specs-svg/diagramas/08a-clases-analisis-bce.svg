@@ -45,43 +45,46 @@
 <path d="M382.0,695.0 C539.4,695.0 552.6,725.0 710.0,725.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
 <path d="M382.0,835.0 C539.4,835.0 552.6,864.0 710.0,864.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
 <path d="M382.0,835.0 C539.4,835.0 552.6,990.0 710.0,990.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,975.0 C539.4,975.0 552.6,505.0 710.0,505.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
+<path d="M382.0,975.0 C539.4,975.0 552.6,615.0 710.0,615.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
 <path d="M382.0,975.0 C539.4,975.0 552.6,725.0 710.0,725.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
 <path d="M382.0,975.0 C539.4,975.0 552.6,876.0 710.0,876.0" fill="none" stroke="#2563EB" stroke-width="1.35"/>
 <line x1="730.0" y1="766.0" x2="730.0" y2="845.0" stroke="#15803D" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#uml-open-arrow-green)"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,172.0 1148.0,172.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,272.0 1148.0,272.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,175.0 C941.0,175.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,285.0 C941.0,285.0 957.0,372.0 1148.0,372.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,285.0 C941.0,285.0 957.0,472.0 1148.0,472.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,285.0 C941.0,285.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,395.0 C941.0,395.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,395.0 C941.0,395.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,395.0 C941.0,395.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,172.0 1148.0,172.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,272.0 1148.0,272.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,505.0 C941.0,505.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,615.0 C941.0,615.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,615.0 C941.0,615.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,615.0 C941.0,615.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,615.0 C941.0,615.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,615.0 C941.0,615.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,725.0 C941.0,725.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,725.0 C941.0,725.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,725.0 C941.0,725.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,725.0 C941.0,725.0 957.0,872.0 1148.0,872.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,725.0 C941.0,725.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,870.0 C941.0,870.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,990.0 C941.0,990.0 957.0,572.0 1148.0,572.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,990.0 C941.0,990.0 957.0,672.0 1148.0,672.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,990.0 C941.0,990.0 957.0,772.0 1148.0,772.0" fill="none" stroke="#475569" stroke-width="1.20"/>
-<path d="M750.0,990.0 C941.0,990.0 957.0,972.0 1148.0,972.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,162.0 1148.0,162.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,254.0 1148.0,254.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,898.0 1148.0,898.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,175.0 C941.0,175.0 957.0,990.0 1148.0,990.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,346.0 1148.0,346.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,438.0 1148.0,438.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,530.0 1148.0,530.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,285.0 C941.0,285.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,395.0 C941.0,395.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,162.0 1148.0,162.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,254.0 1148.0,254.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,505.0 C941.0,505.0 957.0,990.0 1148.0,990.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,898.0 1148.0,898.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,615.0 C941.0,615.0 957.0,990.0 1148.0,990.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,898.0 1148.0,898.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,725.0 C941.0,725.0 957.0,990.0 1148.0,990.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,870.0 C941.0,870.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,622.0 1148.0,622.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,714.0 1148.0,714.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,806.0 1148.0,806.0" fill="none" stroke="#475569" stroke-width="1.20"/>
+<path d="M750.0,990.0 C941.0,990.0 957.0,990.0 1148.0,990.0" fill="none" stroke="#475569" stroke-width="1.20"/>
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
 <g class="uml-actor-human">
   <circle cx="108.0" cy="159.0" r="11.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
@@ -182,49 +185,54 @@
   <text x="730.0" y="1022.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ControlExpiracionOrdenes</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="172.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="187.0" x2="1190.0" y2="187.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="203.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">DireccionEntrega</text>
+  <circle cx="1170.0" cy="162.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="177.0" x2="1190.0" y2="177.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="193.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">DireccionEntrega</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="272.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="287.0" x2="1190.0" y2="287.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="303.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Cliente</text>
+  <circle cx="1170.0" cy="254.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="269.0" x2="1190.0" y2="269.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="285.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Cliente</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="372.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="387.0" x2="1190.0" y2="387.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="403.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Categoria</text>
+  <circle cx="1170.0" cy="346.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="361.0" x2="1190.0" y2="361.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="377.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">BannerPromocional</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="472.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="487.0" x2="1190.0" y2="487.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="503.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ImagenProducto</text>
+  <circle cx="1170.0" cy="438.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="453.0" x2="1190.0" y2="453.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="469.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Categoria</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="572.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="587.0" x2="1190.0" y2="587.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="603.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Producto</text>
+  <circle cx="1170.0" cy="530.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="545.0" x2="1190.0" y2="545.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="561.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ImagenProducto</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="672.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="687.0" x2="1190.0" y2="687.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="703.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Orden</text>
+  <circle cx="1170.0" cy="622.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="637.0" x2="1190.0" y2="637.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="653.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Producto</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="772.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="787.0" x2="1190.0" y2="787.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="803.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ItemOrden</text>
+  <circle cx="1170.0" cy="714.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="729.0" x2="1190.0" y2="729.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="745.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Orden</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="872.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="887.0" x2="1190.0" y2="887.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="903.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Pago</text>
+  <circle cx="1170.0" cy="806.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="821.0" x2="1190.0" y2="821.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="837.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">ItemOrden</text>
 </g>
 <g class="uml-bce-entity">
-  <circle cx="1170.0" cy="972.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
-  <line x1="1150.0" y1="987.0" x2="1190.0" y2="987.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
-  <text x="1170.0" y="1003.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Envio</text>
+  <circle cx="1170.0" cy="898.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="913.0" x2="1190.0" y2="913.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="929.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Pago</text>
+</g>
+<g class="uml-bce-entity">
+  <circle cx="1170.0" cy="990.0" r="15.0" fill="#FEFCE8" stroke="#1E293B" stroke-width="1.8"/>
+  <line x1="1150.0" y1="1005.0" x2="1190.0" y2="1005.0" stroke="#1E293B" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="1170.0" y="1021.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round">Envio</text>
 </g>
 <g class="uml-bce-legend">
   <rect x="735.0" y="1106.0" width="550.0" height="82.5" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>

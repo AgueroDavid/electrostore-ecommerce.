@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1074 1713" width="1074" height="1713" role="img" aria-label="DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04 y CO-07)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1169 1939" width="1169" height="1939" role="img" aria-label="DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04, CO-07 y CO-13)">
   <defs>
     <style>
       .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
@@ -18,10 +18,11 @@
       <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
     </marker>
   </defs>
-  <rect x="-42" y="-39" width="1074" height="1713" fill="#FFFFFF"/>
+  <rect x="-42" y="-39" width="1169" height="1939" fill="#FFFFFF"/>
   <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
-<line x1="130.0" y1="189.0" x2="130.0" y2="1632.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="560.0" y1="147.0" x2="560.0" y2="1632.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="130.0" y1="189.0" x2="130.0" y2="1858.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="560.0" y1="147.0" x2="560.0" y2="1858.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="990.0" y1="170.0" x2="990.0" y2="1858.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
   <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
 <g class="uml-actor-human">
@@ -36,40 +37,50 @@
   <rect x="462.5" y="110.0" width="195.0" height="37.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="560.0" y="132.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">:Sistema ElectroStore</text>
 </g>
+<g class="uml-lifeline-head">
+  <rect x="911.3" y="92.0" width="157.3" height="78.0" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="990.0" y="114.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" text-anchor="middle" fill="#475569">«actor»</text>
+  <text x="990.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">Servicio de Correo</text>
+  <text x="990.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0F172A">SMTP</text>
+</g>
 <rect x="554.0" y="264.0" width="12.0" height="302.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
 <rect x="554.0" y="666.0" width="12.0" height="178.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
 <rect x="554.0" y="944.0" width="12.0" height="50.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
 <rect x="554.0" y="1088.0" width="12.0" height="50.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
 <rect x="554.0" y="1232.0" width="12.0" height="346.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+<rect x="554.0" y="1678.0" width="12.0" height="132.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
   <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
 <g class="uml-seq-frame">
-  <rect x="25.0" y="212.0" width="965.0" height="380.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25.0" y="212.0" width="1060.0" height="380.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="45.0" y="290.0" width="925.0" height="284.0" fill="none" stroke="#475569" stroke-width="1.4"/>
-  <line x1="45.0" y1="370.0" x2="970.0" y2="370.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
-  <line x1="45.0" y1="494.0" x2="970.0" y2="494.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <rect x="45.0" y="290.0" width="1020.0" height="284.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="45.0" y1="370.0" x2="1065.0" y2="370.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="45.0" y1="494.0" x2="1065.0" y2="494.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="25.0" y="614.0" width="965.0" height="256.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25.0" y="614.0" width="1060.0" height="256.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="45.0" y="692.0" width="925.0" height="160.0" fill="none" stroke="#475569" stroke-width="1.4"/>
-  <line x1="45.0" y1="772.0" x2="970.0" y2="772.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <rect x="45.0" y="692.0" width="1020.0" height="160.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="45.0" y1="772.0" x2="1065.0" y2="772.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="25.0" y="892.0" width="965.0" height="122.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25.0" y="892.0" width="1060.0" height="122.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="25.0" y="1036.0" width="965.0" height="122.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25.0" y="1036.0" width="1060.0" height="122.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="25.0" y="1180.0" width="965.0" height="424.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25.0" y="1180.0" width="1060.0" height="424.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="45.0" y="1258.0" width="925.0" height="328.0" fill="none" stroke="#475569" stroke-width="1.4"/>
-  <line x1="45.0" y1="1382.0" x2="970.0" y2="1382.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
-  <line x1="45.0" y1="1506.0" x2="970.0" y2="1506.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <rect x="45.0" y="1258.0" width="1020.0" height="328.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <line x1="45.0" y1="1382.0" x2="1065.0" y2="1382.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="45.0" y1="1506.0" x2="1065.0" y2="1506.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+</g>
+<g class="uml-seq-frame">
+  <rect x="25.0" y="1626.0" width="1060.0" height="204.0" fill="none" stroke="#475569" stroke-width="1.4"/>
 </g>
   <!-- Capa 4: pestañas pentagonales y guardas con fondo blanco -->
 <g class="uml-seq-tab">
@@ -106,8 +117,8 @@
   <polygon points="25.0,892.0 81.0,892.0 81.0,908.0 75.0,914.0 25.0,914.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
   <text x="35.0" y="907.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
 </g>
-<rect x="86.0" y="896.0" width="367.2" height="15.0" rx="3" fill="#FFFFFF"/>
-<text x="91.0" y="907.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Subflujo C — Emitir comprobante de compra (Factura PDF)]</text>
+<rect x="86.0" y="896.0" width="422.7" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="91.0" y="907.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Subflujo C — Descargar comprobante de compra PDF (CO-13 / RN-18)]</text>
 <g class="uml-seq-tab">
   <polygon points="25.0,1036.0 81.0,1036.0 81.0,1052.0 75.0,1058.0 25.0,1058.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
   <text x="35.0" y="1051.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
@@ -130,6 +141,12 @@
 <text x="55.0" y="1398.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Orden en estado cancelado]</text>
 <rect x="50.0" y="1511.0" width="380.9" height="15.0" rx="3" fill="#FFFFFF"/>
 <text x="55.0" y="1522.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Orden en estado pagado, enviado, entregado o reembolsado]</text>
+<g class="uml-seq-tab">
+  <polygon points="25.0,1626.0 81.0,1626.0 81.0,1642.0 75.0,1648.0 25.0,1648.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <text x="35.0" y="1641.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">opt</text>
+</g>
+<rect x="86.0" y="1630.0" width="414.4" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="91.0" y="1641.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[Subflujo F — Reenviar comprobante PDF por correo (CO-13 / RN-18)]</text>
   <!-- Capa 5: mensajes de secuencia, etiquetas con halo, encabezados y notas UML -->
 <line x1="130.0" y1="268.0" x2="554.0" y2="268.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
 <rect x="200.1" y="248.5" width="283.8" height="15.5" rx="3" fill="#FFFFFF"/>
@@ -153,11 +170,11 @@
 <rect x="261.9" y="808.5" width="160.1" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="342.0" y="820.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoGestionLogistica</text>
 <line x1="130.0" y1="948.0" x2="554.0" y2="948.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
-<rect x="257.5" y="928.5" width="169.0" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="342.0" y="940.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">emitirFacturaPDF(ordenId)</text>
+<rect x="197.9" y="928.5" width="288.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="342.0" y="940.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">generarComprobantePDF(ordenId, canal=admin)</text>
 <line x1="554.0" y1="990.0" x2="130.0" y2="990.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="269.2" y="970.5" width="145.5" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="342.0" y="982.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">documentoFacturaPDF</text>
+<rect x="194.4" y="970.5" width="295.1" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="342.0" y="982.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">documentoComprobanteA4PDF (ARS + Ley 27.743)</text>
 <line x1="130.0" y1="1092.0" x2="554.0" y2="1092.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
 <rect x="240.4" y="1072.5" width="203.2" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="342.0" y="1084.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">emitirEtiquetaEnvioPDF(ordenId)</text>
@@ -176,8 +193,20 @@
 <line x1="554.0" y1="1562.0" x2="130.0" y2="1562.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
 <rect x="256.8" y="1542.5" width="170.4" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="342.0" y="1554.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">rechazoEstadoNoEliminable</text>
-<text x="0.0" y="22.0" class="diag-title">DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04 y CO-07)</text>
-<text x="0.0" y="44.0" class="diag-subtitle">Diagrama de Secuencia del Sistema (Caja Negra) — Subflujos A–E: estados, comprobantes PDF y eliminación física segura</text>
+<line x1="130.0" y1="1682.0" x2="554.0" y2="1682.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="235.0" y="1662.5" width="214.0" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="342.0" y="1674.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">reenviarComprobantePDF(ordenId)</text>
+<line x1="566.0" y1="1724.0" x2="990.0" y2="1724.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="622.3" y="1704.5" width="311.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="778.0" y="1716.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarComprobantePDF(orden, comprobanteA4PDF)</text>
+<line x1="990.0" y1="1764.0" x2="566.0" y2="1764.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="718.6" y="1744.5" width="118.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="778.0" y="1756.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">confirmacionEnvio</text>
+<line x1="554.0" y1="1806.0" x2="130.0" y2="1806.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="268.7" y="1786.5" width="146.6" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="342.0" y="1798.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">comprobanteReenviado</text>
+<text x="0.0" y="22.0" class="diag-title">DSS-04 — Gestión Administrativa de Órdenes (CU-05 / CO-04, CO-07 y CO-13)</text>
+<text x="0.0" y="44.0" class="diag-subtitle">Diagrama de Secuencia del Sistema (Caja Negra) — Subflujos A–F: estados, comprobantes PDF, reenvío SMTP y eliminación segura</text>
 <g class="uml-note">
   <polygon points="584.0,404.0 903.5,404.0 915.5,416.0 915.5,439.6 584.0,439.6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>
   <polyline points="903.5,404.0 903.5,416.0 915.5,416.0" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.3" stroke-linejoin="round"/>

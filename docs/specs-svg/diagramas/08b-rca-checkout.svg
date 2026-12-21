@@ -219,8 +219,10 @@
 <rect x="916.9" y="834.5" width="161.2" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="997.5" y="846.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ordenExistente o ninguna</text>
 <line x1="504.0" y1="948.0" x2="306.0" y2="948.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="315.7" y="928.5" width="178.6" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="405.0" y="940.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">retornarEnlaceCobro(orden)</text>
+<rect x="336.2" y="913.5" width="137.5" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="405.0" y="925.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">retornarEnlaceCobro</text>
+<rect x="319.8" y="928.5" width="170.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="405.0" y="940.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(orden, comprobanteToken)</text>
 <line x1="294.0" y1="996.0" x2="90.0" y2="996.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
 <rect x="109.9" y="976.5" width="164.3" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="192.0" y="988.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">redirigirAPasarela(enlace)</text>
@@ -280,10 +282,10 @@
 <rect x="958.7" y="2400.5" width="77.6" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="997.5" y="2412.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">confirmado</text>
 <line x1="504.0" y1="2468.0" x2="306.0" y2="2468.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="356.0" y="2433.5" width="98.0" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="405.0" y="2445.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">compraIniciada</text>
-<rect x="334.9" y="2448.5" width="140.3" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="405.0" y="2460.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(ordenId, enlaceCobro)</text>
+<rect x="330.3" y="2433.5" width="149.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="405.0" y="2445.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">compraIniciada(ordenId,</text>
+<rect x="302.6" y="2448.5" width="204.9" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="405.0" y="2460.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enlaceCobro, comprobanteToken)</text>
 <line x1="294.0" y1="2516.0" x2="90.0" y2="2516.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
 <rect x="132.1" y="2481.5" width="119.8" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="192.0" y="2493.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">redirigirAPasarela</text>

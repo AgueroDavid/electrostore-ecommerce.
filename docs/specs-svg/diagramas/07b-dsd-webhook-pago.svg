@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1889 2063" width="1889" height="2063" role="img" aria-label="DSD-02 — procesarWebhookPago (CO-02 — Diseño Caja Blanca)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-42 -39 1889 2143" width="1889" height="2143" role="img" aria-label="DSD-02 — procesarWebhookPago (CO-02 — Diseño Caja Blanca)">
   <defs>
     <style>
       .diag-title { font-family: DejaVu Sans, Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
@@ -18,16 +18,16 @@
       <polygon points="1,2 11,6 1,10" fill="#1E293B"/>
     </marker>
   </defs>
-  <rect x="-42" y="-39" width="1889" height="2063" fill="#FFFFFF"/>
+  <rect x="-42" y="-39" width="1889" height="2143" fill="#FFFFFF"/>
   <!-- Capa 1: fondo, límites, estados compuestos y líneas de vida punteadas -->
-<line x1="90.0" y1="145.0" x2="90.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="305.0" y1="170.0" x2="305.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="525.0" y1="145.0" x2="525.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="785.0" y1="170.0" x2="785.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="1030.0" y1="145.0" x2="1030.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="1255.0" y1="145.0" x2="1255.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="1475.0" y1="170.0" x2="1475.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
-<line x1="1710.0" y1="170.0" x2="1710.0" y2="1982.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="90.0" y1="145.0" x2="90.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="305.0" y1="170.0" x2="305.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="525.0" y1="145.0" x2="525.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="785.0" y1="170.0" x2="785.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1030.0" y1="145.0" x2="1030.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1255.0" y1="145.0" x2="1255.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1475.0" y1="170.0" x2="1475.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
+<line x1="1710.0" y1="170.0" x2="1710.0" y2="2062.0" stroke="#475569" stroke-width="1.4" stroke-dasharray="6,5"/>
   <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
 <g class="uml-lifeline-head">
@@ -74,21 +74,21 @@
   <text x="1710.0" y="130.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">CorreoPort</text>
   <text x="1710.0" y="147.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" text-decoration="underline" fill="#0F172A">(FastMailAdapter)</text>
 </g>
-<rect x="519.0" y="402.0" width="12.0" height="1544.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
+<rect x="519.0" y="402.0" width="12.0" height="1624.0" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.3"/>
   <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->
 <g class="uml-seq-frame">
-  <rect x="20.0" y="228.0" width="1785.0" height="1726.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="20.0" y="228.0" width="1785.0" height="1806.0" fill="none" stroke="#475569" stroke-width="1.4"/>
   <line x1="20.0" y1="308.0" x2="1805.0" y2="308.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="38.0" y="470.0" width="1750.0" height="1466.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="38.0" y="470.0" width="1750.0" height="1546.0" fill="none" stroke="#475569" stroke-width="1.4"/>
   <line x1="38.0" y1="592.0" x2="1788.0" y2="592.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
-  <rect x="56.0" y="670.0" width="1714.0" height="1248.0" fill="none" stroke="#475569" stroke-width="1.4"/>
+  <rect x="56.0" y="670.0" width="1714.0" height="1328.0" fill="none" stroke="#475569" stroke-width="1.4"/>
   <line x1="56.0" y1="1514.0" x2="1770.0" y2="1514.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
   <line x1="56.0" y1="1676.0" x2="1770.0" y2="1676.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
-  <line x1="56.0" y1="1838.0" x2="1770.0" y2="1838.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <line x1="56.0" y1="1918.0" x2="1770.0" y2="1918.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="6,4"/>
 </g>
 <g class="uml-seq-frame">
   <rect x="74.0" y="748.0" width="1678.0" height="748.0" fill="none" stroke="#475569" stroke-width="1.4"/>
@@ -126,8 +126,8 @@
 <text x="66.0" y="1530.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[estadoPago en rejected, cancelled o expired]</text>
 <rect x="61.0" y="1681.0" width="266.5" height="15.0" rx="3" fill="#FFFFFF"/>
 <text x="66.0" y="1692.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[estadoPago en refunded o charged_back]</text>
-<rect x="61.0" y="1843.0" width="312.3" height="15.0" rx="3" fill="#FFFFFF"/>
-<text x="66.0" y="1854.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[estadoPago en pending, in_process o authorized]</text>
+<rect x="61.0" y="1923.0" width="312.3" height="15.0" rx="3" fill="#FFFFFF"/>
+<text x="66.0" y="1934.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.0" font-weight="700" font-style="normal" text-anchor="start" fill="#9A3412" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">[estadoPago en pending, in_process o authorized]</text>
 <g class="uml-seq-tab">
   <polygon points="74.0,748.0 130.0,748.0 130.0,764.0 124.0,770.0 74.0,770.0" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
   <text x="84.0" y="763.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">alt</text>
@@ -187,8 +187,8 @@
 <rect x="841.7" y="908.5" width="316.6" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="1000.0" y="920.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">encolarAlertasPostCommit(orden, alertas, bgTasks)</text>
 <line x1="1475.0" y1="968.0" x2="1710.0" y2="968.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-open-arrow)"/>
-<rect x="1503.3" y="948.5" width="178.4" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="1592.5" y="960.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarCorreos(venta, stock)</text>
+<rect x="1449.5" y="948.5" width="286.0" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="1592.5" y="960.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarCorreos(venta, stock, comprobantePDF)</text>
 <line x1="519.0" y1="1010.0" x2="90.0" y2="1010.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
 <rect x="232.1" y="990.5" width="150.8" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="307.5" y="1002.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ResultadoPago(ok — 200)</text>
@@ -228,12 +228,18 @@
 <line x1="1030.0" y1="1772.0" x2="1255.0" y2="1772.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
 <rect x="1054.0" y="1752.5" width="177.0" height="15.5" rx="3" fill="#FFFFFF"/>
 <text x="1142.5" y="1764.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">restituirStock(orden.items)</text>
-<line x1="519.0" y1="1814.0" x2="90.0" y2="1814.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="211.4" y="1794.5" width="192.2" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.5" y="1806.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ResultadoPago(refunded — 200)</text>
+<line x1="531.0" y1="1812.0" x2="1475.0" y2="1812.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-filled-arrow)"/>
+<rect x="828.3" y="1792.5" width="343.4" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="1000.0" y="1804.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">encolarComprobanteAnuladoPostCommit(orden, bgTasks)</text>
+<line x1="1475.0" y1="1852.0" x2="1710.0" y2="1852.0" stroke="#1E293B" stroke-width="1.5" marker-end="url(#uml-open-arrow)"/>
+<rect x="1475.2" y="1832.5" width="234.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="1592.5" y="1844.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="normal" text-anchor="middle" fill="#0F172A" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">enviarComprobanteAnuladoPDF(orden)</text>
 <line x1="519.0" y1="1894.0" x2="90.0" y2="1894.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
-<rect x="216.7" y="1874.5" width="181.7" height="15.5" rx="3" fill="#FFFFFF"/>
-<text x="307.5" y="1886.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ResultadoPago(pending — 200)</text>
+<rect x="211.4" y="1874.5" width="192.2" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="307.5" y="1886.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ResultadoPago(refunded — 200)</text>
+<line x1="519.0" y1="1974.0" x2="90.0" y2="1974.0" stroke="#1E293B" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow)"/>
+<rect x="216.7" y="1954.5" width="181.7" height="15.5" rx="3" fill="#FFFFFF"/>
+<text x="307.5" y="1966.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="400" font-style="italic" text-anchor="middle" fill="#334155" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">ResultadoPago(pending — 200)</text>
 <text x="0.0" y="22.0" class="diag-title">DSD-02 — procesarWebhookPago (CO-02 — Diseño Caja Blanca)</text>
 <text x="0.0" y="44.0" class="diag-subtitle">Validación HMAC temprana, verificación en PasarelaPagoPort, transacciones ACID y envío post-COMMIT vía CorreoPort</text>
 </svg>

@@ -1,7 +1,7 @@
 # 05 — Diagramas de Secuencia del Sistema (DSS — Caja Negra)
 
 > **Metodología:** Spec-Driven Development (SDD) — Diagramas de Secuencia del Sistema (DSS) según **Craig Larman** (*Applying UML and Patterns*).  
-> **Principio de caja negra:** En todos los diagramas de este documento, `:Sistema ElectroStore` se trata estrictamente como una **caja negra**. No se exponen clases internas, routers, repositorios ni tablas SQL; únicamente se modelan los actores externos, las operaciones del sistema definidas en [03-contratos-operacion.md](./03-contratos-operacion.md) (`CO-01` a `CO-07`) y los retornos observables.
+> **Principio de caja negra:** En todos los diagramas de este documento, `:Sistema ElectroStore` se trata estrictamente como una **caja negra**. No se exponen clases internas, routers, repositorios ni tablas SQL; únicamente se modelan los actores externos, las operaciones del sistema definidas en [03-contratos-operacion.md](./03-contratos-operacion.md) (`CO-01` a `CO-16`) y los retornos observables.
 
 ---
 
@@ -31,7 +31,7 @@ sequenceDiagram
     alt Limite de tasa superado (mas de 5/min)
         S-->>C: rechazoLimiteTasa
     else Clave de idempotencia ya existente con enlace vigente
-        S-->>C: ordenExistente(ordenId, enlacePago)
+        S-->>C: ordenExistente(ordenId, enlacePago, comprobanteToken)
     else Clave de idempotencia existente en orden no pendiente
         S-->>C: rechazoConflictoEstado
     else Clave nueva o reanudacion valida
@@ -45,7 +45,7 @@ sequenceDiagram
             S->>MP: crearSolicitudCobro(items, costoEnvio, datosPagador, referenciaOrden, expiracion30Min)
             alt Preferencia aceptada por Mercado Pago
                 MP-->>S: enlacePago
-                S-->>C: ordenCreada(ordenId, enlacePago)
+                S-->>C: ordenCreada(ordenId, enlacePago, comprobanteToken)
             else Falla temporal o rechazo de Mercado Pago
                 MP-->>S: errorPasarela
                 S-->>C: errorTemporalReintentable(claveIdempotencia)
@@ -58,9 +58,13 @@ sequenceDiagram
 
     opt Si se obtuvo enlacePago
         C->>MP: completarPago(enlacePago)
-        MP-->>C: redireccionRetorno(ordenId)
+        MP-->>C: redireccionRetorno(ordenId, comprobanteToken)
         C->>S: consultarEstadoPago(ordenId)
         S-->>C: estadoResumido(ordenId, estadoComercial, estadoLogistico)
+        opt Si estadoComercial es pagado, enviado, entregado o reembolsado
+            C->>S: generarComprobantePDF(ordenId, comprobanteToken)
+            S-->>C: documentoComprobanteA4PDF (formato ARS + desglose Ley 27.743)
+        end
     end
 ```
 
@@ -103,6 +107,7 @@ sequenceDiagram
                         end
                     end
                     S->>SMTP: enviarAlertaNuevaVenta(orden)
+                    S->>SMTP: enviarComprobanteClientePDF(orden, comprobanteA4PDF)
                 else Orden ya pagada con la misma referencia de pago
                     Note over S: Procesamiento idempotente sin reenviar correos
                     S-->>MPW: confirmacionRecepcion
@@ -122,6 +127,9 @@ sequenceDiagram
             else estadoPago en refunded o charged_back
                 Note over S: Si pendiente o pagado: marca reembolsado, limpia envio y restituye stock
                 S-->>MPW: confirmacionRecepcion
+                opt Transicion real concretada hacia reembolsado
+                    S->>SMTP: enviarComprobanteAnuladoPDF(orden, pdfAnulado)
+                end
             else estadoPago en pending, in_process o authorized
                 Note over S: Conserva estado pendiente y reserva de stock
                 S-->>MPW: confirmacionRecepcion
@@ -173,6 +181,7 @@ sequenceDiagram
     actor ADM as Administrador
     participant S as :Sistema ElectroStore
     participant MP as Mercado Pago
+    participant SMTP as Servicio de Correo SMTP
 
     ADM->>S: procesarReembolso(ordenId)
 
@@ -184,8 +193,12 @@ sequenceDiagram
         S->>MP: crearReembolsoTotal(referenciaPago)
         alt Reembolso aceptado por Mercado Pago
             MP-->>S: reembolsoConfirmado
-            Note over S: Restituye stock, cambia a reembolsado y limpia estado logistico
-            S-->>ADM: reembolsoProcesado
+            Note over S: Restituye stock, cambia a reembolsado y limpia estado logistico (COMMIT)
+            opt Cliente posee email registrado (post-COMMIT no bloqueante)
+                S->>SMTP: enviarComprobanteAnuladoPDF(orden, pdfAnulado)
+                SMTP-->>S: resultadoEnvio
+            end
+            S-->>ADM: reembolsoProcesado(comprobanteEnviado)
         else Rechazo o falla de comunicacion con Mercado Pago
             MP-->>S: errorReembolso
             Note over S: Rollback integro sin alterar orden ni inventario
@@ -204,6 +217,7 @@ Modela las operaciones administrativas sobre el ciclo comercial, el seguimiento 
 sequenceDiagram
     actor ADM as Administrador
     participant S as :Sistema ElectroStore
+    participant SMTP as Servicio de Correo SMTP
 
     opt Subflujo A — Actualizar estado comercial
         ADM->>S: actualizarEstadoOrden(ordenId, nuevoEstado)
@@ -226,9 +240,9 @@ sequenceDiagram
         end
     end
 
-    opt Subflujo C — Emitir comprobante de compra (Factura PDF)
-        ADM->>S: emitirFacturaPDF(ordenId)
-        S-->>ADM: documentoFacturaPDF
+    opt Subflujo C — Emitir comprobante de compra PDF A4 (formato ARS + Ley 27.743 / RN-18)
+        ADM->>S: generarComprobantePDF(ordenId)
+        S-->>ADM: documentoComprobanteA4PDF (ARS + Subtotal sin Impuestos + IVA estimado)
     end
 
     opt Subflujo D — Emitir etiqueta termica de envio (100x150 mm)
@@ -248,22 +262,95 @@ sequenceDiagram
             S-->>ADM: rechazoEstadoNoEliminable
         end
     end
+
+    opt Subflujo F — Reenviar comprobante PDF por correo
+        ADM->>S: reenviarComprobantePDF(ordenId)
+        S->>SMTP: enviarComprobanteClientePDF(orden, comprobanteA4PDF)
+        SMTP-->>S: confirmacionEnvio
+        S-->>ADM: comprobanteReenviado
+    end
 ```
 
 ---
 
-## 5. Matriz de Trazabilidad (DSS ↔ Casos de Uso ↔ Contratos de Operación)
+## 5. DSS-05 — Importación Masiva Excel Multi-Imagen y Especificaciones (`CU-04` Subflujo F / `CO-15`)
+
+Modela la carga masiva `.xlsx` desde el panel administrativo con validación por fila aislada (*savepoint*), creación o actualización (*upsert*) de productos con alícuota IVA, cuotas, especificaciones técnicas y hasta 6 URLs externas de imagen sin duplicados (`RN-19`, `RN-20`, `RN-21`, `RN-22`).
+
+```mermaid
+sequenceDiagram
+    actor ADM as Administrador
+    participant S as :Sistema ElectroStore
+
+    ADM->>S: importarCatalogoExcel(archivoXlsx)
+
+    alt Credencial invalida, archivo no .xlsx, vacio o sin columnas nombre/precio
+        S-->>ADM: rechazoValidacionArchivo
+    else Archivo valido
+        loop Para cada fila de la planilla (savepoint independiente)
+            alt Datos validos (precio/stock >= 0, IVA, cuotas, specs, URLs http/https)
+                Note over S: Resuelve o crea categoria; extrae hasta 6 URLs (| o salto de linea + imagen_url_2..6) sin duplicados
+                Note over S: Crea producto nuevo o actualiza producto activo homonimo (upsert)
+            else Error de validacion en la fila
+                Note over S: Revierte unicamente la fila y registra {fila, nombre, error}
+            end
+        end
+        Note over S: Confirma filas validas (COMMIT global)
+        S-->>ADM: resumenImportacion(totalFilas, creados, actualizados, errores, detalleErrores)
+    end
+```
+
+---
+
+## 6. DSS-06 — Carga de Ficha de Producto (PDP), Open Graph y Compartir (`CU-08` / Specs `09`, `14`, `15`)
+
+Modela la consulta de un producto específico por un cliente (o un cliente de mensajería para previsualización social), la obtención de su galería ordenada de hasta 6 imágenes, especificaciones técnicas y precio neto sin impuestos nacionales, la cotización opcional de envío y el descubrimiento de productos relacionados.
+
+```mermaid
+sequenceDiagram
+    actor C as Cliente
+    participant S as :Sistema ElectroStore
+    participant AND as Andreani
+
+    C->>S: consultarFichaProducto(productoId)
+
+    alt Producto inexistente o dado de baja logica (activo = false)
+        S-->>C: productoNoEncontrado
+    else Producto activo
+        Note over S: Emite metadatos Open Graph (foto indice 0, nombre y precio ARS) + precioSinImpuestos (Ley 27.743)
+        S-->>C: detalleProducto(datos, galeriaOrdenada0a6, especificacionesTecnicas, cuotas, iva)
+
+        opt Estimar costo de envio desde la ficha
+            C->>S: cotizarEnvio(codigoPostal, peso, valor)
+            S->>AND: solicitarTarifa(codigoPostal, peso, valor)
+            AND-->>S: tarifaEstimada(costoEnvio, plazoEstimadoDias)
+            S-->>C: cotizacionEnvio
+        end
+
+        opt Cargar productos relacionados
+            C->>S: consultarCatalogo(categoriaId, excluyendoProductoActual)
+            S-->>C: productosRelacionados (hasta 4 activos con stock > 0)
+        end
+    end
+```
+
+---
+
+## 7. Matriz de Trazabilidad (DSS ↔ Casos de Uso ↔ Contratos de Operación)
 
 | Diagrama | Evento / Operación del Sistema | Caso de Uso | Contrato de Operación | Reglas Clave |
 | :--- | :--- | :--- | :--- | :--- |
 | **DSS-01** | `cotizarEnvio(codigoPostal, peso, valor)` | `CU-01` | — *(consulta previa a `CO-01`)* | `RN-11` |
 | **DSS-01** | `crearOrden(items, tipoEnvio, direccionEntrega, datosCliente, claveIdempotencia)` | `CU-01` | `CO-01` | `RN-02`, `RN-04`, `RN-05`, `RN-09`, `RN-10`, `RN-11` |
 | **DSS-01** | `consultarEstadoPago(ordenId)` | `CU-01` | — *(consulta pública de solo lectura)* | `RN-14` |
-| **DSS-02** | `procesarWebhookPago(pagoExternoId, firma, solicitudId)` | `CU-02`, `CU-07` | `CO-02` | `RN-01`, `RN-04`, `RN-07`, `RN-08` |
+| **DSS-01** | `generarComprobantePDF(ordenId, comprobanteToken)` | `CU-01` | `CO-13` | `RN-10`, `RN-18`, `RN-19` |
+| **DSS-02** | `procesarWebhookPago(pagoExternoId, firma, solicitudId)` | `CU-02`, `CU-07` | `CO-02` | `RN-01`, `RN-04`, `RN-07`, `RN-08`, `RN-18`, `RN-19` |
 | **DSS-03** | `liberarOrdenesExpiradas(instanteActual)` | `CU-03` | `CO-03` | `RN-04`, `RN-05` |
 | **DSS-03** | `verificarStockBajo(umbralMinimo)` | `CU-07` | `CO-06` | `RN-01`, `RN-03` |
-| **DSS-03** | `procesarReembolso(ordenId)` | `CU-06` | `CO-05` | `RN-04`, `RN-14` |
+| **DSS-03** | `procesarReembolso(ordenId)` | `CU-06` | `CO-05` | `RN-04`, `RN-14`, `RN-18`, `RN-19` |
 | **DSS-04** | `actualizarEstadoOrden(ordenId, nuevoEstado)` | `CU-05` (Subflujo A) | `CO-04` | `RN-04`, `RN-14` |
-| **DSS-04** | `actualizarEstadoEnvio(ordenId, nuevoEstadoEnvio)` | `CU-05` (Subflujo B) | `CO-04` *(nota complementaria)* | `RN-12`, `RN-14` |
-| **DSS-04** | `emitirFacturaPDF(ordenId)` / `emitirEtiquetaEnvioPDF(ordenId)` | `CU-05` (Subflujos C y D) | — *(generación de solo lectura)* | `RN-10`, `RN-14` |
+| **DSS-04** | `actualizarEstadoEnvio(ordenId, nuevoEstadoEnvio)` | `CU-05` (Subflujo B) | `CO-04`, `CO-12` | `RN-12`, `RN-14`, `RN-17` |
+| **DSS-04** | `generarComprobantePDF(ordenId)` / `emitirEtiquetaEnvioPDF(ordenId)` / `reenviarComprobantePDF(ordenId)` | `CU-05` (Subflujos C, D y F) | `CO-13` | `RN-10`, `RN-14`, `RN-18`, `RN-19` |
 | **DSS-04** | `eliminarOrden(ordenId)` | `CU-05` (Subflujo E) | `CO-07` | `RN-04`, `RN-06`, `RN-14` |
+| **DSS-05** | `importarCatalogoExcel(archivoXlsx)` | `CU-04` (Subflujo F) | `CO-15` | `RN-02`, `RN-14`, `RN-16`, `RN-19`, `RN-20`, `RN-21`, `RN-22` |
+| **DSS-06** | `consultarFichaProducto(productoId)` / `cotizarEnvio(...)` | `CU-08` | — *(lectura pública + SSR Open Graph)* | `RN-01`, `RN-03`, `RN-19`, `RN-20`, `RN-21`, `RN-22` |

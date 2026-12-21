@@ -16,7 +16,7 @@ El siguiente diagrama organiza las responsabilidades del sistema ElectroStore en
 
 - **Fronteras (`«boundary»`):** encapsulan la comunicación con actores humanos y sistemas externos (`IU_TiendaYCheckout`, `IU_PanelAdmin`, `InterfazMercadoPago`, `InterfazAndreani`, `InterfazGeoref`, `InterfazSMTP`, `TemporizadorSistema`).
 - **Controles (`«control»`):** coordinan la secuencia y las reglas de cada caso de uso (`ControlCheckout`, `ControlWebhookPago`, `ControlExpiracionOrdenes`, `ControlCatalogo`, `ControlGestionOrdenes`, `ControlMetricas`, `ControlReembolso`, `ControlMonitoreoStock`).
-- **Entidades (`«entity»`):** representan los conceptos persistentes del negocio heredados de [01-modelo-dominio.md](./01-modelo-dominio.md) (`Categoria`, `Producto`, `ImagenProducto`, `Cliente`, `Orden`, `ItemOrden`, `Envio`, `DireccionEntrega`, `Pago`).
+- **Entidades (`«entity»`):** representan los conceptos persistentes del negocio heredados de [01-modelo-dominio.md](./01-modelo-dominio.md) (`Categoria`, `Producto`, `ImagenProducto`, `BannerPromocional`, `Cliente`, `Orden`, `ItemOrden`, `Envio`, `DireccionEntrega`, `Pago`).
 
 ![Diagrama de Clases de Análisis (BCE) — ElectroStore](./diagramas/08a-clases-analisis-bce.svg)
 
@@ -24,22 +24,22 @@ El siguiente diagrama organiza las responsabilidades del sistema ElectroStore en
 
 | Estereotipo | Clase de Análisis | Responsabilidad conceptual |
 | :--- | :--- | :--- |
-| `«boundary»` | `IU_TiendaYCheckout` | Presenta el catálogo público, captura los datos de compra y entrega, solicita cotización de envío, redirige al cobro y muestra el estado mínimo de la orden. |
-| `«boundary»` | `IU_PanelAdmin` | Permite al administrador operar el catálogo, la importación masiva, las órdenes, el ciclo logístico, los comprobantes PDF, los reembolsos y las métricas de ventas. |
+| `«boundary»` | `IU_TiendaYCheckout` | Presenta el catálogo público (banners promocionales, filtros facetados, favoritos, Precio sin Impuestos Nacionales), la Ficha de Producto modular (galería multi-imagen, compartir en redes con Open Graph, especificaciones destacadas/acordeones), captura los datos de compra y entrega, solicita cotización de envío, redirige al cobro, muestra el estado mínimo de la orden y permite descargar el comprobante PDF firmado. |
+| `«boundary»` | `IU_PanelAdmin` | Permite al administrador operar el catálogo (imágenes locales/URL hasta 6, alícuota IVA, cuotas, editor de especificaciones técnicas), los banners promocionales, las categorías con deshacer (`Ctrl+Z`), la importación masiva `.xlsx`, las órdenes, el ciclo logístico, la emisión/reenvío de comprobantes PDF, los reembolsos y las métricas de ventas. |
 | `«boundary»` | `InterfazMercadoPago` | Envía solicitudes de cobro y reembolso a Mercado Pago, recibe notificaciones asíncronas verificando su autenticidad y consulta el estado oficial del cobro. |
 | `«boundary»` | `InterfazAndreani` | Solicita y traduce la cotización oficial de costo y plazo estimado de envío a domicilio. |
 | `«boundary»` | `InterfazGeoref` | Consulta provincias y localidades normalizadas para asistir la captura del domicilio de entrega. |
-| `«boundary»` | `InterfazSMTP` | Despacha alertas por correo electrónico (nueva venta, stock bajo, stock agotado y reporte diario consolidado). |
+| `«boundary»` | `InterfazSMTP` | Despacha alertas por correo electrónico (nueva venta, stock bajo, stock agotado, reporte diario consolidado) y comprobantes PDF adjuntos (pago confirmado, reembolso anulado y reenvío manual). |
 | `«boundary»` | `TemporizadorSistema` | Recibe los disparos periódicos del reloj del sistema (cada 5 minutos y diariamente a las 08:00) y activa los controles programados. |
-| `«control»` | `ControlCheckout` | Orquesta el proceso de compra (`CU-01`): controla idempotencia, cotiza envío, reserva stock atómicamente, crea la orden pendiente y solicita el cobro. |
-| `«control»` | `ControlWebhookPago` | Concilia notificaciones de pago (`CU-02`): valida consistencia, confirma pagos aprobados, restituye stock ante rechazos/contracargos o dispara reembolsos automáticos por conflicto. |
+| `«control»` | `ControlCheckout` | Orquesta el proceso de compra (`CU-01`): controla idempotencia, cotiza envío, reserva stock atómicamente, crea la orden pendiente, emite `comprobanteToken` y solicita el cobro. |
+| `«control»` | `ControlWebhookPago` | Concilia notificaciones de pago (`CU-02`): valida consistencia, confirma pagos aprobados (despachando comprobante PDF al cliente), restituye stock ante rechazos/contracargos (enviando comprobante anulado si aplica) o dispara reembolsos automáticos por conflicto. |
 | `«control»` | `ControlExpiracionOrdenes` | Detecta órdenes pendientes que excedieron la vigencia de 30 minutos (`CU-03`), las cancela y restituye su stock reservado. |
-| `«control»` | `ControlCatalogo` | Administra productos, categorías, galería de imágenes, importación masiva y reglas de visibilidad pública (`CU-04`, `CU-08`). |
-| `«control»` | `ControlGestionOrdenes` | Gestiona transiciones comerciales, ciclo logístico, emisión de comprobantes y eliminación física con compensación condicional (`CU-05`). |
+| `«control»` | `ControlCatalogo` | Administra productos, categorías, galería ordenada de imágenes (`0..6`), especificaciones técnicas, alícuota IVA, cuotas, banners promocionales, importación masiva `.xlsx` y filtrado facetado público (`CU-04`, `CU-08`). |
+| `«control»` | `ControlGestionOrdenes` | Gestiona transiciones comerciales, ciclo logístico, emisión y reenvío de comprobantes PDF A4 con desglose Ley 27.743 (`CO-13`), etiquetas térmicas y eliminación física con compensación condicional (`CU-05`). |
 | `«control»` | `ControlMetricas` | Calcula ingresos diarios y productos más vendidos sobre órdenes confirmadas (`CU-09`). |
-| `«control»` | `ControlReembolso` | Valida elegibilidad de reembolso administrativo (`CU-06`), solicita devolución en la pasarela, limpia estado logístico y restituye el stock. |
+| `«control»` | `ControlReembolso` | Valida elegibilidad de reembolso administrativo (`CU-06`), solicita devolución en la pasarela, limpia estado logístico, restituye el stock y despacha el comprobante PDF `ANULADO - REEMBOLSADO` post-confirmación. |
 | `«control»` | `ControlMonitoreoStock` | Evalúa los umbrales oficiales (`stock < 5` bajo y `stock == 0` agotado) tanto de forma reactiva tras cada venta confirmada como en el barrido diario (`CU-07`). |
-| `«entity»` | `Categoria`, `Producto`, `ImagenProducto`, `Cliente`, `Orden`, `ItemOrden`, `Envio`, `DireccionEntrega`, `Pago` | Mantienen el estado de negocio e invariantes definidos en [01-modelo-dominio.md](./01-modelo-dominio.md) y [04-estados-y-reglas.md](./04-estados-y-reglas.md). |
+| `«entity»` | `Categoria`, `Producto`, `ImagenProducto`, `BannerPromocional`, `Cliente`, `Orden`, `ItemOrden`, `Envio`, `DireccionEntrega`, `Pago` | Mantienen el estado de negocio e invariantes definidos en [01-modelo-dominio.md](./01-modelo-dominio.md) y [04-estados-y-reglas.md](./04-estados-y-reglas.md). |
 
 ---
 
@@ -97,11 +97,11 @@ La siguiente matriz establece el mapeo directo entre cada clase conceptual del M
 
 | Clase de Análisis (`«boundary»`) | Capa / Componente en Diseño Modular (`07`) | Implementación actual en el repositorio |
 | :--- | :--- | :--- |
-| `IU_TiendaYCheckout` | Frontend tienda + `routers/catalogo_router.py` + `routers/ordenes_router.py` (rutas públicas de checkout y estado de pago) | [frontend/app/](../../frontend/app/) y endpoints públicos de [backend/app/main.py](../../backend/app/main.py) |
-| `IU_PanelAdmin` | Frontend panel `/admin` + `security/admin_auth.py` + `routers/catalogo_router.py` + `routers/ordenes_router.py` + `routers/metricas_router.py` | [frontend/app/admin/](../../frontend/app/admin/) y rutas protegidas por `X-Admin-Token` en [backend/app/main.py](../../backend/app/main.py) |
+| `IU_TiendaYCheckout` | Frontend tienda + PDP modular (`ProductGallery`, `ProductShareMenu`, `ProductSpecsAccordion`, `ProductPurchasePanel`, `HeroBannerCarousel`) + `generateMetadata` SSR + `resolveImageUrl` + `routers/catalogo_router.py` + `routers/ordenes_router.py` (rutas públicas de checkout, estado de pago y descarga firmada de comprobante) | [frontend/src/app/](../../frontend/src/app/), [frontend/src/components/pdp/](../../frontend/src/components/pdp/), [frontend/src/components/HeroBannerCarousel.tsx](../../frontend/src/components/HeroBannerCarousel.tsx), [frontend/src/lib/config.ts](../../frontend/src/lib/config.ts) y endpoints públicos de [backend/app/main.py](../../backend/app/main.py) |
+| `IU_PanelAdmin` | Frontend panel `/admin` (`AdminBannersTab`, `AdminTechSpecsEditor`, `AdminUndoContext`) + `security/admin_auth.py` + `routers/catalogo_router.py` + `routers/ordenes_router.py` + `routers/metricas_router.py` | [frontend/src/app/admin/](../../frontend/src/app/admin/), [frontend/src/components/AdminBannersTab.tsx](../../frontend/src/components/AdminBannersTab.tsx), [frontend/src/components/AdminTechSpecsEditor.tsx](../../frontend/src/components/AdminTechSpecsEditor.tsx) y rutas protegidas por `X-Admin-Token` en [backend/app/main.py](../../backend/app/main.py) |
 | `InterfazMercadoPago` | `routers/webhooks_router.py` + `security/webhook_signature.py` + `gateways/ports.py` (`PasarelaPagoPort`) + `gateways/mercadopago_adapter.py` (`MercadoPagoAdapter`) | [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py) e integración `mercadopago.SDK` en [backend/app/main.py](../../backend/app/main.py) |
 | `InterfazAndreani` | `gateways/ports.py` (`LogisticaPort`) + `gateways/andreani_adapter.py` (`AndreaniRealAdapter` / `AndreaniMockAdapter`) | [backend/app/andreani.py](../../backend/app/andreani.py) |
-| `InterfazGeoref` | Adaptador cliente en frontend para normalización geográfica (API Georef Argentina) | Consumo directo desde el flujo de checkout en [frontend/app/](../../frontend/app/) |
+| `InterfazGeoref` | Adaptador cliente en frontend para normalización geográfica (API Georef Argentina) | Consumo directo desde el flujo de checkout en [frontend/src/app/checkout/page.tsx](../../frontend/src/app/checkout/page.tsx) |
 | `InterfazSMTP` | `gateways/ports.py` (`CorreoPort`) + `gateways/fastmail_adapter.py` (`FastMailAdapter`) | Configuración `FastMail` / `ConnectionConfig` en [backend/app/main.py](../../backend/app/main.py) y [backend/verificar_stock.py](../../backend/verificar_stock.py) |
 | `TemporizadorSistema` | `scheduler/jobs.py` (`AsyncIOScheduler`: barrido TTL cada 5 min y stock diario 08:00) | Registro `AsyncIOScheduler` en [backend/app/main.py](../../backend/app/main.py) (y script paralelo [backend/verificar_stock.py](../../backend/verificar_stock.py)) |
 
@@ -112,8 +112,8 @@ La siguiente matriz establece el mapeo directo entre cada clase conceptual del M
 | `ControlCheckout` | `services/orden_service.py` (`crearOrden`) + `services/inventario_service.py` (`reservarStock`) | `crear_orden` en [backend/app/main.py](../../backend/app/main.py) |
 | `ControlWebhookPago` | `services/pago_service.py` (`procesarNotificacionPago`) + `services/orden_service.py` + `services/inventario_service.py` + `services/notificacion_service.py` | `recibir_webhook_mercadopago` y `cancelar_orden_y_restaurar_stock` en [backend/app/main.py](../../backend/app/main.py) |
 | `ControlExpiracionOrdenes` | `scheduler/jobs.py` → `services/orden_service.py` (`liberarOrdenesExpiradas`) + `services/inventario_service.py` (`restituirStock`) | `liberar_ordenes_pendientes_expiradas` en [backend/app/main.py](../../backend/app/main.py) |
-| `ControlCatalogo` | `services/catalogo_service.py` (CRUD, galería, borrado lógico, importación `.xlsx`, catálogo público) | Endpoints de productos, categorías e importación en [backend/app/main.py](../../backend/app/main.py) |
-| `ControlGestionOrdenes` | `services/orden_service.py` (`actualizarEstadoOrden`, `actualizarEstadoEnvio`, `eliminarOrden`) + `services/inventario_service.py` (`restituirStock`) + `services/documento_service.py` (PDFs) | `actualizar_estado_orden`, `actualizar_estado_envio`, `eliminar_orden` y generadores PDF en [backend/app/main.py](../../backend/app/main.py) |
+| `ControlCatalogo` | `services/catalogo_service.py` (CRUD, galería `0..6`, especificaciones técnicas, IVA/cuotas, banners, borrado lógico, importación `.xlsx` multi-imagen, catálogo público con filtros facetados) | Endpoints de productos, categorías, banners e importación en [backend/app/main.py](../../backend/app/main.py) |
+| `ControlGestionOrdenes` | `services/orden_service.py` (`actualizarEstadoOrden`, `actualizarEstadoEnvio`, `eliminarOrden`) + `services/inventario_service.py` (`restituirStock`) + `services/documento_service.py` (`comprobante_pdf.py` + etiquetas `fpdf2`) | `actualizar_estado_orden`, `actualizar_estado_envio`, `eliminar_orden`, reenvío/comprobantes en [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py) y [backend/app/main.py](../../backend/app/main.py) |
 | `ControlMetricas` | `routers/metricas_router.py` + servicio/consulta de métricas de ventas sobre `OrdenRepository` | `obtener_metricas` (`GET /api/metricas`) en [backend/app/main.py](../../backend/app/main.py) |
 | `ControlReembolso` | `services/pago_service.py` (`procesarReembolso`) + `services/inventario_service.py` (`restituirStock`) | `reembolsar_orden` y `_restaurar_stock_items` en [backend/app/main.py](../../backend/app/main.py) |
 | `ControlMonitoreoStock` | `services/inventario_service.py` (`evaluarAlertasPostVenta`, `verificarStockBajo`) + `services/notificacion_service.py` | Alertas reactivas en webhook, tarea diaria en [backend/app/main.py](../../backend/app/main.py) y [backend/verificar_stock.py](../../backend/verificar_stock.py) |
@@ -124,7 +124,8 @@ La siguiente matriz establece el mapeo directo entre cada clase conceptual del M
 | :--- | :--- | :--- |
 | `Categoria` | `models/categoria.py` + `repositories/producto_repository.py` | Modelo `Categoria` en [backend/app/main.py](../../backend/app/main.py) |
 | `Producto` | `models/producto.py` + `repositories/producto_repository.py` (bloqueo ordenado `FOR UPDATE`, filtro `activo` y `stock < 5`) | Modelo `Producto` en [backend/app/main.py](../../backend/app/main.py) |
-| `ImagenProducto` | `models/imagen_producto.py` + `repositories/producto_repository.py` | Modelo `ImagenProducto` en [backend/app/main.py](../../backend/app/main.py) |
+| `ImagenProducto` | `models/imagen_producto.py` + `repositories/producto_repository.py` | Modelo `ProductoImagen` en [backend/app/main.py](../../backend/app/main.py) |
+| `BannerPromocional` | `models/banner.py` + `routers/catalogo_router.py` | Modelo `Banner` en [backend/app/main.py](../../backend/app/main.py) |
 | `Cliente` | `models/usuario.py` + `repositories/cliente_repository.py` | Modelo `Usuario` en [backend/app/main.py](../../backend/app/main.py) |
 | `Orden` | `models/orden.py` + `repositories/orden_repository.py` | Modelo `Orden` en [backend/app/main.py](../../backend/app/main.py) |
 | `ItemOrden` | `models/item_orden.py` + `repositories/orden_repository.py` | Modelo `ItemOrden` en [backend/app/main.py](../../backend/app/main.py) |

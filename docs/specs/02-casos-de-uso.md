@@ -19,11 +19,11 @@ flowchart LR
         CU01(["CU-01: Procesar Compra y Checkout"])
         CU02(["CU-02: Confirmar o Rechazar Pago vía Webhook"])
         CU03(["CU-03: Liberar Órdenes Pendientes Expiradas"])
-        CU04(["CU-04: Gestionar Catálogo e Importación Masiva"])
+        CU04(["CU-04: Gestionar Catálogo, Banners e Importación (.xlsx)"])
         CU05(["CU-05: Gestionar Órdenes, Logística y Comprobantes PDF"])
         CU06(["CU-06: Procesar Reembolso"])
         CU07(["CU-07: Monitorear y Alertar Stock Bajo y Agotado"])
-        CU08(["CU-08: Consultar Catálogo Público"])
+        CU08(["CU-08: Consultar Catálogo, Favoritos y Compartir Producto"])
         CU09(["CU-09: Consultar Métricas de Ventas"])
     end
 
@@ -54,7 +54,9 @@ flowchart LR
     CU02 --> SMTP
     CU02 -.->|dispara evaluación| CU07
 
+    CU05 --> SMTP
     CU06 --> MP
+    CU06 --> SMTP
     CU07 --> SMTP
 ```
 
@@ -62,12 +64,12 @@ flowchart LR
 
 | Categoría | Actor | Rol en el sistema |
 | :--- | :--- | :--- |
-| **Primario** | **Cliente** | Explora el catálogo público, cotiza envío, completa el proceso de compra, realiza el pago en la pasarela y consulta el estado resumido de su orden al retornar. |
-| **Primario** | **Administrador** | Administra el catálogo, categorías e importaciones masivas, gestiona órdenes, seguimiento logístico, emisión de comprobantes PDF, reembolsos y consulta métricas comerciales. |
+| **Primario** | **Cliente** | Explora el catálogo público con filtros facetados y banners, guarda favoritos, consulta la ficha con galería multi-imagen y especificaciones técnicas, comparte productos (WhatsApp, Telegram, enlace con Open Graph), cotiza envío, completa la compra, descarga su comprobante PDF y consulta el estado de sus compras. |
+| **Primario** | **Administrador** | Administra el catálogo (imágenes locales/URL hasta 6, alícuota IVA, cuotas, especificaciones técnicas), banners promocionales, categorías con deshacer (`Ctrl+Z`) e importaciones masivas (`.xlsx`), gestiona órdenes, seguimiento logístico, emisión y reenvío de comprobantes PDF, reembolsos y métricas comerciales. |
 | **Primario** | **Temporizador / Sistema** | Ejecuta procesos automatizados periódicos: liberación de reservas vencidas cada 5 minutos y revisión diaria de inventario crítico. |
 | **Secundario / Externo** | **Mercado Pago** | Provee la pasarela de cobro, verificación oficial de pagos y ejecución de reembolsos; además actúa como **iniciador asíncrono** en `CU-02` al emitir notificaciones de eventos de pago. |
 | **Secundario / Externo** | **Andreani** | Cotiza tarifas y plazos estimados de envío a domicilio a partir del código postal de destino. |
-| **Secundario / Externo** | **Servicio de Correo SMTP** | Entrega notificaciones electrónicas de nueva venta, stock bajo, producto agotado y reporte diario de inventario. |
+| **Secundario / Externo** | **Servicio de Correo SMTP** | Entrega notificaciones electrónicas de nueva venta, stock bajo, producto agotado, reporte diario de inventario y comprobantes PDF adjuntos (pago confirmado, reembolso anulado y reenvío manual). |
 | **Secundario / Externo** | **API Georef** | Asiste en la normalización y búsqueda de localidades y municipios argentinos por provincia durante la carga del domicilio de entrega. |
 
 ---
@@ -184,30 +186,30 @@ flowchart LR
 
 ---
 
-### CU-04: Gestionar Catálogo e Importación Masiva (`.xlsx`)
+### CU-04: Gestionar Catálogo, Banners e Importación Masiva (`.xlsx`)
 
 - **Actor principal:** Administrador.
 - **Actores secundarios:** Ninguno.
 - **Precondiciones:**
-  1. El Administrador cuenta con credenciales válidas de administración para todas las operaciones de escritura sobre productos, importación masiva y categorías.
+  1. El Administrador cuenta con credenciales válidas de administración para todas las operaciones de escritura sobre productos, galería de imágenes, banners promocionales, importación masiva y categorías.
 - **Garantías de éxito (Postcondiciones):**
-  1. El catálogo refleja fielmente las altas, modificaciones, ajustes de existencias, bajas lógicas, cambios en galería de imágenes o administración de categorías ejecutados.
-  2. En importaciones masivas, todas las filas válidas quedan persistidas como productos vigentes con sus categorías resueltas o creadas automáticamente, informando el detalle de cada fila rechazada sin descartar las filas correctas.
+  1. El catálogo refleja fielmente las altas, modificaciones (incluyendo marca, envío gratis, cuotas sin interés, alícuota de IVA y especificaciones técnicas agrupadas), ajustes de existencias, bajas lógicas, cambios en galería multi-imagen (hasta 6 imágenes con orden explícito), administración de categorías y gestión de banners promocionales ejecutados.
+  2. En importaciones masivas, todas las filas válidas quedan persistidas (creando productos nuevos o actualizando productos activos existentes con sus especificaciones técnicas, datos fiscales/comerciales y múltiples imágenes por URL sin duplicados hasta el tope de 6) con sus categorías resueltas o creadas automáticamente, informando el detalle de cada fila rechazada sin descartar las filas correctas.
 
 #### Escenario principal de éxito
-1. El Administrador se autentica con credenciales válidas y selecciona la operación de gestión de catálogo deseada (ejecutando uno de los **Subflujos A–G** detallados a continuación).
+1. El Administrador se autentica con credenciales válidas y selecciona la operación de gestión de catálogo o banners deseada (ejecutando uno de los **Subflujos A–H** detallados a continuación).
 2. El sistema valida las reglas de negocio aplicables a la operación elegida.
-3. El sistema persiste los cambios y devuelve el estado actualizado del catálogo o el resumen de la operación ejecutada.
+3. El sistema persiste los cambios y devuelve el estado actualizado del catálogo, banners o el resumen de la operación ejecutada.
 
-#### Subflujos de gestión del catálogo
+#### Subflujos de gestión del catálogo y banners
 
 - **Subflujo A — Alta individual de producto:**
-  1. El Administrador proporciona nombre, precio, existencias iniciales (10 por defecto), categoría opcional, descripción y archivos de imagen en formatos gráficos admitidos.
-  2. El sistema registra el producto como vigente y almacena sus imágenes en el orden recibido.
+  1. El Administrador proporciona nombre, precio, existencias iniciales (10 por defecto), categoría opcional, descripción, atributos comerciales y fiscales opcionales (marca, beneficio de envío gratis, cuotas sin interés permitidas y alícuota de IVA), especificaciones técnicas agrupadas (manualmente o desde plantillas) y hasta **6 imágenes** combinando archivos locales admitidos y/o URLs externas válidas.
+  2. El sistema valida las reglas de negocio, registra el producto como vigente y almacena su colección ordenada de imágenes sin duplicados (la primera en índice `0` actúa como imagen principal).
 
-- **Subflujo B — Modificación de producto y galería de imágenes:**
-  1. El Administrador selecciona un producto existente y suministra los atributos a actualizar (nombre, precio, existencias, categoría, descripción o estado de vigencia), la lista ordenada de imágenes existentes a conservar y eventuales imágenes nuevas.
-  2. El sistema actualiza los atributos del producto, elimina las imágenes descartadas (tanto registro como archivo almacenado), reordena las conservadas y añade las nuevas a continuación.
+- **Subflujo B — Modificación de producto y gestión de orden/imagen principal de galería:**
+  1. El Administrador selecciona un producto existente y suministra los atributos a actualizar (nombre, precio, existencias, categoría o vuelta a `"General"`, descripción, marca, envío gratis, cuotas sin interés, alícuota de IVA, especificaciones técnicas o estado de vigencia), la secuencia ordenada de imágenes existentes a conservar (permitiendo elegir cuál ocupa la posición principal `0` y eliminar descartadas) y eventuales imágenes nuevas (archivos locales y/o URLs externas, sin superar 6 en total).
+  2. El sistema actualiza los atributos del producto, elimina las imágenes descartadas (registro y archivo local cuando corresponda), reordena las conservadas asignando índice `0` a la imagen principal y añade las nuevas sin duplicar URLs hasta el límite de 6.
 
 - **Subflujo C — Ajuste directo de existencias:**
   1. El Administrador selecciona un producto e indica la nueva cantidad de inventario disponible (entero mayor o igual a cero).
@@ -218,39 +220,47 @@ flowchart LR
   2. El sistema marca el producto como no vigente sin destruir su registro físico, ocultándolo de la tienda pública y preservando la integridad histórica de las órdenes pasadas.
 
 - **Subflujo E — Gestión de categorías:**
-  1. **Alta de categoría:** El Administrador proporciona un nombre no vacío; el sistema verifica que no exista otra categoría con el mismo nombre (sin distinguir mayúsculas ni minúsculas) y la registra asignándole la siguiente posición de visualización.
-  2. **Renombrar categoría:** El Administrador selecciona una categoría existente e indica el nuevo nombre; el sistema elimina espacios sobrantes en los extremos, valida que no sea vacío ni duplique el nombre de otra categoría (sin distinguir mayúsculas ni minúsculas) y actualiza el nombre conservando el orden y los productos asociados.
-  3. **Reordenar categorías:** El Administrador define el nuevo orden relativo y el sistema persiste la secuencia actualizada.
-  4. **Eliminar categoría:** El Administrador selecciona una categoría existente para eliminarla; el sistema desvincula atómicamente todos los productos asociados (tanto vigentes como dados de baja lógica) para que pasen a la categoría por defecto `"General"`, elimina la categoría y entrega los datos mínimos de compensación (nombre, posición de orden y productos desvinculados) para permitir deshacer la operación en la sesión activa.
-  5. **Deshacer último cambio de categoría (`Ctrl+Z` / acción Deshacer):** Durante la sesión administrativa activa, el Administrador puede revertir en orden inverso (LIFO) el último renombrado o eliminación de categoría ejecutado:
+  1. **Alta de categoría:** El Administrador proporciona un nombre no vacío distinto de `"General"`; el sistema verifica que no exista otra categoría con el mismo nombre (sin distinguir mayúsculas ni minúsculas) y la registra asignándole la siguiente posición correlativa única de visualización.
+  2. **Renombrar categoría:** El Administrador selecciona una categoría existente e indica el nuevo nombre; el sistema elimina espacios sobrantes en los extremos, valida que no sea vacío, distinto de `"General"` ni duplique el nombre de otra categoría (sin distinguir mayúsculas ni minúsculas) y actualiza el nombre conservando el orden y los productos asociados.
+  3. **Reordenar categorías:** El Administrador define el nuevo orden relativo y el sistema persiste la secuencia correlativa actualizada.
+  4. **Eliminar categoría:** El Administrador selecciona una categoría existente para eliminarla; el sistema desvincula atómicamente todos los productos asociados (tanto vigentes como dados de baja lógica) para que pasen a la categoría virtual `"General"`, elimina la categoría y entrega los datos mínimos de compensación (nombre, posición de orden y productos desvinculados) para permitir deshacer la operación en la sesión activa.
+  5. **Deshacer último cambio de categoría (`Ctrl+Z` / acción Deshacer):** Durante la sesión administrativa activa, el Administrador puede revertir en orden inverso (LIFO) el último alta, reordenamiento, renombrado o eliminación de categoría ejecutado:
      - Si la última acción fue un **renombrado**, el sistema restaura el nombre anterior de la categoría.
      - Si la última acción fue una **eliminación**, el sistema recrea la categoría con su nombre y posición de orden previos y reasocia únicamente los productos que aún permanezcan sin categoría (`"General"`), sin sobreescribir productos que hayan sido reasignados manualmente a otra categoría mientras tanto.
 
-- **Subflujo F — Importación masiva desde planilla `.xlsx`:**
+- **Subflujo F — Importación masiva desde planilla `.xlsx` (multi-imagen y especificaciones técnicas):**
   1. El Administrador suministra un archivo de hoja de cálculo en formato `.xlsx`.
-  2. El sistema valida que el archivo tenga extensión `.xlsx`, no esté vacío, normaliza las cabeceras y comprueba la presencia obligatoria de las columnas de nombre y precio (siendo opcionales descripción, stock y categoría).
-  3. El sistema procesa cada fila con aislamiento transaccional independiente por fila: valida que el nombre no esté vacío, que precio y stock no sean negativos (asumiendo stock cero si se omite), busca o crea automáticamente la categoría indicada sin distinguir mayúsculas ni minúsculas, y da de alta el producto como vigente.
-  4. Al concluir, el sistema confirma todas las filas válidas y devuelve un resumen con total de filas leídas, productos creados, cantidad de errores y el detalle de cada fila rechazada (número de fila, nombre y motivo).
+  2. El sistema valida que el archivo tenga extensión `.xlsx`, no esté vacío, normaliza las cabeceras y comprueba la presencia obligatoria de las columnas de nombre y precio, admitiendo como columnas opcionales descripción, stock, categoría, marca, envío gratis, cuotas sin interés, alícuota de IVA, especificaciones técnicas (en formato estructurado o texto por grupos) y múltiples URLs de imagen (en la columna principal separadas por barra vertical `|` o salto de línea, además de columnas adicionales de imagen `2` a `6`).
+  3. El sistema procesa cada fila con aislamiento transaccional independiente por fila: valida todos los campos obligatorios y opcionales, busca o crea automáticamente la categoría indicada sin distinguir mayúsculas ni minúsculas (dejando sin categoría / `"General"` si se omite o indica `"General"`), y crea el producto vigente o actualiza el producto vigente homónimo incorporando las URLs de imagen nuevas sin duplicados hasta completar el máximo de **6 imágenes** por producto.
+  4. Al concluir, el sistema confirma todas las filas válidas y devuelve un resumen con total de filas leídas, productos creados, productos actualizados, cantidad de errores y el detalle de cada fila rechazada (número de fila, nombre y motivo).
   *(Esta operación masiva queda explícitamente excluida del deshacer rápido `Ctrl+Z`.)*
 
 - **Subflujo G — Deshacer último cambio de producto (`Ctrl+Z` / acción Deshacer):**
-  1. Durante la sesión administrativa activa y dentro de la sección de inventario de productos (con pila independiente de categorías y órdenes), el Administrador solicita revertir el último cambio de producto (edición de atributos de negocio, ajuste de existencias o baja lógica).
+  1. Durante la sesión administrativa activa y dentro de la sección de inventario de productos (con pila independiente de categorías y órdenes), el Administrador solicita revertir el último cambio de producto (alta como baja lógica, edición de atributos de negocio, ajuste de existencias o baja lógica).
   2. El sistema adquiere bloqueo exclusivo sobre el producto objetivo y aplica la compensación segura:
      - Si la acción incluyó un cambio de **existencias**, aplica la diferencia relativa (*delta*) sobre el stock actual —nunca sobrescritura absoluta— para preservar ventas o restituciones concurrentes.
      - Si la acción fue una **baja lógica**, reactiva la vigencia del producto.
-     - Si la acción fue una **edición de atributos**, restaura nombre, precio, descripción y categoría previa (si la categoría anterior sigue existiendo; en caso contrario mantiene la categoría por defecto `"General"`). Los archivos de imagen ya eliminados físicamente del almacenamiento no se recuperan.
+     - Si la acción fue una **edición de atributos**, restaura nombre, precio, descripción, marca, envío gratis, cuotas sin interés, alícuota de IVA, especificaciones técnicas y categoría previa (si la categoría anterior sigue existiendo; en caso contrario mantiene `"General"`). Los archivos de imagen ya eliminados físicamente del almacenamiento no se recuperan.
+
+- **Subflujo H — Gestión de banners promocionales:**
+  1. **Alta de banner:** El Administrador proporciona título obligatorio, placa visual panorámica recomendada `4:1` (mediante archivo gráfico admitido de hasta 5 MB o URL válida), enlace de destino opcional (ruta interna de la tienda o enlace externo) y estado inicial (activo por defecto); el sistema asigna el siguiente orden correlativo único y persiste el banner.
+  2. **Edición y activación/pausa:** El Administrador actualiza título, enlace, visibilidad (`activo`) o reemplaza la imagen del banner (eliminando el archivo local anterior si fue sustituido).
+  3. **Reordenamiento:** El Administrador define el nuevo orden de aparición en el carrusel y el sistema normaliza y persiste la secuencia correlativa.
+  4. **Eliminación:** El Administrador elimina un banner existente; el sistema borra el registro, limpia su imagen local del almacenamiento si correspondía y renormaliza el orden restante.
 
 #### Extensiones (Flujos alternativos y excepciones)
-- **A1/B1. Imagen con formato no admitido:** El sistema ignora únicamente los archivos cuya extensión no corresponda a los formatos gráficos permitidos, registra una advertencia y completa el resto de la operación.
-- **B2/C1/D1. Producto inexistente:** El sistema rechaza la operación informando que el producto no existe.
+- **A1/B1. Imagen con formato no admitido, URL inválida o exceso sobre 6 imágenes:** Los archivos con extensión no permitida se descartan con advertencia; las URLs externas con esquema inválido se rechazan; cualquier imagen que exceda el tope de 6 por producto se omite preservando las 6 primeras.
+- **A2/B2. Cuotas sin interés, alícuota de IVA o especificaciones técnicas inválidas:** El sistema rechaza la operación informando el error de validación sin alterar datos persistidos.
+- **B3/C1/D1. Producto inexistente:** El sistema rechaza la operación informando que el producto no existe.
 - **C2. Existencias negativas:** El sistema rechaza el ajuste por violar la regla de inventario no negativo.
 - **E1. Categoría inexistente al renombrar o eliminar:** El sistema rechaza la operación informando que la categoría solicitada no existe.
-- **E2. Nombre de categoría vacío o duplicado (sin distinguir mayúsculas ni minúsculas) al crear, renombrar o restaurar:** El sistema rechaza la operación sin modificar la estructura de categorías.
+- **E2. Nombre de categoría vacío, reservado (`"General"`) o duplicado (sin distinguir mayúsculas ni minúsculas) al crear, renombrar o restaurar:** El sistema rechaza la operación sin modificar la estructura de categorías.
 - **E3. Conflicto parcial o imposibilidad al deshacer:** Si al restaurar una categoría eliminada su nombre ya fue tomado por otra categoría, el sistema rechaza la restauración; si algunos productos originales ya fueron reasignados a otra categoría, el sistema restaura los restantes e informa cuántos productos se reasociaron y cuántos se omitieron.
 - **F1. Archivo inválido, vacío o sin columnas obligatorias:** El sistema rechaza toda la importación sin modificar la base de datos.
-- **F2. Fila individual con datos inválidos (nombre vacío, precio o stock negativo/no numérico):** El sistema revierte únicamente esa fila, registra el error en el reporte y continúa con las filas restantes.
+- **F2. Fila individual con datos inválidos (nombre vacío, precio o stock negativo/no numérico, cuota o alícuota IVA no permitida, especificaciones malformadas o URL inválida):** El sistema revierte únicamente esa fila, registra el error en el reporte y continúa con las filas restantes.
 - **G1. Conflicto de inventario al deshacer cambio de producto:** Si aplicar la compensación relativa (*delta*) de existencias dejaría el stock del producto por debajo de cero debido a ventas concurrentes, el sistema rechaza la reversión sin alterar el producto ni sus existencias.
 - **G2. Categoría previa eliminada al revertir edición de producto:** El sistema restaura los restantes atributos del producto, conserva su asignación a `"General"` e informa la omisión de la categoría eliminada.
+- **H1. Banner inexistente o archivo de banner fuera de formato/límite de 5 MB:** El sistema rechaza la operación sin modificar los banners existentes.
 
 ---
 
@@ -283,10 +293,10 @@ flowchart LR
   2. El sistema verifica la elegibilidad comercial de la orden bajo bloqueo exclusivo y actualiza su seguimiento logístico.
   3. **Deshacer último cambio logístico (`Ctrl+Z` / acción Deshacer):** Dentro de la sección de órdenes de la sesión activa (pila independiente), el Administrador puede revertir el último cambio de estado logístico; el sistema verifica bajo bloqueo exclusivo que la orden siga siendo elegible (pagada o enviada) y que no haya sido modificada concurrentemente antes de restaurar el estado logístico anterior. *(Ni la eliminación física del Subflujo E ni los reembolsos de `CU-06` admiten deshacer.)*
 
-- **Subflujo C — Emisión y reenvío por correo de comprobante de compra interno no fiscal (PDF A4):**
+- **Subflujo C — Emisión y reenvío por correo de comprobante de compra interno no fiscal (PDF A4 con desglose Ley 27.743):**
   1. **Descarga directa:** El Administrador solicita el comprobante de compra en formato PDF de una orden elegible (pagada, enviada, entregada o reembolsada).
-  2. El sistema verifica la elegibilidad comercial de la orden, recupera los datos del cliente, modalidad y dirección de entrega, líneas de detalle con precios históricos congelados, costo de envío, total y referencia de pago, y genera dinámicamente un documento PDF A4 descargable con numeración derivada, leyenda obligatoria de comprobante interno no fiscal y sello `ANULADO - REEMBOLSADO` cuando la orden se encuentre reembolsada (sin modificar registros persistidos).
-  3. **Reenvío manual por correo al Cliente:** Alternativamente, el Administrador solicita reenviar el comprobante de una orden elegible al correo electrónico registrado del Cliente. El sistema verifica la elegibilidad comercial de la orden y la presencia de correo electrónico del Cliente, genera dinámicamente el PDF (con sello `ANULADO - REEMBOLSADO` si la orden está reembolsada), lo despacha adjunto junto con el enlace de descarga mediante **Servicio de Correo SMTP** y confirma el envío al Administrador sin modificar registros persistidos.
+  2. El sistema verifica la elegibilidad comercial de la orden, recupera los datos del cliente, modalidad y dirección de entrega, líneas de detalle con precios históricos congelados, costo de envío, total y referencia de pago, y genera dinámicamente un documento PDF A4 descargable con numeración derivada, importes en formato monetario argentino (`ARS`), bloque informativo de **Transparencia Fiscal (Ley 27.743)** (`Subtotal sin Impuestos Nacionales` e `IVA contenido estimado`), leyenda obligatoria de comprobante interno no fiscal y sello `ANULADO - REEMBOLSADO` cuando la orden se encuentre reembolsada (sin modificar registros persistidos).
+  3. **Reenvío manual por correo al Cliente:** Alternativamente, el Administrador solicita reenviar el comprobante de una orden elegible al correo electrónico registrado del Cliente. El sistema verifica la elegibilidad comercial de la orden y la presencia de correo electrónico del Cliente, genera dinámicamente el PDF (con desglose Ley 27.743 y sello `ANULADO - REEMBOLSADO` si la orden está reembolsada), lo despacha adjunto junto con el enlace de descarga mediante **Servicio de Correo SMTP** y confirma el envío al Administrador sin modificar registros persistidos.
 
 - **Subflujo D — Emisión de etiqueta térmica de envío (PDF 100 × 150 mm):**
   1. El Administrador solicita la etiqueta logística de despacho para una orden.
@@ -372,9 +382,9 @@ flowchart LR
 
 ## 3. Casos de Uso en Formato Breve
 
-### CU-08: Consultar Catálogo Público
+### CU-08: Consultar Catálogo, Filtrado Facetado y Compartir Producto
 - **Actor principal:** Cliente.
-- **Descripción breve:** El Cliente consulta públicamente el catálogo de ElectroStore para explorar productos vigentes con existencias disponibles. Puede filtrar el listado por categoría o término de búsqueda en el nombre, ordenar los resultados por precio (ascendente o descendente) o por últimos ingresos, y consultar la ficha detallada de un producto específico con su descripción, precio, disponibilidad y galería ordenada de imágenes. Los productos dados de baja lógica nunca se exhiben y los productos sin existencias permanecen ocultos en la vista estándar de tienda.
+- **Descripción breve:** El Cliente explora la tienda pública encabezada por el **carrusel de banners promocionales activos** (oculto durante búsquedas por texto) y el catálogo de productos vigentes con existencias disponibles. Puede filtrar mediante **facetas combinables** —categoría física o categoría virtual `"General"`, término de búsqueda, rango de precios (`Min`/`Max`), toggles (*Cuotas sin interés*, *Envío gratis*, *Retiro inmediato*), multiselección de cuotas (`3`, `6`, `9`, `12`, `18`) y multiselección de marcas con contadores dinámicos `(N)`— y ordenar por relevancia, precio ascendente/descendente o últimos ingresos. Cada tarjeta y ficha exhibe el precio final en ARS, el **Precio sin Impuestos Nacionales** (Ley 27.743) y las cuotas sin interés calculadas cuando correspondan. Al abrir la ficha detallada del producto (PDP), visualiza su **galería ordenada de hasta 6 imágenes** (con miniaturas, zoom y lightbox), especificaciones técnicas destacadas en tarjetas y acordeones desplegables (con fallback a Descripción abierta si no hay especificaciones cargadas), estimador de envío y **menú para compartir el producto** (WhatsApp, Telegram o copiar enlace) respaldado por metadatos sociales (Open Graph) con foto principal, nombre y precio. Los productos dados de baja lógica nunca se exhiben y los productos sin existencias permanecen ocultos en el catálogo estándar.
 
 ### CU-09: Consultar Métricas de Ventas
 - **Actor principal:** Administrador.

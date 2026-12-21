@@ -1,7 +1,7 @@
 # 05 — Diagramas de Secuencia del Sistema (DSS — Caja Negra)
 
 > **Metodología:** Spec-Driven Development (SDD) — Diagramas de Secuencia del Sistema (DSS) según **Craig Larman** (*Applying UML and Patterns*).  
-> **Principio de caja negra:** En todos los diagramas de este documento, `:Sistema ElectroStore` se trata estrictamente como una **caja negra**. No se exponen clases internas, routers, repositorios ni tablas SQL; únicamente se modelan los actores externos, las operaciones del sistema definidas en [03-contratos-operacion.md](./03-contratos-operacion.md) (`CO-01` a `CO-07`) y los retornos observables.
+> **Principio de caja negra:** En todos los diagramas de este documento, `:Sistema ElectroStore` se trata estrictamente como una **caja negra**. No se exponen clases internas, routers, repositorios ni tablas SQL; únicamente se modelan los actores externos, las operaciones del sistema definidas en [03-contratos-operacion.md](./03-contratos-operacion.md) (`CO-01` a `CO-16`) y los retornos observables.
 
 ---
 
@@ -45,18 +45,37 @@ Modela las operaciones administrativas sobre el ciclo comercial, el seguimiento 
 
 ---
 
-## 5. Matriz de Trazabilidad (DSS ↔ Casos de Uso ↔ Contratos de Operación)
+## 5. DSS-05 — Importación Masiva Excel Multi-Imagen y Especificaciones (`CU-04` Subflujo F / `CO-15`)
+
+Modela la carga masiva `.xlsx` desde el panel administrativo con validación por fila aislada (*savepoint*), creación o actualización (*upsert*) de productos con alícuota IVA, cuotas, especificaciones técnicas y hasta 6 URLs externas de imagen sin duplicados (`RN-19`, `RN-20`, `RN-21`, `RN-22`).
+
+![DSS-05 — Importación Masiva Excel Multi-Imagen y Especificaciones](./diagramas/05g-dss-importar-excel.svg)
+
+---
+
+## 6. DSS-06 — Carga de Ficha de Producto (PDP), Open Graph y Compartir (`CU-08` / Specs `09`, `14`, `15`)
+
+Modela la consulta de un producto específico por un cliente (o un cliente de mensajería para previsualización social), la obtención de su galería ordenada de hasta 6 imágenes, especificaciones técnicas y precio neto sin impuestos nacionales, la cotización opcional de envío y el descubrimiento de productos relacionados.
+
+![DSS-06 — Carga de Ficha de Producto (PDP), Open Graph y Compartir](./diagramas/05h-dss-ficha-producto.svg)
+
+---
+
+## 7. Matriz de Trazabilidad (DSS ↔ Casos de Uso ↔ Contratos de Operación)
 
 | Diagrama | Evento / Operación del Sistema | Caso de Uso | Contrato de Operación | Reglas Clave |
 | :--- | :--- | :--- | :--- | :--- |
 | **DSS-01** | `cotizarEnvio(codigoPostal, peso, valor)` | `CU-01` | — *(consulta previa a `CO-01`)* | `RN-11` |
 | **DSS-01** | `crearOrden(items, tipoEnvio, direccionEntrega, datosCliente, claveIdempotencia)` | `CU-01` | `CO-01` | `RN-02`, `RN-04`, `RN-05`, `RN-09`, `RN-10`, `RN-11` |
 | **DSS-01** | `consultarEstadoPago(ordenId)` | `CU-01` | — *(consulta pública de solo lectura)* | `RN-14` |
-| **DSS-02** | `procesarWebhookPago(pagoExternoId, firma, solicitudId)` | `CU-02`, `CU-07` | `CO-02` | `RN-01`, `RN-04`, `RN-07`, `RN-08` |
+| **DSS-01** | `generarComprobantePDF(ordenId, comprobanteToken)` | `CU-01` | `CO-13` | `RN-10`, `RN-18`, `RN-19` |
+| **DSS-02** | `procesarWebhookPago(pagoExternoId, firma, solicitudId)` | `CU-02`, `CU-07` | `CO-02` | `RN-01`, `RN-04`, `RN-07`, `RN-08`, `RN-18`, `RN-19` |
 | **DSS-03** | `liberarOrdenesExpiradas(instanteActual)` | `CU-03` | `CO-03` | `RN-04`, `RN-05` |
 | **DSS-03** | `verificarStockBajo(umbralMinimo)` | `CU-07` | `CO-06` | `RN-01`, `RN-03` |
-| **DSS-03** | `procesarReembolso(ordenId)` | `CU-06` | `CO-05` | `RN-04`, `RN-14` |
+| **DSS-03** | `procesarReembolso(ordenId)` | `CU-06` | `CO-05` | `RN-04`, `RN-14`, `RN-18`, `RN-19` |
 | **DSS-04** | `actualizarEstadoOrden(ordenId, nuevoEstado)` | `CU-05` (Subflujo A) | `CO-04` | `RN-04`, `RN-14` |
-| **DSS-04** | `actualizarEstadoEnvio(ordenId, nuevoEstadoEnvio)` | `CU-05` (Subflujo B) | `CO-04` *(nota complementaria)* | `RN-12`, `RN-14` |
-| **DSS-04** | `emitirFacturaPDF(ordenId)` / `emitirEtiquetaEnvioPDF(ordenId)` | `CU-05` (Subflujos C y D) | — *(generación de solo lectura)* | `RN-10`, `RN-14` |
+| **DSS-04** | `actualizarEstadoEnvio(ordenId, nuevoEstadoEnvio)` | `CU-05` (Subflujo B) | `CO-04`, `CO-12` | `RN-12`, `RN-14`, `RN-17` |
+| **DSS-04** | `generarComprobantePDF(ordenId)` / `emitirEtiquetaEnvioPDF(ordenId)` / `reenviarComprobantePDF(ordenId)` | `CU-05` (Subflujos C, D y F) | `CO-13` | `RN-10`, `RN-14`, `RN-18`, `RN-19` |
 | **DSS-04** | `eliminarOrden(ordenId)` | `CU-05` (Subflujo E) | `CO-07` | `RN-04`, `RN-06`, `RN-14` |
+| **DSS-05** | `importarCatalogoExcel(archivoXlsx)` | `CU-04` (Subflujo F) | `CO-15` | `RN-02`, `RN-14`, `RN-16`, `RN-19`, `RN-20`, `RN-21`, `RN-22` |
+| **DSS-06** | `consultarFichaProducto(productoId)` / `cotizarEnvio(...)` | `CU-08` | — *(lectura pública + SSR Open Graph)* | `RN-01`, `RN-03`, `RN-19`, `RN-20`, `RN-21`, `RN-22` |

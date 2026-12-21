@@ -1,13 +1,13 @@
 # 06 — Documento de Arquitectura del Software (SAD — ElectroStore)
 
 > **Metodología:** Spec-Driven Development (SDD) — Documento de Arquitectura del Software (SAD) inspirado en las vistas arquitectónicas de **Craig Larman** (*Applying UML and Patterns*) y el modelo 4+1.  
-> **Alcance:** Refleja fielmente la arquitectura **actual** del repositorio ([backend/app/main.py](../../backend/app/main.py), [backend/app/andreani.py](../../backend/app/andreani.py), [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py), [docker-compose.yml](../../docker-compose.yml) y [frontend/package.json](../../frontend/package.json)) junto con sus decisiones arquitectónicas clave (ADRs).
+> **Alcance:** Refleja fielmente la arquitectura **actual** del repositorio ([backend/app/main.py](../../backend/app/main.py), [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py), [backend/app/andreani.py](../../backend/app/andreani.py), [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py), [docker-compose.yml](../../docker-compose.yml) y [frontend/package.json](../../frontend/package.json)) junto con sus decisiones arquitectónicas clave (ADRs).
 
 ---
 
 ## 1. Vista Lógica (Capas y Componentes)
 
-ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un frontend SPA/SSR en **Next.js 16 + React 19** y una API REST en **FastAPI**. En el estado actual del backend, las capas de enrutamiento, esquemas Pydantic, modelos ORM SQLAlchemy, lógica de negocio, plantillas de correo, generación de PDF y programación de tareas coexisten concentradas en el monolito [backend/app/main.py](../../backend/app/main.py) (~2.537 líneas), apoyado por módulos dedicados para configuración, sesión de BD, firma HMAC y cotización logística.
+ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un frontend SPA/SSR en **Next.js 16 + React 19** y una API REST en **FastAPI**. En el estado actual del backend, las capas de enrutamiento, esquemas Pydantic, modelos ORM SQLAlchemy, lógica de negocio, plantillas de correo y programación de tareas coexisten en [backend/app/main.py](../../backend/app/main.py) (~4.236 líneas), apoyado por módulos dedicados para configuración, sesión de BD, firma HMAC, cotización logística y emisión de comprobantes PDF (`comprobante_pdf.py`).
 
 ![Vista Lógica — Capas y Componentes de ElectroStore](./diagramas/06a-vista-logica.svg)
 
@@ -19,8 +19,12 @@ ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un fronte
 | Motor y sesiones de BD | [backend/app/db/session.py](../../backend/app/db/session.py) | `SessionLocal`, `Base`, pool síncrono (`pool_size=10`, `max_overflow=20`, `pool_pre_ping=True`). |
 | Validación HMAC de webhooks | [backend/app/security/webhook_signature.py](../../backend/app/security/webhook_signature.py) | Wrapper del validador oficial del SDK de Mercado Pago. |
 | Cotizador logístico Andreani | [backend/app/andreani.py](../../backend/app/andreani.py) | Cliente `httpx.AsyncClient` con modo *mock* blindado cuando `ANDREANI_CONTRATO` está vacío o en `TEST`. |
-| Monolito principal (rutas, ORM, negocio, SMTP, PDF, scheduler) | [backend/app/main.py](../../backend/app/main.py) | Concentra los 6 modelos SQLAlchemy, 28 endpoints, lógica de reservas/pagos/reembolsos, `FastMail`, `FPDF` y `AsyncIOScheduler`. |
+| Comprobantes PDF y tokens HMAC | [backend/app/comprobante_pdf.py](../../backend/app/comprobante_pdf.py) | Emisión en memoria con **`fpdf2`** (`FPDF`) de comprobantes internos A4 no fiscales (`RN-18`) en formato ARS (`$ 1.234,56`) con desglose de Transparencia Fiscal (Ley 27.743: `Subtotal sin Impuestos Nacionales` e `IVA contenido estimado`), sello `ANULADO - REEMBOLSADO` y firma/validación HMAC-SHA256 (`comprobanteToken`). |
+| Monolito principal (rutas, ORM, negocio, SMTP, etiquetas, scheduler) | [backend/app/main.py](../../backend/app/main.py) | Concentra los 7 modelos SQLAlchemy (`Categoria`, `Producto`, `ProductoImagen`, `Usuario`, `Orden`, `ItemOrden`, `Banner`), 43 endpoints, lógica de reservas/pagos/reembolsos, Undo `CO-08..CO-12`, importación Excel multi-imagen (`CO-15`), `FastMail` y `AsyncIOScheduler`. |
 | Monitoreo de stock standalone | [backend/verificar_stock.py](../../backend/verificar_stock.py) | Script ejecutable por cron externo con `smtplib` y umbral `< 5`. |
+| SSR Open Graph de PDP | [frontend/src/app/productos/[id]/page.tsx](../../frontend/src/app/productos/[id]/page.tsx) | Server Component Next.js con `generateMetadata`: consulta `GET /api/productos/{id}` (`cache: 'no-store'`) y emite `og:title`, `og:description`, `og:image` (imagen principal índice `0` resuelta a URL absoluta) y `twitter:card=summary_large_image` para vistas previas enriquecidas en WhatsApp y Telegram. |
+| Carga híbrida de imágenes | [frontend/src/lib/config.ts](../../frontend/src/lib/config.ts) | Helper central `resolveImageUrl`: preserva intactas URLs externas `http://`, `https://`, `data:` y `blob:` (complementado con `referrerPolicy="no-referrer"` en `<img>` para CDNs de terceros) y antepone `NEXT_PUBLIC_API_URL` únicamente a rutas relativas locales (`/static/images/*`). |
+| Módulos UI de PDP y portada | [frontend/src/components/pdp/](../../frontend/src/components/pdp/), [frontend/src/components/HeroBannerCarousel.tsx](../../frontend/src/components/HeroBannerCarousel.tsx) | Componentes cohesionados: `ProductGallery`, `ProductShareMenu`, `ProductSpecsAccordion`, `ProductTechSpecs`, `ProductPurchasePanel`, `ProductShippingEstimator`, `RelatedProducts`, `HeroBannerCarousel`, `AdminBannersTab` y `AdminTechSpecsEditor`. |
 
 ### Invariantes físicas de persistencia (PostgreSQL y SQLAlchemy)
 
@@ -31,6 +35,7 @@ ElectroStore sigue una arquitectura cliente-servidor desacoplada entre un fronte
 | **`usuarios.email`** | `UNIQUE` + índice (`unique=True, index=True`). | Identifica de forma unívoca a cada `Cliente` reutilizado en el checkout. |
 | **Cascadas (`ON DELETE CASCADE`)** | `producto_imagenes.producto_id -> productos.id` (`cascade="all, delete-orphan"`, ordenado por `orden`) y `items_orden.orden_id -> ordenes.id` (`cascade="all, delete-orphan"`). | Mantiene integridad de composiciones al eliminar imágenes o al ejecutar `eliminarOrden` (`CO-07`). |
 | **FKs sin cascada (protección histórica)** | `productos.categoria_id -> categorias.id` (nullable, indexado), `ordenes.usuario_id -> usuarios.id` (nullable) e `items_orden.producto_id -> productos.id` (indexado). | Impide borrar físicamente productos referenciados por ventas pasadas y respalda el borrado lógico (`RN-03`, `RN-13`). |
+| **Columnas enriquecidas en `productos` y tabla `banners`** | `productos`: `marca VARCHAR(80)`, `envio_gratis BOOLEAN DEFAULT FALSE`, `cuotas_sin_interes INT DEFAULT 0`, `alicuota_iva NUMERIC(5,2) DEFAULT 21.0`, `especificaciones_tecnicas JSONB DEFAULT '[]'::jsonb`; tabla `banners` (`orden` correlativo único). | Migraciones idempotentes (`ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT EXISTS`) al iniciar la aplicación sin pérdida de datos. |
 | **Pool de conexiones (`session.py`)** | `pool_size=10`, `max_overflow=20`, `pool_pre_ping=True`, `pool_recycle=1800`, `autocommit=False`, `autoflush=False`, `expire_on_commit=False`. | Reutilización segura de conexiones en [backend/app/db/session.py](../../backend/app/db/session.py) con reciclaje cada 30 min y detección automática de conexiones caídas. |
 
 ---

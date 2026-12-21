@@ -25,22 +25,24 @@
   <text x="650.0" y="122.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="15.0" font-weight="700" text-anchor="middle" fill="#0F172A">ElectroStore</text>
 </g>
   <!-- Capa 1b: aristas no-secuencia (asociaciones, transiciones, conectores) -->
-<line x1="122.0" y1="187.8" x2="375.3" y2="166.3" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="122.0" y1="197.3" x2="376.4" y2="247.0" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="188.0" y1="443.7" x2="375.4" y2="421.6" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="188.0" y1="468.3" x2="375.9" y2="502.6" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="122.0" y1="701.9" x2="380.9" y2="596.2" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="122.0" y1="712.9" x2="375.6" y2="680.4" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="122.0" y1="723.8" x2="376.0" y2="765.5" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="122.0" y1="734.8" x2="381.8" y2="848.3" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="813.0" y1="246.4" x2="1160.0" y2="173.5" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="814.5" y1="251.8" x2="1160.0" y2="288.5" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="805.7" y1="257.7" x2="1160.0" y2="419.2" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="811.7" y1="339.6" x2="1160.0" y2="433.5" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="796.6" y1="345.8" x2="1160.0" y2="582.1" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="811.8" y1="509.6" x2="1160.0" y2="602.0" stroke="#1E293B" stroke-width="1.45"/>
-<line x1="786.8" y1="754.8" x2="1160.0" y2="450.6" stroke="#1E293B" stroke-width="1.45"/>
-<polyline points="815.0,505.0 950.0,505.0 950.0,335.0 817.0,335.0" fill="none" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow-blue)"/>
+<line x1="122.0" y1="187.8" x2="370.3" y2="166.6" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="122.0" y1="197.3" x2="371.4" y2="247.0" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="188.0" y1="443.7" x2="370.4" y2="421.6" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="188.0" y1="468.3" x2="370.9" y2="502.6" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="122.0" y1="701.9" x2="376.0" y2="597.5" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="122.0" y1="712.9" x2="370.6" y2="680.4" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="122.0" y1="723.8" x2="371.0" y2="765.5" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="122.0" y1="734.8" x2="376.9" y2="848.3" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="818.0" y1="246.4" x2="1160.0" y2="173.5" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="819.5" y1="251.8" x2="1160.0" y2="288.5" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="810.5" y1="257.7" x2="1160.0" y2="419.2" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="816.7" y1="339.6" x2="1160.0" y2="433.5" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="801.9" y1="345.6" x2="1160.0" y2="576.4" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="817.5" y1="509.0" x2="1160.0" y2="590.6" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="818.1" y1="673.8" x2="1160.0" y2="604.9" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="791.2" y1="754.8" x2="1160.0" y2="450.6" stroke="#1E293B" stroke-width="1.45"/>
+<line x1="812.3" y1="761.0" x2="1160.0" y2="616.3" stroke="#1E293B" stroke-width="1.45"/>
+<polyline points="820.0,505.0 950.0,505.0 950.0,335.0 822.0,335.0" fill="none" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#uml-open-arrow-blue)"/>
 <line x1="1230.0" y1="715.0" x2="1250.0" y2="462.0" stroke="#CA8A04" stroke-width="1.2" stroke-dasharray="5,4"/>
   <!-- Capa 2: nodos UML, cabeceras y barras de activación -->
 <g class="uml-actor-human">
@@ -60,40 +62,42 @@
   <text x="100.0" y="772.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.0" font-weight="700" text-anchor="middle" fill="#0F172A">Administrador</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="165.0" rx="220.0" ry="27.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.6"/>
-  <text x="595.0" y="169.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-08: Consultar Catálogo Público</text>
+  <ellipse cx="595.0" cy="165.0" rx="225.0" ry="32.5" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="595.0" y="160.9" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-08: Consultar Catálogo, Favoritos</text>
+  <text x="595.0" y="177.4" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">y Compartir Producto</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="250.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="250.0" rx="225.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="254.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-01: Procesar Compra y Checkout</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="335.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="335.0" rx="225.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="339.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-02: Confirmar o Rechazar Pago vía Webhook</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="420.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="420.0" rx="225.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="424.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-03: Liberar Órdenes Pendientes Expiradas</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="505.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="505.0" rx="225.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="509.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-07: Monitorear y Alertar Stock Bajo y Agotado</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="590.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
-  <text x="595.0" y="594.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-04: Gestionar Catálogo e Importación Masiva</text>
+  <ellipse cx="595.0" cy="590.0" rx="225.0" ry="32.5" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <text x="595.0" y="586.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-04: Gestionar Catálogo, Banners</text>
+  <text x="595.0" y="602.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">e Importación (.xlsx)</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="678.0" rx="220.0" ry="32.5" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="678.0" rx="225.0" ry="32.5" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="674.0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-05: Gestionar Órdenes, Logística</text>
   <text x="595.0" y="690.5" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">y Comprobantes PDF</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="768.0" rx="220.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="768.0" rx="225.0" ry="27.0" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="772.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-06: Procesar Reembolso</text>
 </g>
 <g class="uml-use-case">
-  <ellipse cx="595.0" cy="855.0" rx="220.0" ry="27.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.6"/>
+  <ellipse cx="595.0" cy="855.0" rx="225.0" ry="27.0" fill="#F0FDF4" stroke="#1E293B" stroke-width="1.6"/>
   <text x="595.0" y="859.2" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.2" font-weight="600" text-anchor="middle" fill="#0F172A">CU-09: Consultar Métricas de Ventas</text>
 </g>
   <!-- Capa 3: bordes y divisores de marcos alt/opt/loop -->

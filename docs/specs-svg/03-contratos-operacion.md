@@ -421,7 +421,7 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 #### Modificación de atributos
 - **Compensación de inventario por delta:** Si `stockDelta != 0`, se actualizó `prod.stock = prod.stock + stockDelta` (nunca mediante sobrescritura absoluta del valor anterior), preservando íntegramente las ventas, reservas o restituciones ocurridas entre la edición original y el deshacer.
 - **Restauración de vigencia (deshacer baja lógica):** Si `atributosAnteriores` incluye `activo`, se actualizó `prod.activo = atributosAnteriores.activo` (reactivando un producto dado de baja lógica cuando `activo = verdadero`).
-- **Restauración de atributos de negocio:** Para cada campo provisto en `atributosAnteriores` (`nombre`, `precio`, `descripcion`), se restauró su valor anterior en `prod`.
+- **Restauración de atributos de negocio:** Para cada campo provisto en `atributosAnteriores` (detectado explícitamente vía `model_fields_set`: `nombre`, `precio`, `descripcion`, `marca`, `envio_gratis`, `cuotas_sin_interes`, `alicuota_iva`, `especificaciones_tecnicas`), se validó y restauró su valor anterior en `prod`.
 - **Resolución defensiva de categoría previa:** Si `atributosAnteriores` solicita restaurar una categoría (`actualizarCategoria = verdadero`):
   - Si `categoriaIdAnterior` es `NULL` o corresponde a una `Categoria` existente `cat`, se actualizó `prod.categoria_id = categoriaIdAnterior` (`categoria_omitida = falso`).
   - Si `categoriaIdAnterior` ya no existe (categoría eliminada en el ínterin), se conservó `prod.categoria_id = NULL` (`"General"`) y se informó `categoria_omitida = verdadero`.
@@ -489,12 +489,13 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 
 #### Creación de instancias
 - No se creó ninguna instancia persistente en base de datos.
-- Se generó dinámicamente en memoria un documento binario PDF A4 conteniendo:
+- Se generó dinámicamente en memoria con `fpdf2` un documento binario PDF A4 conteniendo:
   - Encabezado de **ElectroStore**, numeración derivada (`CMP-{ordenId:06d}`), fecha de compra/emisión, estado comercial y referencia de pago confirmada (`id_pago` cuando exista).
   - Leyenda obligatoria visible: *"Documento interno no válido como factura fiscal"*.
-  - Datos del comprador (`Cliente.nombre`, `Cliente.email`, `Cliente.telefono` cuando exista cliente asociado) y datos de entrega (`Retiro en local` o dirección formateada a partir de `Orden.direccion_envio`).
-  - Tabla de líneas de `ItemOrden` con cantidad, `ItemOrden.precio_unitario` histórico congelado, subtotal por ítem, `Orden.costo_envio` (cuando corresponda) y `Orden.total` persistido.
   - Sello prominente de anulación (`ANULADO - REEMBOLSADO`) cuando `o.estadoComercial == "reembolsado"`.
+  - Tarjetas paralelas de igual altura con datos del comprador (`Cliente.nombre`, `Cliente.email`, `Cliente.telefono` cuando exista) y datos de entrega (`Retiro en local` o dirección formateada a partir de `Orden.direccion_envio`).
+  - Tabla de líneas de `ItemOrden` (sin fila duplicada de costo de envío) con cantidad, `ItemOrden.precio_unitario` histórico congelado y subtotal por ítem, seguida del bloque de totales (`Subtotal productos`, `Costo de envío`, `TOTAL ABONADO (ARS)`), todos formateados en moneda argentina con punto de miles y coma decimal (`$ 1.234,56`).
+  - Recuadro informativo de **Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)** con `Subtotal sin Impuestos Nacionales` (calculado por ítem según `Producto.alicuota_iva`, o `21,0%` por defecto) e `IVA contenido estimado` (`max(0, subtotal_productos - subtotal_sin_impuestos)`), en formato ARS.
 - **Si `canal ∈ {"admin", "cliente"}`:** se entregó el PDF como respuesta descargable (`Content-Type: application/pdf`, `Content-Disposition: attachment; filename="comprobante_orden_{ordenId}.pdf"`, `Cache-Control: no-store`).
 - **Si `canal == "admin_reenvio"`:** se generó y transmitió mediante SMTP un correo electrónico efímero dirigido a `Cliente.email` adjuntando `comprobante_orden_{ordenId}.pdf` (con sello `ANULADO - REEMBOLSADO` si corresponde) e incluyendo el enlace directo de descarga con `comprobanteToken`, devolviendo confirmación al Administrador (`comprobante_enviado: true` y correo destinatario).
 
@@ -508,3 +509,84 @@ Una vez verificado el estado oficial del pago contra Mercado Pago (respuesta exi
 - Opera bajo lectura consistente (sin mutaciones de BD ni bloqueos de escritura `FOR UPDATE`) y genera el PDF completamente en memoria (`BytesIO` / `StreamingResponse` o adjunto en memoria) sin escribir archivos temporales persistentes en disco.
 - En el canal cliente, la verificación criptográfica HMAC en tiempo constante (`hmac.compare_digest`) se ejecuta **antes** de consultar la orden en base de datos, impidiendo la enumeración de órdenes o exposición de PII mediante identificadores secuenciales.
 - Al no modificar estado persistido ni tener efectos secundarios sobre el dominio, tanto la descarga como el reenvío manual quedan fuera del alcance de `RN-17` (Undo / `Ctrl+Z`).
+
+---
+
+## CO-14: `guardarProductoYGaleria`
+
+- **Operación:** `guardarProductoYGaleria(productoId?, datosProducto, especificacionesTecnicas, imagenesExistentesOrdenadas, archivosImagen, urlsExternas)`
+- **Referencias cruzadas:** `CU-04` (Subflujos A y B), `RN-02`, `RN-13`, `RN-19`, `RN-20`, `RN-21`, `RN-22`
+- **Implementación de referencia:** `POST /api/productos`, `PUT /api/admin/productos/{producto_id}` y `PUT /api/productos/{producto_id}` en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. En edición (`productoId` informado), existe un `Producto` `prod` con identificador `productoId` (`404` si no existe).
+3. Si se informa `categoriaId` no vacío/no nulo, existe una `Categoria` con ese identificador (`404` si no existe); si se envía vacío/`null`/`general`, desvincula hacia la categoría virtual `"General"`.
+4. Si se informan los atributos enriquecidos: `marca` tiene longitud `<= 80`; `cuotas_sin_interes ∈ {0, 3, 6, 9, 12, 18}`; `alicuota_iva ∈ {0.0, 10.5, 21.0}`; `especificaciones_tecnicas` cumple el esquema `list[{ grupo, items: [{ clave, valor }] }]` sin grupos sin nombre con ítems ni ítems incompletos (`422` en caso contrario).
+5. Toda URL externa suministrada en `imagen_url` o `imagenes_urls` (separadas por `|` o salto de línea `\n`) comienza con `http://` o `https://` (`400` si el esquema es inválido).
+
+### Postcondiciones
+
+#### Creación de instancias
+- En alta (`POST`): se creó una instancia `prod` de `Producto` con `prod.activo = verdadero`.
+- Por cada archivo gráfico admitido (`.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`) y cada URL externa válida no duplicada agregada hasta completar el tope `MAX_IMAGENES_POR_PRODUCTO = 6`, se creó una instancia `img` de `ImagenProducto` asociada a `prod`.
+
+#### Modificación de atributos
+- Se persistieron los atributos actualizados en `prod` (`nombre`, `precio`, `stock`, `categoria_id`, `descripcion`, `marca`, `envio_gratis`, `cuotas_sin_interes`, `alicuota_iva`, `especificaciones_tecnicas`, `activo`), devolviendo el campo derivado `precio_sin_impuestos` según `RN-19`.
+- En edición (`PUT`), cuando se envió `imagenes_existentes`, se asignó `img.orden = posicionEnArray` a las imágenes conservadas (quedando el índice `0` como imagen principal) y las nuevas imágenes (archivos y luego URLs externas no duplicadas) se anexaron correlativamente a continuación sin superar **6 imágenes** en total.
+
+#### Destrucción de instancias
+- En edición (`PUT`), toda `ImagenProducto` de `prod` cuyo identificador no figuró en `imagenes_existentes` (cuando el campo fue enviado explícitamente) fue destruida en BD y, si correspondía a un archivo local bajo `/static/images/`, su archivo fue eliminado del disco.
+
+#### Formación / Ruptura de asociaciones
+- Se actualizaron las composiciones `prod (1) *-- (0..6) img` y, si cambió la categoría, la asociación `Categoria (0..1) -- (0..*) prod`.
+
+### Garantías ACID y Concurrencia
+- La actualización del `Producto`, el reordenamiento/eliminación de registros `ProductoImagen` y la inserción de nuevas imágenes se confirman en una única transacción (`COMMIT`), previniendo URLs duplicadas dentro de la misma galería y respetando estrictamente el límite máximo de 6 imágenes.
+
+---
+
+## CO-15: `importarCatalogoExcel`
+
+- **Operación:** `importarCatalogoExcel(archivoXlsx)`
+- **Referencias cruzadas:** `CU-04` (Subflujo F), `RN-02`, `RN-16`, `RN-19`, `RN-20`, `RN-21`, `RN-22`
+- **Implementación de referencia:** `POST /api/productos/importar` (`importar_productos_excel`) en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. `archivoXlsx` tiene extensión `.xlsx`, contenido no vacío y es legible como libro Excel (`400` en caso contrario).
+3. Tras normalizar cabeceras (minúsculas, sin acentos, espacios a guiones bajos), existen al menos las columnas obligatorias `nombre` y `precio` (`400` si falta alguna).
+
+### Postcondiciones
+
+#### Creación y modificación de instancias (aisladas por fila)
+- Cada fila del archivo se procesó dentro de un `savepoint` independiente (`db.begin_nested()`):
+  - Si la fila incumplió cualquier validación (`nombre` vacío, `precio` vacío o `< 0`, `stock < 0`, `marca > 80`, `cuotas_sin_interes ∉ {0, 3, 6, 9, 12, 18}`, `alicuota_iva ∉ {0.0, 10.5, 21.0}`, `especificaciones_tecnicas` malformadas o URL externa inválida), se revirtió únicamente ese `savepoint`, registrándose `{ fila, nombre, error }` en `detalle_errores`.
+  - Para cada fila válida:
+    - Si informó `categoria` distinta de vacío y `"General"`, se reutilizó la `Categoria` existente (*case-insensitive*) o se creó una nueva con el siguiente `orden` correlativo.
+    - Se extrajeron y deduplicaron las URLs de imagen válidas desde la columna principal (`imagen_url` o alias `imagenes_urls`, `url_imagen`, `imagen`, `foto`, separando múltiples URLs por `|` o `\n`, **nunca por coma**) seguidas de las columnas opcionales `imagen_url_2`..`imagen_url_6`, acotando al máximo de **6 URLs**.
+    - **Si ya existía un `Producto` activo con igual `LOWER(TRIM(nombre))` (*upsert*):** se actualizaron los campos cuyas columnas vinieron presentes en la planilla y se agregaron las URLs de imagen aún no presentes en su galería hasta completar un máximo de **6 imágenes** (`actualizados += 1`).
+    - **Si no existía:** se creó una nueva instancia `prod` de `Producto` con `activo = verdadero` (aplicando defaults: `stock = 0`, `marca = None`, `envio_gratis = False`, `cuotas_sin_interes = 0`, `alicuota_iva = 21.0`, `especificaciones_tecnicas = []`) junto con sus `ImagenProducto` ordenadas desde `0` (`creados += 1`).
+- Se devolvió el resumen `{ total_filas, creados, actualizados, errores, detalle_errores }`.
+
+### Garantías ACID y Concurrencia
+- El uso de `savepoint` por fila (`BEGIN NESTED`) garantiza que un error de validación en una fila jamás corrompa ni descarte las filas válidas de la misma planilla; al finalizar el bucle se ejecuta un único `COMMIT` global (o `ROLLBACK` íntegro ante error de persistencia). Operación explícitamente excluida de `RN-17` (`Ctrl+Z`).
+
+---
+
+## CO-16: `gestionarBannersPromocionales`
+
+- **Operación:** `gestionarBannersPromocionales` (`crearBanner`, `actualizarBanner`, `reordenarBanners`, `eliminarBanner`)
+- **Referencias cruzadas:** `CU-04` (Subflujo H), `RN-23` y [12-carrusel-banners-promocionales.md](./12-carrusel-banners-promocionales.md)
+- **Implementación de referencia:** `POST /api/admin/banners`, `PUT /api/admin/banners/{banner_id}`, `PUT /api/admin/banners/reordenar` y `DELETE /api/admin/banners/{banner_id}` en [backend/app/main.py](../../backend/app/main.py).
+
+### Precondiciones
+1. El invocador posee autenticación válida de `Administrador` (`X-Admin-Token` válido).
+2. En alta/edición: `titulo` recortado es no vacío (`<= 120` chars); en alta debe suministrarse un archivo gráfico admitido (`.jpg`, `.jpeg`, `.png`, `.webp`, tamaño `<= 5 MB`) o una `imagen_url` válida (`/static/...`, `http://` o `https://`).
+3. En edición o eliminación: existe un `Banner` con `banner_id` (`404` si no existe).
+
+### Postcondiciones
+- **Alta (`201`):** se creó una nueva instancia `b` de `BannerPromocional` con `orden = max(orden) + 1` (o `0` si la tabla estaba vacía) y `activo` (`true` por defecto).
+- **Edición (`200`):** se actualizaron `titulo`, `enlace_url`, `activo` y/o la imagen (eliminando del disco la imagen local anterior si fue reemplazada).
+- **Reordenamiento (`200`):** se persistieron las nuevas posiciones y se devolvió la lista completa normalizada correlativamente `0, 1, 2, ...`.
+- **Eliminación (`204`):** se destruyó físicamente `b`, se eliminó su archivo local en `/static/images/` si correspondía y se renormalizó el orden de los banners restantes.
