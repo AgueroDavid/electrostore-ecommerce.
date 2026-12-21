@@ -50,38 +50,38 @@ def _verificar_fuentes() -> None:
 def generar_06a_vista_logica() -> Path:
     d = LarmanDiagram(
         title="ElectroStore — Vista Lógica: Capas y Componentes (UML 2.0)",
-        subtitle="Arquitectura actual: Next.js 16 (CSP/Headers + SSR OG) + FastAPI (admin_auth, file_validation, TrustedHost, comprobante_pdf) + PostgreSQL 15",
+        subtitle="Arquitectura actual: Next.js 16.5.3 standalone (CSP/HSTS) + FastAPI (admin_auth CSRF, file_validation 25 MB, fail-fast) + PostgreSQL 15",
         margin=42.0,
     )
     d.add_header(0, 0)
 
     # Paquete 1: Presentación (arriba)
     p_pres = d.uml_package(0, 82, 1360, 148, "Capa de Presentación (frontend/src/ + next.config.ts)", fill="#F8FAFC")
-    fe_cat = d.uml_component(28, 124, "Tienda Pública y PDP Modular", subtitle_lines=["Next.js 16 + CSP/Headers + SSR OG", "Gallery/ShareMenu/Specs + Banners //"], min_width=325)
-    fe_chk = d.uml_component(450, 124, "Checkout y Mis Compras", subtitle_lines=["Validación host init_point MP", "Consulta puntual orden_id + email"], min_width=330)
-    fe_adm = d.uml_component(885, 124, "Panel de Administración (/admin)", subtitle_lines=["Login/Logout Cookie HttpOnly", "Inventario, TechSpecs, Banners, Undo"], min_width=375)
+    fe_cat = d.uml_component(28, 124, "Tienda Pública y PDP Modular", subtitle_lines=["Next.js 16.5.3 + CSP/HSTS + SSR OG", "Banners sin // ni ctrl chars"], min_width=325)
+    fe_chk = d.uml_component(450, 124, "Checkout y Mis Compras", subtitle_lines=["init_point TLDs MP (sin user/port)", "Consulta puntual orden_id + email"], min_width=330)
+    fe_adm = d.uml_component(885, 124, "Panel de Administración (/admin)", subtitle_lines=["Cookie HttpOnly + Origin CSRF", "Inventario, TechSpecs, Banners, Undo"], min_width=375)
 
     # Paquete 2: Capa API y Seguridad
     p_api = d.uml_package(0, 266, 1360, 146, "Capa API y Seguridad (backend/app/main.py + security/)", fill="#F8FAFC")
-    c_cors = d.uml_component(28, 312, "CORS + TrustedHost", subtitle_lines=["Security Headers + StaticFiles"], min_width=220)
+    c_cors = d.uml_component(28, 312, "CORS + TrustedHost", subtitle_lines=["Proxy Headers + Security Headers"], min_width=220)
     c_rl = d.uml_component(295, 312, "SlowAPIMiddleware", subtitle_lines=["Global 200/min + límites ruta"], min_width=235)
-    c_rts = d.uml_component(575, 312, "Endpoints REST FastAPI", subtitle_lines=["47 rutas + Handler 500 + paginación"], min_width=265)
-    c_auth = d.uml_component(885, 312, "admin_auth.py", subtitle_lines=["Cookie HttpOnly + compare_digest"], min_width=185)
-    c_hmac = d.uml_component(1095, 312, "Seguridad y Archivos", subtitle_lines=["Webhook 300s + file_validation.py"], min_width=245)
+    c_rts = d.uml_component(575, 312, "Endpoints REST FastAPI", subtitle_lines=["47 rutas + fail-fast + logs sin PII"], min_width=265)
+    c_auth = d.uml_component(885, 312, "admin_auth.py", subtitle_lines=["Cookie HttpOnly + CSRF Origin 403"], min_width=185)
+    c_hmac = d.uml_component(1095, 312, "Seguridad y Archivos", subtitle_lines=["Webhook 300s + file_validation 25MB"], min_width=245)
 
     # Paquete 3: Lógica de Negocio (Monolito actual + comprobante_pdf.py)
     p_biz = d.uml_package(0, 452, 1360, 154, "Lógica de Negocio y Automatización (backend/app/main.py + comprobante_pdf.py)", fill="#FFFBEB")
-    b_ord = d.uml_component(24, 498, "Checkout y Reservas", subtitle_lines=["Topes OrdenCreate + FOR UPDATE", "_restaurar_stock_items"], min_width=240)
+    b_ord = d.uml_component(24, 498, "Checkout y Reservas", subtitle_lines=["Sin producto_id dup + Idem >= 16", "FOR UPDATE + compensación"], min_width=240)
     b_pay = d.uml_component(288, 498, "Pagos y Reembolsos", subtitle_lines=["confirmar_orden_pagada", "reembolsar_orden + SMTP PDF"], min_width=240)
-    b_cat = d.uml_component(552, 498, "Catálogo, Banners y Excel", subtitle_lines=["Specs JSONB (32 KB), IVA, 0..6", "Excel 5 MB / 5000 filas (OOXML)"], min_width=235)
+    b_cat = d.uml_component(552, 498, "Catálogo, Banners y Excel", subtitle_lines=["Imágenes post-commit + Specs 32KB", "openpyxl read_only (5MB / 5000)"], min_width=235)
     b_pdf = d.uml_component(812, 498, "Documentos PDF (fpdf2)", subtitle_lines=["comprobante_pdf.py (A4 + HMAC)", "+ Etiqueta térmica 100x150 mm"], min_width=255)
     b_sch = d.uml_component(1090, 498, "Scheduler y Cron", subtitle_lines=["AsyncIOScheduler (TTL / 08:00)", "+ backend/verificar_stock.py"], min_width=248)
 
     # Paquete 4 (abajo izquierda): Persistencia
     p_data = d.uml_package(0, 656, 620, 260, "Capa de Persistencia (backend/app/db/session.py)", fill="#F8FAFC")
-    d_orm = d.uml_component(28, 702, "SQLAlchemy 2.0 ORM", subtitle_lines=["7 modelos (incl. Banner) + Pool", "psycopg2 solo en mis-pedidos"], min_width=265)
-    d_pg = d.uml_database(360, 700, "PostgreSQL 15", subtitle_lines=["ecommerce_db (127.0.0.1:5433)", "FOR UPDATE / uq_idempotency"], min_width=225)
-    d_fs = d.uml_database(28, 810, "Disco Local", subtitle_lines=["backend/static/images/ (validado)"], min_width=240, fill="#F1F5F9")
+    d_orm = d.uml_component(28, 702, "SQLAlchemy 2.0 ORM", subtitle_lines=["7 modelos + Pool (psycopg2-binary)", "psycopg2 directo en mis-pedidos"], min_width=265)
+    d_pg = d.uml_database(360, 700, "PostgreSQL 15", subtitle_lines=["ecommerce_db (127.0.0.1:5433)", "FOR UPDATE / no-new-privileges"], min_width=225)
+    d_fs = d.uml_database(28, 810, "Disco Local", subtitle_lines=["backend/static/images/ (no symlink)"], min_width=240, fill="#F1F5F9")
 
     # Paquete 5 (abajo derecha): Integraciones Externas
     p_ext = d.uml_package(670, 656, 690, 260, "Integraciones Externas (HTTPS / TLS)", fill="#F8FAFC")
@@ -232,25 +232,25 @@ def generar_06c_vista_despliegue() -> Path:
     d.text_label(n_cli.cx, n_cli.top + 84, "Checkout / Mis Compras", size=10.8, anchor="middle", fill="#475569")
 
     n_adm = d.uml_node_3d(0, 260, 225, 110, "Navegador Admin", stereotype="«device»")
-    d.text_label(n_adm.cx, n_adm.top + 66, "Panel /admin + Cookie HttpOnly", size=10.8, anchor="middle", fill="#475569")
+    d.text_label(n_adm.cx, n_adm.top + 66, "Cookie HttpOnly + Origin CSRF", size=10.5, anchor="middle", fill="#475569")
 
     # Columna 2: Borde / Terminación TLS
     n_px = d.uml_node_3d(325, 165, 250, 145, "Reverse Proxy / Túnel", stereotype="«edge / TLS»", fill="#EFF6FF")
     d.text_label(n_px.cx, n_px.top + 68, "Nginx / Caddy / Cloudflare Tunnel", size=11.0, anchor="middle", fill="#334155")
-    d.text_label(n_px.cx, n_px.top + 88, "Terminación HTTPS", size=11.0, bold=True, anchor="middle", fill="#1D4ED8")
-    d.text_label(n_px.cx, n_px.top + 106, "Expone PUBLIC_API_URL", size=11.0, anchor="middle", fill="#475569")
+    d.text_label(n_px.cx, n_px.top + 88, "Terminación HTTPS (HSTS)", size=11.0, bold=True, anchor="middle", fill="#1D4ED8")
+    d.text_label(n_px.cx, n_px.top + 106, "FORWARDED_ALLOW_IPS acotado", size=10.5, anchor="middle", fill="#475569")
 
-    # Columna 3: Host de Aplicación (Single-Worker v1 · non-root)
-    n_host = d.uml_node_3d(685, 86, 330, 395, "Contenedores App (non-root)", stereotype="«executionEnvironment»", fill="#F8FAFC")
-    c_next = d.uml_component(715, 152, "Frontend Next.js 16 (nextjs)", subtitle_lines=[":3000 · SSR OG + CSP/Headers"], min_width=270)
-    c_fast = d.uml_component(715, 240, "Backend FastAPI (appuser)", subtitle_lines=[":8000 · TrustedHost + HMAC + Sched"], min_width=270, fill="#EFF6FF")
-    c_vol = d.uml_database(715, 332, "Volumen Local", subtitle_lines=["backend/static/images/"], min_width=130, fill="#F1F5F9")
+    # Columna 3: Host de Aplicación (Single-Worker v1 · non-root · RO)
+    n_host = d.uml_node_3d(685, 86, 330, 395, "Contenedores App (non-root RO)", stereotype="«executionEnvironment»", fill="#F8FAFC")
+    c_next = d.uml_component(715, 152, "Next.js 16.5.3 standalone (nextjs)", subtitle_lines=[":3000 · CSP/HSTS · sin devDeps"], min_width=270)
+    c_fast = d.uml_component(715, 240, "FastAPI / Uvicorn (appuser)", subtitle_lines=[":8000 · --proxy-headers · fail-fast"], min_width=270, fill="#EFF6FF")
+    c_vol = d.uml_database(715, 332, "Volumen Local", subtitle_lines=["static/images/ (RW)"], min_width=130, fill="#F1F5F9")
     c_cron = d.uml_component(860, 336, "Cron Externo", stereotype="«opcional»", subtitle_lines=["verificar_stock.py"], min_width=125)
 
     # Contenedor Docker PostgreSQL (debajo del Host)
     n_dock = d.uml_node_3d(685, 545, 330, 145, "Docker: ecommerce_db", stereotype="«container»", fill="#EFF6FF")
-    d.text_label(n_dock.cx, n_dock.top + 68, "PostgreSQL 15 Alpine (.env)", size=12.0, bold=True, anchor="middle", fill="#0F172A")
-    d.text_label(n_dock.cx, n_dock.top + 88, "Solo 127.0.0.1:5433 → 5432", size=11.0, anchor="middle", fill="#334155")
+    d.text_label(n_dock.cx, n_dock.top + 68, "PostgreSQL 15 (no-new-privileges)", size=11.2, bold=True, anchor="middle", fill="#0F172A")
+    d.text_label(n_dock.cx, n_dock.top + 88, "Solo 127.0.0.1:5433 → 5432 (.env)", size=10.8, anchor="middle", fill="#334155")
     d.text_label(n_dock.cx, n_dock.top + 108, "Volumen persistente: postgres_data", size=11.0, anchor="middle", fill="#475569")
 
     # Columna 4: Servicios Externos (HTTPS / TLS)
