@@ -1,6 +1,7 @@
 import os
 from io import BytesIO
 
+from PIL import Image
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -13,6 +14,12 @@ from app.main import Banner, app
 
 ADMIN_TOKEN = "secret-admin-test-token"
 ADMIN_HEADERS = {"X-Admin-Token": ADMIN_TOKEN}
+
+
+def _valid_image_bytes(fmt: str) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(15, 23, 42)).save(buf, format=fmt)
+    return buf.getvalue()
 
 
 @pytest.fixture()
@@ -81,7 +88,7 @@ def test_crear_banners_con_imagen_y_url_orden_correlativo_sin_duplicados(client,
             "enlace_url": "/?solo_cuotas=true",
             "activo": "true",
         },
-        files={"imagen": ("hero.png", BytesIO(b"\x89PNG\r\n\x1a\nfake-png-bytes"), "image/png")},
+        files={"imagen": ("hero.png", BytesIO(_valid_image_bytes("PNG")), "image/png")},
     )
     assert res1.status_code == 201, res1.text
     b1 = res1.json()
@@ -180,7 +187,7 @@ def test_editar_toggle_activo_y_reemplazar_imagen_banner(client, tmp_path):
         "/api/admin/banners",
         headers=ADMIN_HEADERS,
         data={"titulo": "Original", "enlace_url": "/?envio_gratis=true", "activo": "true"},
-        files={"imagen": ("v1.jpg", BytesIO(b"\xff\xd8\xffv1-bytes"), "image/jpeg")},
+        files={"imagen": ("v1.jpg", BytesIO(_valid_image_bytes("JPEG")), "image/jpeg")},
     ).json()
     archivo_v1 = tmp_path / "images" / os.path.basename(creado["imagen_url"])
     assert archivo_v1.exists()
@@ -202,7 +209,7 @@ def test_editar_toggle_activo_y_reemplazar_imagen_banner(client, tmp_path):
         f"/api/admin/banners/{creado['id']}",
         headers=ADMIN_HEADERS,
         data={"titulo": "Actualizado", "enlace_url": "", "activo": "true"},
-        files={"imagen": ("v2.webp", BytesIO(b"RIFF\x00\x00\x00\x00WEBP"), "image/webp")},
+        files={"imagen": ("v2.webp", BytesIO(_valid_image_bytes("WEBP")), "image/webp")},
     )
     assert res_edit.status_code == 200
     actualizado = res_edit.json()
@@ -219,7 +226,7 @@ def test_reordenar_y_eliminar_banner_limpia_archivo_local(client, tmp_path):
         "/api/admin/banners",
         headers=ADMIN_HEADERS,
         data={"titulo": "Primero", "activo": "true"},
-        files={"imagen": ("b1.png", BytesIO(b"\x89PNGb1"), "image/png")},
+        files={"imagen": ("b1.png", BytesIO(_valid_image_bytes("PNG")), "image/png")},
     ).json()
     b2 = client.post(
         "/api/admin/banners",

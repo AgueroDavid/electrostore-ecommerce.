@@ -1,16 +1,14 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:15-alpine
     container_name: ecommerce_db
     restart: always
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: ecommerce_db
+      POSTGRES_USER: ${POSTGRES_USER:?Definir POSTGRES_USER en el archivo .env raíz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en el archivo .env raíz}
+      POSTGRES_DB: ${POSTGRES_DB:-ecommerce_db}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 

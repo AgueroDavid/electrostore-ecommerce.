@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import hmac
@@ -14,7 +15,8 @@ from dataclasses import dataclass
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import List
+from pathlib import Path
+from typing import List, Literal
 from urllib.parse import urlencode, urlparse
 
 from dotenv import load_dotenv
@@ -48,6 +50,13 @@ from app.security.admin_auth import (
     resolver_atributos_cookie,
     validar_admin_session_cookie,
 )
+from app.security.file_validation import (
+    leer_y_validar_imagen_async,
+    leer_y_validar_imagen_sync,
+    leer_y_validar_xlsx,
+    resolver_ruta_borrado_imagen_local,
+    validar_ruta_static_segura,
+)
 from app.security.webhook_signature import (
     WebhookSignatureError,
     validate_webhook_signature,
@@ -68,7 +77,8 @@ from app.comprobante_pdf import (
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-limiter = Limiter(key_func=get_remote_address)
+RATE_LIMIT_DEFAULT = os.getenv("RATE_LIMIT_DEFAULT", "200/minute").strip() or "200/minute"
+limiter = Limiter(key_func=get_remote_address, default_limits=[RATE_LIMIT_DEFAULT])
 
 
 # Carga variables
@@ -638,14 +648,20 @@ if "pytest" not in sys.modules:
 # ---------------------------------------------------------------------------
 # Esquemas
 # ---------------------------------------------------------------------------
+_EMAIL_FORMAT_RE = re.compile(
+    r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"
+)
+MAX_ORDER_ITEMS_LIMIT = get_settings().max_order_items
+
+
 class ItemOrdenCreate(BaseModel):
     producto_id: int = Field(gt=0)
-    cantidad: int = Field(gt=0)
+    cantidad: int = Field(gt=0, le=50)
 
 
 class OrdenCreate(BaseModel):
-    items: list[ItemOrdenCreate] = Field(min_length=1)
-    tipo_envio: str = Field(default="retiro_local", max_length=20)
+    items: list[ItemOrdenCreate] = Field(min_length=1, max_length=MAX_ORDER_ITEMS_LIMIT)
+    tipo_envio: Literal["retiro_local", "envio_domicilio"] = "retiro_local"
     direccion_envio: str | None = Field(default=None, max_length=2000)
     # Datos del cliente
     cliente_nombre: str | None = Field(
@@ -664,6 +680,18 @@ class OrdenCreate(BaseModel):
         max_length=30,
         pattern=r"^[0-9+\-\s()]+$",
     )
+
+    @field_validator("cliente_email")
+    @classmethod
+    def _validar_cliente_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        limpio = value.strip()
+        if not limpio:
+            return None
+        if not _EMAIL_FORMAT_RE.match(limpio):
+            raise ValueError("El formato de cliente_email no es válido.")
+        return limpio
 
 
 class UsuarioOut(BaseModel):
@@ -796,6 +824,16 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
+
+
+@app.middleware("http")
+async def agregar_cabeceras_seguridad(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1045,7 +1083,9 @@ def consultar_orden_cliente(
 
 
 @app.get("/api/ordenes/{orden_id}/estado-pago", response_model=EstadoPagoOut)
+@limiter.limit("30/minute")
 def obtener_estado_pago(
+    request: Request,
     orden_id: int,
     db: Session = Depends(get_db),
 ):
@@ -1568,7 +1608,14 @@ def _validar_imagen_url_banner(url_raw: str | None) -> str:
         raise HTTPException(status_code=400, detail="Debe subir una imagen o especificar una URL válida")
     if len(url) > 500:
         raise HTTPException(status_code=400, detail="La URL de imagen no puede superar los 500 caracteres")
-    if not (url.startswith("/static/") or url.startswith("http://") or url.startswith("https://")):
+    if url.startswith("/static/"):
+        if not validar_ruta_static_segura(url, STATIC_DIR):
+            raise HTTPException(
+                status_code=400,
+                detail="La ruta local de imagen no es válida.",
+            )
+        return url
+    if not (url.startswith("http://") or url.startswith("https://")):
         raise HTTPException(
             status_code=400,
             detail="La URL de imagen debe comenzar con '/static/', 'http://' o 'https://'",
@@ -1590,40 +1637,28 @@ def _parsear_bool_banner(raw: str | None, default: bool = True) -> bool:
 
 
 async def _guardar_imagen_banner(imagen: UploadFile) -> str:
-    filename = (imagen.filename or "").strip()
-    ext = os.path.splitext(filename)[1].lower()
-    if ext not in ALLOWED_BANNER_IMAGE_EXTS:
-        raise HTTPException(
-            status_code=400,
-            detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG o WebP.",
-        )
-    contenido = await imagen.read(MAX_BANNER_IMAGE_BYTES + 1)
-    if not contenido:
-        raise HTTPException(status_code=400, detail="El archivo de imagen está vacío")
-    if len(contenido) > MAX_BANNER_IMAGE_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="La imagen supera el tamaño máximo permitido de 5 MB",
-        )
+    max_bytes = min(MAX_BANNER_IMAGE_BYTES, get_settings().max_upload_mb * 1024 * 1024)
+    contenido, ext = await leer_y_validar_imagen_async(
+        imagen,
+        allowed_exts=ALLOWED_BANNER_IMAGE_EXTS,
+        max_bytes=max_bytes,
+        ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG o WebP.",
+    )
     os.makedirs(IMAGES_DIR, exist_ok=True)
     nombre_archivo = f"banner_{uuid.uuid4().hex}{ext}"
-    destino = os.path.join(IMAGES_DIR, nombre_archivo)
+    destino = Path(IMAGES_DIR).resolve() / nombre_archivo
     with open(destino, "wb") as buffer:
         buffer.write(contenido)
     return f"/static/images/{nombre_archivo}"
 
 
 def _eliminar_archivo_banner_local(imagen_url: str | None) -> None:
-    if not imagen_url or not imagen_url.startswith("/static/images/"):
-        return
-    nombre = os.path.basename(imagen_url)
-    ruta = os.path.abspath(os.path.join(IMAGES_DIR, nombre))
-    images_abs = os.path.abspath(IMAGES_DIR)
-    if not ruta.startswith(images_abs + os.sep):
+    ruta = resolver_ruta_borrado_imagen_local(imagen_url, IMAGES_DIR)
+    if ruta is None:
         return
     try:
-        if os.path.exists(ruta):
-            os.remove(ruta)
+        if ruta.is_file():
+            ruta.unlink()
     except OSError:
         logger.warning("No se pudo eliminar archivo local de banner: %s", ruta)
 
@@ -1941,7 +1976,9 @@ def _normalizar_marca(raw: str | None) -> str | None:
 
 
 @app.get("/api/productos", response_model=list[ProductoOut])
+@limiter.limit("60/minute")
 def obtener_productos(
+    request: Request,
     nombre: str | None = None,
     categoria_id: int | None = None,
     categoria: str | None = None,
@@ -1955,6 +1992,8 @@ def obtener_productos(
     orden: str | None = None,
     sort: str | None = None,
     ver_todos: bool = False,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     query = (
@@ -2041,7 +2080,7 @@ def obtener_productos(
     elif criterio_orden in {"newest", "recientes"}:
         query = query.order_by(Producto.id.desc())
 
-    return db.scalars(query).all()
+    return db.scalars(query.offset(offset).limit(limit)).all()
 
 
 @app.get("/api/productos/categoria/{categoria_id}", response_model=list[ProductoOut])
@@ -2065,26 +2104,40 @@ def obtener_producto(producto_id: int, db: Session = Depends(get_db)):
     return producto
 
 
+def _eliminar_archivo_imagen_producto_local(imagen_url: str | None) -> bool:
+    ruta = resolver_ruta_borrado_imagen_local(imagen_url, IMAGES_DIR)
+    if ruta is None:
+        return False
+    try:
+        if ruta.is_file():
+            ruta.unlink()
+            return True
+    except OSError:
+        logger.warning("No se pudo eliminar archivo local de producto: %s", ruta)
+    return False
+
+
 def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db: Session) -> None:
+    max_bytes = get_settings().max_upload_mb * 1024 * 1024
+    os.makedirs(IMAGES_DIR, exist_ok=True)
     for idx, imagen in enumerate(images):
         if not imagen.filename:
             continue
-        ext = os.path.splitext(imagen.filename)[1].lower()
-        if ext not in ALLOWED_IMAGE_EXTS:
-            logger.warning(
-                "Imagen ignorada para producto %s: extensión '%s' no permitida (archivo: %s)",
-                producto.id, ext, imagen.filename,
-            )
-            continue
+        contenido, ext = leer_y_validar_imagen_sync(
+            imagen,
+            allowed_exts=ALLOWED_IMAGE_EXTS,
+            max_bytes=max_bytes,
+            ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG, WebP o GIF.",
+        )
         nombre_archivo = f"{uuid.uuid4().hex}{ext}"
-        destino = os.path.join(IMAGES_DIR, nombre_archivo)
+        destino = Path(IMAGES_DIR).resolve() / nombre_archivo
         with open(destino, "wb") as buffer:
-            shutil.copyfileobj(imagen.file, buffer)
+            buffer.write(contenido)
         logger.info(
             "Imagen guardada para producto %s: %s -> %s (bytes=%s, existe=%s)",
             producto.id, imagen.filename, destino,
-            os.path.getsize(destino) if os.path.exists(destino) else 0,
-            os.path.exists(destino),
+            destino.stat().st_size if destino.exists() else 0,
+            destino.exists(),
         )
         db.add(
             ProductoImagen(
@@ -2098,13 +2151,10 @@ def _guardar_imagenes_producto(producto: Producto, images: List[UploadFile], db:
 def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
     for imagen in list(producto.imagenes):
         if imagen.url.startswith("/static/"):
-            ruta = os.path.join(STATIC_DIR, imagen.url.replace("/static/", ""))
-            existia = os.path.exists(ruta)
-            if existia:
-                os.remove(ruta)
+            eliminada = _eliminar_archivo_imagen_producto_local(imagen.url)
             logger.info(
                 "Imagen eliminada de producto %s: %s (archivo existía=%s)",
-                producto.id, ruta, existia,
+                producto.id, imagen.url, eliminada,
             )
         db.delete(imagen)
 
@@ -2114,7 +2164,7 @@ def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
     Valida una o varias URLs de imagen:
     - Acepta lista JSON `["https://...", ...]` o texto separado por `|` o salto de línea (`\\n`).
     - NO hace split por coma `,` para no romper URLs de CDN con transformaciones (ej. `w_800,q_auto`).
-    - Acepta URLs externas `http://` / `https://` y rutas relativas locales `/static/`.
+    - Acepta URLs externas `http://` / `https://` y rutas relativas locales seguras `/static/`.
     """
     if raw is None:
         return []
@@ -2142,11 +2192,12 @@ def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
     for url in candidatos:
         if len(url) > 2000:
             raise ValueError("la URL de imagen supera los 2000 caracteres")
-        if not (
-            url.startswith("http://")
-            or url.startswith("https://")
-            or url.startswith("/static/")
-        ):
+        if url.startswith("/static/"):
+            if not validar_ruta_static_segura(url, STATIC_DIR):
+                raise ValueError(
+                    f"imagen_url inválida ('{url[:60]}'): ruta /static/ no permitida"
+                )
+        elif not (url.startswith("http://") or url.startswith("https://")):
             raise ValueError(
                 f"imagen_url inválida ('{url[:60]}'): debe comenzar con http://, https:// o /static/"
             )
@@ -2375,16 +2426,23 @@ async def importar_productos_excel(
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
-    if not archivo.filename or not archivo.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="El archivo debe ser un Excel con extensión .xlsx")
+    settings = get_settings()
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    contenido = await leer_y_validar_xlsx(archivo, max_bytes=max_bytes)
 
     try:
-        contenido = await archivo.read()
-        if not contenido:
-            raise ValueError("el archivo está vacío")
         df = pd.read_excel(BytesIO(contenido))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"No se pudo leer el archivo Excel: {exc}")
+
+    if len(df) > settings.max_excel_rows:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"El archivo supera el máximo permitido de {settings.max_excel_rows} filas "
+                f"(recibidas: {len(df)})."
+            ),
+        )
 
     df.columns = [_normalizar_columna_excel(col) for col in df.columns]
 
@@ -2745,11 +2803,8 @@ async def actualizar_producto(
     for img in imagenes_actuales:
         if img.id not in ids_mantener:
             if img.url.startswith("/static/"):
-                ruta = os.path.join(STATIC_DIR, img.url.replace("/static/", ""))
-                existia = os.path.exists(ruta)
-                if existia:
-                    os.remove(ruta)
-                logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, ruta)
+                _eliminar_archivo_imagen_producto_local(img.url)
+                logger.info("Imagen eliminada individualmente de producto %s: %s", producto.id, img.url)
             db.delete(img)
         else:
             # Actualiza el orden basándose en la posición del ID en el array JSON
@@ -2761,18 +2816,23 @@ async def actualizar_producto(
     # Guardar las NUEVAS imágenes a continuación de las existentes (máx. MAX_IMAGENES_POR_PRODUCTO)
     orden_base = len(urls_conservadas)
     if any(imagen.filename for imagen in images):
+        max_bytes = get_settings().max_upload_mb * 1024 * 1024
+        os.makedirs(IMAGES_DIR, exist_ok=True)
         for imagen in images:
             if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
                 break
             if not imagen.filename:
                 continue
-            ext = os.path.splitext(imagen.filename)[1].lower()
-            if ext not in ALLOWED_IMAGE_EXTS:
-                continue
+            contenido_img, ext = await leer_y_validar_imagen_async(
+                imagen,
+                allowed_exts=ALLOWED_IMAGE_EXTS,
+                max_bytes=max_bytes,
+                ext_error_detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG, WebP o GIF.",
+            )
             nombre_archivo = f"{uuid.uuid4().hex}{ext}"
-            destino = os.path.join(IMAGES_DIR, nombre_archivo)
+            destino = Path(IMAGES_DIR).resolve() / nombre_archivo
             with open(destino, "wb") as buffer:
-                shutil.copyfileobj(imagen.file, buffer)
+                buffer.write(contenido_img)
             url_local = f"/static/images/{nombre_archivo}"
             db.add(
                 ProductoImagen(
@@ -3235,7 +3295,13 @@ def calcular_costo_envio(cp: str):
 
 # Cotización de envío real vía API de Andreani
 @app.get("/api/envios/cotizar")
-async def endpoint_cotizar_envio(cp_destino: str, peso: int = 1000, valor: float = 0.0):
+@limiter.limit("20/minute")
+async def endpoint_cotizar_envio(
+    request: Request,
+    cp_destino: str,
+    peso: int = 1000,
+    valor: float = 0.0,
+):
     """
     Consulta el costo de envío.
     Ejemplo de uso desde el frontend: /api/envios/cotizar?cp_destino=1000&peso=1500&valor=50000
@@ -3788,6 +3854,7 @@ def _procesar_pago_mercadopago(
 
 @app.post("/webhook/mercadopago")
 @app.post("/api/webhooks/mercadopago")
+@limiter.limit("60/minute")
 async def mercadopago_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
