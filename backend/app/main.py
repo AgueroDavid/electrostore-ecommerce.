@@ -1,6 +1,8 @@
 import os
 import re
 import sys
+import html
+import math
 import json
 import hmac
 import shutil
@@ -25,10 +27,11 @@ from fpdf import FPDF
 from fastapi import FastAPI, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File, Form, Header, Query
 from starlette.datastructures import Headers
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from fastapi.responses import StreamingResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse, Response
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -131,6 +134,11 @@ conf = ConnectionConfig(
 fm = FastMail(conf)
 
 
+def _esc(valor) -> str:
+    """Escapa texto controlado por usuarios/productos antes de interpolarlo en correos HTML."""
+    return html.escape("" if valor is None else str(valor), quote=True)
+
+
 def _render_email_html(titulo: str, gradiente: str, contenido_html: str, pie: str) -> str:
     return f"""
     <!DOCTYPE html>
@@ -173,8 +181,8 @@ async def enviar_alerta_venta(detalles_venta: dict):
     for item in items:
         items_html += f"""
         <tr style="border-bottom: 1px solid #e5e7eb;">
-            <td style="padding: 12px; text-align: center;">{item.get('cantidad', 0)}</td>
-            <td style="padding: 12px;">{item.get('producto_nombre', 'Producto')}</td>
+            <td style="padding: 12px; text-align: center;">{int(item.get('cantidad', 0))}</td>
+            <td style="padding: 12px;">{_esc(item.get('producto_nombre', 'Producto'))}</td>
             <td style="padding: 12px; text-align: right;">${float(item.get('precio_unitario', 0)):,.2f}</td>
             <td style="padding: 12px; text-align: right;">${float(item.get('cantidad', 0)) * float(item.get('precio_unitario', 0)):,.2f}</td>
         </tr>
@@ -185,10 +193,10 @@ async def enviar_alerta_venta(detalles_venta: dict):
         cliente_html = f"""
         <div style="margin-top: 24px; padding: 16px; background-color: #f3f4f6; border-radius: 8px;">
             <h3 style="margin: 0 0 12px 0; color: #374151; font-size: 16px;">Datos del Cliente</h3>
-            <p style="margin: 4px 0; color: #4b5563;"><strong>Nombre:</strong> {cliente.get('nombre', '')} {cliente.get('apellido', '')}</p>
-            <p style="margin: 4px 0; color: #4b5563;"><strong>Email:</strong> {cliente.get('email', 'No proporcionado')}</p>
-            <p style="margin: 4px 0; color: #4b5563;"><strong>Teléfono:</strong> {cliente.get('telefono', 'No proporcionado')}</p>
-            <p style="margin: 4px 0; color: #4b5563;"><strong>Dirección:</strong> {cliente.get('direccion', 'No proporcionada')}</p>
+            <p style="margin: 4px 0; color: #4b5563;"><strong>Nombre:</strong> {_esc(cliente.get('nombre', ''))} {_esc(cliente.get('apellido', ''))}</p>
+            <p style="margin: 4px 0; color: #4b5563;"><strong>Email:</strong> {_esc(cliente.get('email', 'No proporcionado'))}</p>
+            <p style="margin: 4px 0; color: #4b5563;"><strong>Teléfono:</strong> {_esc(cliente.get('telefono', 'No proporcionado'))}</p>
+            <p style="margin: 4px 0; color: #4b5563;"><strong>Dirección:</strong> {_esc(cliente.get('direccion', 'No proporcionada'))}</p>
         </div>
         """
 
@@ -197,16 +205,22 @@ async def enviar_alerta_venta(detalles_venta: dict):
     if tipo_envio == 'envio_domicilio' and direccion_envio:
         try:
             dir_data = json.loads(direccion_envio) if isinstance(direccion_envio, str) else direccion_envio
+            piso_html = (' ' + _esc(dir_data.get('piso'))) if dir_data.get('piso') else ''
+            indicaciones_html = (
+                f"<p style=\"margin: 4px 0; color: #047857;\"><strong>Indicaciones:</strong> {_esc(dir_data.get('indicaciones'))}</p>"
+                if dir_data.get('indicaciones')
+                else ''
+            )
             direccion_entrega_html = f"""
             <div style="margin-top: 24px; padding: 16px; background-color: #ecfdf5; border-radius: 8px; border: 1px solid #a7f3d0;">
                 <h3 style="margin: 0 0 12px 0; color: #065f46; font-size: 16px;">📦 Dirección de Entrega</h3>
-                <p style="margin: 4px 0; color: #047857;"><strong>Destinatario:</strong> {dir_data.get('nombre_destinatario', '')}</p>
-                <p style="margin: 4px 0; color: #047857;"><strong>DNI:</strong> {dir_data.get('dni_destinatario', '')}</p>
-                <p style="margin: 4px 0; color: #047857;"><strong>Teléfono:</strong> {dir_data.get('telefono_destinatario', '')}</p>
-                <p style="margin: 4px 0; color: #047857;"><strong>Calle:</strong> {dir_data.get('calle', '')} {dir_data.get('numero', '')}{(' ' + dir_data.get('piso')) if dir_data.get('piso') else ''}</p>
-                <p style="margin: 4px 0; color: #047857;"><strong>Localidad:</strong> {dir_data.get('localidad', '')}, {dir_data.get('provincia', '')}</p>
-                <p style="margin: 4px 0; color: #047857;"><strong>Código Postal:</strong> {dir_data.get('codigo_postal', '')}</p>
-                {f"<p style=\"margin: 4px 0; color: #047857;\"><strong>Indicaciones:</strong> {dir_data.get('indicaciones')}</p>" if dir_data.get('indicaciones') else ''}
+                <p style="margin: 4px 0; color: #047857;"><strong>Destinatario:</strong> {_esc(dir_data.get('nombre_destinatario', ''))}</p>
+                <p style="margin: 4px 0; color: #047857;"><strong>DNI:</strong> {_esc(dir_data.get('dni_destinatario', ''))}</p>
+                <p style="margin: 4px 0; color: #047857;"><strong>Teléfono:</strong> {_esc(dir_data.get('telefono_destinatario', ''))}</p>
+                <p style="margin: 4px 0; color: #047857;"><strong>Calle:</strong> {_esc(dir_data.get('calle', ''))} {_esc(dir_data.get('numero', ''))}{piso_html}</p>
+                <p style="margin: 4px 0; color: #047857;"><strong>Localidad:</strong> {_esc(dir_data.get('localidad', ''))}, {_esc(dir_data.get('provincia', ''))}</p>
+                <p style="margin: 4px 0; color: #047857;"><strong>Código Postal:</strong> {_esc(dir_data.get('codigo_postal', ''))}</p>
+                {indicaciones_html}
             </div>
             """
         except Exception:
@@ -216,17 +230,17 @@ async def enviar_alerta_venta(detalles_venta: dict):
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
                 <div style="background: #f9fafb; padding: 16px; border-radius: 8px;">
                     <p style="margin: 0; color: #6b7280; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Orden ID</p>
-                    <p style="margin: 4px 0 0 0; color: #111827; font-size: 20px; font-weight: 700;">#{orden_id}</p>
+                    <p style="margin: 4px 0 0 0; color: #111827; font-size: 20px; font-weight: 700;">#{_esc(orden_id)}</p>
                 </div>
                 <div style="background: #f9fafb; padding: 16px; border-radius: 8px;">
                     <p style="margin: 0; color: #6b7280; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Total</p>
-                    <p style="margin: 4px 0 0 0; color: #059669; font-size: 24px; font-weight: 700;">${total:,.2f}</p>
+                    <p style="margin: 4px 0 0 0; color: #059669; font-size: 24px; font-weight: 700;">${float(total):,.2f}</p>
                 </div>
             </div>
 
             <div style="background: #f9fafb; padding: 16px; border-radius: 8px; margin-bottom: 24px;">
                 <p style="margin: 0; color: #6b7280; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Tipo de Envío</p>
-                <p style="margin: 4px 0 0 0; color: #111827; font-weight: 600;">{tipo_envio.replace('_', ' ').title()}</p>
+                <p style="margin: 4px 0 0 0; color: #111827; font-weight: 600;">{_esc(str(tipo_envio).replace('_', ' ').title())}</p>
             </div>
 
             {direccion_entrega_html}
@@ -294,7 +308,7 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
                 </thead>
                 <tbody>
                     <tr style="background: #fffbeb; border: 1px solid #fde68a;">
-                        <td style="padding: 12px; font-weight: 600; color: #92400e;">{producto_nombre}</td>
+                        <td style="padding: 12px; font-weight: 600; color: #92400e;">{_esc(producto_nombre)}</td>
                         <td style="padding: 12px; text-align: center; font-family: monospace; color: #92400e;">#{producto_id}</td>
                         <td style="padding: 12px; text-align: right; font-weight: 700; color: #dc2626; font-size: 18px;">{stock_actual} unidades</td>
                     </tr>
@@ -347,7 +361,7 @@ async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
                 </thead>
                 <tbody>
                     <tr style="background: #fef2f2; border: 1px solid #fca5a5;">
-                        <td style="padding: 12px; font-weight: 600; color: #991b1b;">{producto_nombre}</td>
+                        <td style="padding: 12px; font-weight: 600; color: #991b1b;">{_esc(producto_nombre)}</td>
                         <td style="padding: 12px; text-align: center; font-family: monospace; color: #991b1b; font-weight: bold;">#{producto_id}</td>
                     </tr>
                 </tbody>
@@ -391,8 +405,8 @@ async def enviar_comprobante_email(
 
     es_anulado = es_reembolso or (estado_orden or "").lower() == "reembolsado"
     numero_comprobante = f"CMP-{int(orden_id):06d}"
-    saludo = f"Hola {nombre_cliente.strip()}," if (nombre_cliente or "").strip() else "Hola,"
-    enlace_descarga = construir_url_comprobante_cliente(orden_id)
+    saludo = f"Hola {_esc(nombre_cliente.strip())}," if (nombre_cliente or "").strip() else "Hola,"
+    enlace_descarga = _esc(construir_url_comprobante_cliente(orden_id))
     total_str = f"$ {float(total):,.2f}"
 
     if es_anulado:
@@ -709,6 +723,11 @@ class ImagenOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+MAX_ESPECIFICACIONES_BYTES = 32 * 1024  # 32 KB
+MAX_ESPECIFICACIONES_GRUPOS = 20
+MAX_ESPECIFICACIONES_ITEMS_POR_GRUPO = 30
+
+
 class EspecificacionItem(BaseModel):
     clave: str = Field(min_length=1, max_length=100)
     valor: str = Field(min_length=1, max_length=300)
@@ -716,7 +735,10 @@ class EspecificacionItem(BaseModel):
 
 class EspecificacionGrupo(BaseModel):
     grupo: str = Field(min_length=1, max_length=80)
-    items: list[EspecificacionItem] = Field(min_length=1)
+    items: list[EspecificacionItem] = Field(
+        min_length=1,
+        max_length=MAX_ESPECIFICACIONES_ITEMS_POR_GRUPO,
+    )
 
 
 class ProductoOut(BaseModel):
@@ -802,17 +824,46 @@ ALLOWED_BANNER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_BANNER_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_IMAGENES_POR_PRODUCTO = 6
 
-app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecnología", version="1.0.0")
+_settings_boot = get_settings()
+_is_production = _settings_boot.environment.strip().lower() == "production"
+
+app = FastAPI(
+    title="ElectroStore API",
+    description="API para e-commerce de tecnología",
+    version="1.0.0",
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
+)
 
 app.state.limiter = limiter
 from slowapi.errors import RateLimitExceeded as _RateLimitExceeded
 from slowapi import _rate_limit_exceeded_handler
 
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore
+
+
+@app.exception_handler(Exception)
+async def manejar_error_inesperado(request: Request, exc: Exception):
+    logger.exception(
+        "Error interno no controlado en %s %s",
+        request.method,
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Error interno del servidor."},
+    )
+
+
 app.add_middleware(SlowAPIMiddleware)
 
-_cors_env = os.getenv("FRONTEND_URL", "http://localhost:3000")
-_cors_origins = [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
+_cors_origins: list[str] = []
+for _origin in list(_settings_boot.cors_origin_list) + [
+    _settings_boot.frontend_url.strip().rstrip("/")
+]:
+    if _origin and _origin not in _cors_origins:
+        _cors_origins.append(_origin)
 if not _cors_origins:
     _cors_origins = ["http://localhost:3000"]
 
@@ -820,10 +871,21 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type", "Idempotency-Key", "X-Admin-Token"],
     expose_headers=["Content-Disposition"],
 )
+
+_allowed_hosts = list(_settings_boot.allowed_host_list)
+_public_api_host = urlparse(_settings_boot.public_api_url).hostname
+if _public_api_host and _public_api_host not in _allowed_hosts:
+    _allowed_hosts.append(_public_api_host)
+if not _is_production:
+    for _dev_host in ("localhost", "127.0.0.1", "testserver"):
+        if _dev_host not in _allowed_hosts:
+            _allowed_hosts.append(_dev_host)
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts)
 
 
 @app.middleware("http")
@@ -1586,6 +1648,23 @@ def _validar_titulo_banner(titulo_raw: str | None) -> str:
     return titulo
 
 
+def _es_url_externa_permitida(url: str) -> bool:
+    """Permite únicamente `https://` con host válido (y `http://localhost|127.0.0.1` solo fuera de producción)."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if parsed.scheme == "https":
+        return True
+    if (
+        parsed.scheme == "http"
+        and get_settings().environment.strip().lower() != "production"
+        and host in {"localhost", "127.0.0.1"}
+    ):
+        return True
+    return False
+
+
 def _normalizar_enlace_banner(enlace_raw: str | None) -> str | None:
     if enlace_raw is None:
         return None
@@ -1594,12 +1673,19 @@ def _normalizar_enlace_banner(enlace_raw: str | None) -> str | None:
         return None
     if len(enlace) > 500:
         raise HTTPException(status_code=400, detail="El enlace destino no puede superar los 500 caracteres")
-    if not (enlace.startswith("/") or enlace.startswith("http://") or enlace.startswith("https://")):
-        raise HTTPException(
-            status_code=400,
-            detail="El enlace destino debe comenzar con '/', 'http://' o 'https://'",
-        )
-    return enlace
+    if enlace.startswith("/"):
+        if enlace.startswith("//") or enlace.startswith("/\\"):
+            raise HTTPException(
+                status_code=400,
+                detail="El enlace destino no puede ser una URL protocol-relative ('//')",
+            )
+        return enlace
+    if _es_url_externa_permitida(enlace):
+        return enlace
+    raise HTTPException(
+        status_code=400,
+        detail="El enlace destino debe comenzar con '/' (ruta interna) o 'https://'",
+    )
 
 
 def _validar_imagen_url_banner(url_raw: str | None) -> str:
@@ -1609,16 +1695,16 @@ def _validar_imagen_url_banner(url_raw: str | None) -> str:
     if len(url) > 500:
         raise HTTPException(status_code=400, detail="La URL de imagen no puede superar los 500 caracteres")
     if url.startswith("/static/"):
-        if not validar_ruta_static_segura(url, STATIC_DIR):
+        if not url.startswith("/static/images/") or not validar_ruta_static_segura(url, STATIC_DIR):
             raise HTTPException(
                 status_code=400,
                 detail="La ruta local de imagen no es válida.",
             )
         return url
-    if not (url.startswith("http://") or url.startswith("https://")):
+    if not _es_url_externa_permitida(url):
         raise HTTPException(
             status_code=400,
-            detail="La URL de imagen debe comenzar con '/static/', 'http://' o 'https://'",
+            detail="La URL de imagen debe comenzar con '/static/images/' o 'https://'",
         )
     return url
 
@@ -1857,6 +1943,11 @@ def _validar_especificaciones_tecnicas(raw) -> list[dict]:
         texto = raw.strip()
         if not texto:
             return []
+        if len(texto.encode("utf-8")) > MAX_ESPECIFICACIONES_BYTES:
+            raise HTTPException(
+                status_code=422,
+                detail="especificaciones_tecnicas supera el tamaño máximo permitido de 32 KB",
+            )
         try:
             datos = json.loads(texto)
         except json.JSONDecodeError:
@@ -1869,6 +1960,11 @@ def _validar_especificaciones_tecnicas(raw) -> list[dict]:
         raise HTTPException(
             status_code=422,
             detail="especificaciones_tecnicas debe ser una lista de grupos",
+        )
+    if len(datos) > MAX_ESPECIFICACIONES_GRUPOS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"especificaciones_tecnicas no puede superar los {MAX_ESPECIFICACIONES_GRUPOS} grupos",
         )
 
     resultado: list[dict] = []
@@ -1893,6 +1989,14 @@ def _validar_especificaciones_tecnicas(raw) -> list[dict]:
             raise HTTPException(
                 status_code=422,
                 detail=f"El campo 'items' del grupo #{idx_g} debe ser una lista",
+            )
+        if len(items_raw) > MAX_ESPECIFICACIONES_ITEMS_POR_GRUPO:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"El grupo '{grupo_nombre or f'#{idx_g}'}' supera el máximo de "
+                    f"{MAX_ESPECIFICACIONES_ITEMS_POR_GRUPO} características"
+                ),
             )
 
         items_limpios: list[dict] = []
@@ -1957,6 +2061,12 @@ def _validar_especificaciones_tecnicas(raw) -> list[dict]:
             )
 
         resultado.append({"grupo": grupo_nombre, "items": items_limpios})
+
+    if len(json.dumps(resultado, ensure_ascii=False).encode("utf-8")) > MAX_ESPECIFICACIONES_BYTES:
+        raise HTTPException(
+            status_code=422,
+            detail="especificaciones_tecnicas supera el tamaño máximo permitido de 32 KB",
+        )
 
     return resultado
 
@@ -2193,13 +2303,13 @@ def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
         if len(url) > 2000:
             raise ValueError("la URL de imagen supera los 2000 caracteres")
         if url.startswith("/static/"):
-            if not validar_ruta_static_segura(url, STATIC_DIR):
+            if not url.startswith("/static/images/") or not validar_ruta_static_segura(url, STATIC_DIR):
                 raise ValueError(
-                    f"imagen_url inválida ('{url[:60]}'): ruta /static/ no permitida"
+                    f"imagen_url inválida ('{url[:60]}'): ruta /static/images/ no permitida"
                 )
-        elif not (url.startswith("http://") or url.startswith("https://")):
+        elif not _es_url_externa_permitida(url):
             raise ValueError(
-                f"imagen_url inválida ('{url[:60]}'): debe comenzar con http://, https:// o /static/"
+                f"imagen_url inválida ('{url[:60]}'): debe comenzar con https:// o /static/images/"
             )
         if url not in urls_validas:
             urls_validas.append(url)
@@ -2238,8 +2348,8 @@ def _parsear_categoria_id_form(raw: str | None, db: Session) -> tuple[bool, int 
 @app.post("/api/productos", response_model=ProductoOut, status_code=status.HTTP_201_CREATED)
 def crear_producto(
     nombre: str = Form(...),
-    precio: float = Form(...),
-    stock: int = Form(10),
+    precio: float = Form(..., ge=0),
+    stock: int = Form(10, ge=0),
     categoria_id: str | None = Form(None),
     descripcion: str | None = Form(None),
     marca: str | None = Form(None),
@@ -2253,6 +2363,8 @@ def crear_producto(
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
+    if not math.isfinite(precio):
+        raise HTTPException(status_code=422, detail="El precio debe ser un número finito >= 0")
     _, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
     marca_final = _normalizar_marca(marca)
     cuotas_final = _validar_cuotas_sin_interes(cuotas_sin_interes)
@@ -2432,8 +2544,12 @@ async def importar_productos_excel(
 
     try:
         df = pd.read_excel(BytesIO(contenido))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"No se pudo leer el archivo Excel: {exc}")
+    except Exception:
+        logger.warning("No se pudo parsear el archivo Excel subido", exc_info=True)
+        raise HTTPException(
+            status_code=400,
+            detail="No se pudo leer el archivo Excel. Verificá que sea un .xlsx válido.",
+        )
 
     if len(df) > settings.max_excel_rows:
         raise HTTPException(
@@ -2674,18 +2790,29 @@ async def importar_productos_excel(
             else:
                 creados += 1
 
-        except Exception as exc:
+        except ValueError as exc:
             errores.append({
                 "fila": numero_fila,
                 "nombre": nombre_producto or None,
                 "error": str(exc),
             })
+        except Exception:
+            logger.exception("Error interno procesando fila %s de importación Excel", numero_fila)
+            errores.append({
+                "fila": numero_fila,
+                "nombre": nombre_producto or None,
+                "error": "No se pudo procesar esta fila.",
+            })
 
     try:
         db.commit()
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al guardar los productos importados: {exc}")
+        logger.exception("Error guardando productos importados desde Excel")
+        raise HTTPException(
+            status_code=500,
+            detail="Error interno al guardar los productos importados.",
+        )
 
     return {
         "total_filas": int(len(df)),
@@ -2716,8 +2843,8 @@ async def actualizar_producto(
     producto_id: int,
     request: Request,
     nombre: str = Form(None),
-    precio: float = Form(None),
-    stock: int = Form(None),
+    precio: float | None = Form(None, ge=0),
+    stock: int | None = Form(None, ge=0),
     categoria_id: str | None = Form(None),
     descripcion: str = Form(None),
     marca: str | None = Form(None),
@@ -2740,6 +2867,8 @@ async def actualizar_producto(
     if nombre is not None:
         producto.nombre = nombre
     if precio is not None:
+        if not math.isfinite(precio):
+            raise HTTPException(status_code=422, detail="El precio debe ser un número finito >= 0")
         producto.precio = Decimal(str(precio))
     if stock is not None:
         producto.stock = stock
@@ -3860,6 +3989,8 @@ async def mercadopago_webhook(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
+    data_id_firmado = _validar_firma_webhook(request)
+
     try:
         body = await request.json()
     except Exception:
@@ -3877,7 +4008,6 @@ async def mercadopago_webhook(
     if not payment_id:
         return Response(status_code=200)
 
-    data_id_firmado = _validar_firma_webhook(request)
     if data_id_firmado != str(payment_id):
         raise HTTPException(status_code=403, detail="ID de firma no coincide con el cuerpo")
 
@@ -4291,7 +4421,7 @@ async def revision_diaria_stock():
             fondo = "#fef2f2" if p.stock == 0 else "#fffbeb"
             items_html += f'''
             <tr style="border-bottom: 1px solid #e5e7eb; background: {fondo};">
-                <td style="padding: 12px; font-weight: 600; color: {color};">{p.nombre}</td>
+                <td style="padding: 12px; font-weight: 600; color: {color};">{_esc(p.nombre)}</td>
                 <td style="padding: 12px; text-align: center; color: {color};">#{p.id}</td>
                 <td style="padding: 12px; text-align: right; font-weight: 700; color: {color};">{p.stock} u.</td>
             </tr>

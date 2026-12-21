@@ -743,11 +743,9 @@ function AdminPanelContent({
       .map((u) => u.trim())
       .filter(Boolean);
 
-    const invalidas = candidatos.filter(
-      (u) => !u.startsWith('http://') && !u.startsWith('https://')
-    );
+    const invalidas = candidatos.filter((u) => !u.startsWith('https://'));
     if (invalidas.length > 0) {
-      toast.error('Ingresá URLs válidas que comiencen con http:// o https://');
+      toast.error('Ingresá URLs válidas que comiencen con https://');
       return;
     }
 

@@ -8,6 +8,29 @@ import type { Banner } from '@/types';
 const AUTOPLAY_MS = 5000;
 const SWIPE_THRESHOLD_PX = 40;
 
+function sanitizarEnlaceBanner(raw?: string | null): { href: string; esInterno: boolean } | null {
+  const enlace = (raw ?? '').trim();
+  if (!enlace) return null;
+
+  // Permitir rutas internas relativas pero rechazar protocol-relative (//) o backslash (/\)
+  if (enlace.startsWith('/')) {
+    if (enlace.startsWith('//') || enlace.startsWith('/\\')) {
+      return null;
+    }
+    return { href: enlace, esInterno: true };
+  }
+
+  try {
+    const parsed = new URL(enlace);
+    if (parsed.protocol === 'https:') {
+      return { href: parsed.toString(), esInterno: false };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 interface HeroBannerCarouselProps {
   oculto?: boolean;
 }
@@ -114,15 +137,14 @@ export default function HeroBannerCarousel({ oculto = false }: HeroBannerCarouse
               />
             );
 
-            const enlace = banner.enlace_url?.trim() || '';
-            const esInterno = enlace.startsWith('/');
+            const enlaceSeguro = sanitizarEnlaceBanner(banner.enlace_url);
 
             return (
               <div key={banner.id} className="min-w-full h-full relative">
-                {enlace ? (
-                  esInterno ? (
+                {enlaceSeguro ? (
+                  enlaceSeguro.esInterno ? (
                     <Link
-                      href={enlace}
+                      href={enlaceSeguro.href}
                       aria-label={banner.titulo}
                       className="block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                     >
@@ -130,7 +152,7 @@ export default function HeroBannerCarousel({ oculto = false }: HeroBannerCarouse
                     </Link>
                   ) : (
                     <a
-                      href={enlace}
+                      href={enlaceSeguro.href}
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label={banner.titulo}

@@ -32,11 +32,12 @@ class Settings(BaseSettings):
     allowed_hosts: str = "localhost,127.0.0.1"
     frontend_url: str = "http://localhost:3000"
     public_api_url: str = "http://localhost:8000"
-    MP_WEBHOOK_SECRET: str = ''
+
+    comprobante_token_secret: SecretStr | None = None
 
     mercadopago_access_token: SecretStr = SecretStr("")
     mercadopago_webhook_secret: SecretStr | None = None
-    mercadopago_webhook_tolerance_seconds: int | None = Field(default=None, ge=1)
+    mercadopago_webhook_tolerance_seconds: int | None = Field(default=300, ge=1)
 
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")

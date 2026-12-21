@@ -1,0 +1,14 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.env
+.env.*
+!.env.example
+tests/
+test_*.py
+*.db
+static/images/*
+!static/images/.gitkeep

@@ -81,18 +81,24 @@ def _obtener_secreto_comprobante() -> str:
     if secreto_dedicado:
         return f"electrostore:comprobante:v1:{secreto_dedicado}"
 
+    try:
+        settings = get_settings()
+        if settings.comprobante_token_secret:
+            secreto_cfg = settings.comprobante_token_secret.get_secret_value().strip()
+            if secreto_cfg:
+                return f"electrostore:comprobante:v1:{secreto_cfg}"
+    except Exception:
+        settings = None
+
     candidatos = [
         (os.getenv("MERCADOPAGO_WEBHOOK_SECRET") or "").strip(),
         (os.getenv("ADMIN_TOKEN") or "").strip(),
     ]
-    try:
-        settings = get_settings()
+    if settings is not None:
         if settings.mercadopago_webhook_secret:
             candidatos.append(settings.mercadopago_webhook_secret.get_secret_value().strip())
         if settings.mercadopago_access_token:
             candidatos.append(settings.mercadopago_access_token.get_secret_value().strip())
-    except Exception:
-        pass
 
     for candidato in candidatos:
         if candidato:

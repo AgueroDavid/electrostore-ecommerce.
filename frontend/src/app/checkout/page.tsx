@@ -6,6 +6,24 @@ import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 
+function esInitPointMercadoPagoValido(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'mercadopago.com' ||
+      host.endsWith('.mercadopago.com') ||
+      host === 'mercadopago.com.ar' ||
+      host.endsWith('.mercadopago.com.ar') ||
+      /^sandbox\.mercadopago\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function generateIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return crypto.randomUUID();
@@ -297,7 +315,7 @@ export default function CheckoutPage() {
       }
 
       const data = await respuesta.json();
-      if (!data?.init_point) {
+      if (!esInitPointMercadoPagoValido(data?.init_point)) {
         throw new Error('Mercado Pago no devolvió un enlace de pago válido');
       }
 
