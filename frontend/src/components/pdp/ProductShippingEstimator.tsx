@@ -6,6 +6,7 @@ import { formatoARS } from '@/lib/format';
 
 interface ProductShippingEstimatorProps {
   valorDeclarado: number;
+  envioGratis?: boolean;
 }
 
 interface CotizacionResultado {
@@ -17,6 +18,7 @@ interface CotizacionResultado {
 
 export default function ProductShippingEstimator({
   valorDeclarado,
+  envioGratis = false,
 }: ProductShippingEstimatorProps) {
   const [cp, setCp] = useState('');
   const [calculando, setCalculando] = useState(false);
@@ -72,7 +74,7 @@ export default function ProductShippingEstimator({
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
           <svg
             className="w-4 h-4 text-blue-600 shrink-0"
@@ -94,12 +96,24 @@ export default function ProductShippingEstimator({
               d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1"
             />
           </svg>
-          <span>Calculá tu envío</span>
+          <span>{envioGratis ? 'Envío gratis a todo el país' : 'Calculá tu envío'}</span>
         </div>
-        <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-          Retiro en local: Gratis
-        </span>
+        {envioGratis ? (
+          <span className="text-xs font-bold text-emerald-700 bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+            Envío gratis
+          </span>
+        ) : (
+          <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+            Retiro en local: Gratis
+          </span>
+        )}
       </div>
+
+      {envioGratis && (
+        <p className="text-xs text-emerald-700 font-medium">
+          Este producto cuenta con beneficio de <strong>envío gratis</strong> por Andreani o retiro gratis en local. Podés consultar el plazo estimado con tu código postal:
+        </p>
+      )}
 
       <form onSubmit={handleCalcular} className="flex gap-2">
         <label htmlFor="pdp-cp-input" className="sr-only">

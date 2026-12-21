@@ -19,6 +19,11 @@ export interface Producto {
   categoria: string;
   categoria_id: number | null;
   descripcion: string | null;
+  marca?: string | null;
+  envio_gratis?: boolean;
+  cuotas_sin_interes?: number;
+  alicuota_iva?: number;
+  precio_sin_impuestos?: number;
   imagenes?: ImagenProducto[];
 }
 
@@ -46,4 +51,14 @@ export interface Orden {
     email?: string;
     telefono?: string;
   };
+}
+
+export interface Banner {
+  id: number;
+  titulo: string;
+  imagen_url: string;
+  enlace_url: string | null;
+  orden: number;
+  activo: boolean;
+  creado_en?: string | null;
 }

@@ -51,6 +51,10 @@ export type ProductoUndoAction =
       precioAnterior: number;
       descripcionAnterior: string | null;
       categoriaIdAnterior: number | null;
+      marcaAnterior: string | null;
+      envioGratisAnterior: boolean;
+      cuotasSinInteresAnterior: number;
+      alicuotaIvaAnterior: number;
       stockDelta: number;
     }
   | {
@@ -376,6 +380,10 @@ export function AdminUndoProvider({
             precio: prodEntry.precioAnterior,
             descripcion: prodEntry.descripcionAnterior,
             categoria_id: prodEntry.categoriaIdAnterior,
+            marca: prodEntry.marcaAnterior,
+            envio_gratis: prodEntry.envioGratisAnterior,
+            cuotas_sin_interes: prodEntry.cuotasSinInteresAnterior,
+            alicuota_iva: prodEntry.alicuotaIvaAnterior,
           };
           if (prodEntry.stockDelta !== 0) {
             payload.stock_delta = prodEntry.stockDelta;

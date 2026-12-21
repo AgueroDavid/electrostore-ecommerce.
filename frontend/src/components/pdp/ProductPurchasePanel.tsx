@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useCart } from '@/context/CartContext';
+import FavoriteButton from '@/components/FavoriteButton';
 import ProductShippingEstimator from '@/components/pdp/ProductShippingEstimator';
-import { formatoARS } from '@/lib/format';
+import { calcularMontoCuota, calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
 
 interface ProductPurchasePanelProps {
@@ -36,6 +37,10 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
   const sinStock = stockTotal === 0;
   const esStockBajo = stockTotal > 0 && stockTotal < 5;
   const topeEnCarrito = !sinStock && stockRestante === 0;
+  const alicuotaIva = producto.alicuota_iva ?? 21;
+  const precioSinImpuestos =
+    producto.precio_sin_impuestos ??
+    calcularPrecioSinImpuestos(producto.precio, alicuotaIva);
 
   const handleDisminuir = () => {
     setCantidad((prev) => Math.max(1, Math.min(prev, stockRestante) - 1));
@@ -61,6 +66,7 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
         nombre: producto.nombre,
         precio: producto.precio,
         stock: stockTotal,
+        alicuota_iva: alicuotaIva,
       },
       cantidadEfectiva,
       { openCart: true }
@@ -79,6 +85,7 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
           nombre: producto.nombre,
           precio: producto.precio,
           stock: stockTotal,
+          alicuota_iva: alicuotaIva,
         },
         cantidadEfectiva,
         { openCart: false }
@@ -114,21 +121,41 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
   return (
     <>
       <aside className="lg:sticky lg:top-20 self-start bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5">
-        {/* 1. Categoría y título */}
+        {/* 1. Categoría, botón favorito y título */}
         <div className="space-y-1.5">
-          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-100">
-            {producto.categoria || 'General'}
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-100">
+              {producto.categoria || 'General'}
+            </span>
+            <FavoriteButton
+              productId={producto.id}
+              productName={producto.nombre}
+              size="md"
+            />
+          </div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
             {producto.nombre}
           </h1>
         </div>
 
-        {/* 2. Bloque de precio */}
-        <div className="space-y-0.5">
+        {/* 2. Bloque de precio y cuotas sin interés */}
+        <div className="space-y-1">
           <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
             {formatoARS(producto.precio)}
           </p>
+          <p className="text-[11px] text-slate-400 tabular-nums">
+            {alicuotaIva === 0
+              ? 'Exento de impuestos nacionales'
+              : `Precio sin Impuestos Nacionales: ${formatoARS(precioSinImpuestos)}`}
+          </p>
+          {(producto.cuotas_sin_interes ?? 0) > 0 && (
+            <p className="text-sm font-semibold text-blue-700">
+              Hasta {producto.cuotas_sin_interes} cuotas sin interés de{' '}
+              <span className="tabular-nums">
+                {formatoARS(calcularMontoCuota(producto.precio, producto.cuotas_sin_interes!))}
+              </span>
+            </p>
+          )}
           {!sinStock && !topeEnCarrito && cantidadEfectiva > 1 && (
             <p className="text-sm text-slate-500 font-medium tabular-nums">
               Subtotal por {cantidadEfectiva} unidades:{' '}
@@ -275,7 +302,10 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
         </div>
 
         {/* 6. Mini-estimador de envío */}
-        <ProductShippingEstimator valorDeclarado={producto.precio * cantidadEfectiva} />
+        <ProductShippingEstimator
+          valorDeclarado={producto.precio * cantidadEfectiva}
+          envioGratis={Boolean(producto.envio_gratis)}
+        />
 
         {/* 7. Trust badges */}
         <ul className="pt-2 border-t border-slate-100 space-y-2 text-xs text-slate-600">

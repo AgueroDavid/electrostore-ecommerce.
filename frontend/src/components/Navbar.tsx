@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import CartButton from '@/components/CartButton';
 import { useCategorias } from '@/context/CategoriasContext';
+import { useFavorites } from '@/context/FavoritesContext';
 
 export default function Navbar() {
   const { categorias, hayProductosGeneral } = useCategorias();
+  const { count: favoritesCount } = useFavorites();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
@@ -144,8 +146,8 @@ export default function Navbar() {
             )}
           </div>
 
-          <Link href="/mis-pedidos" className="hover:text-blue-400 transition-colors">
-            Mis Pedidos
+          <Link href="/mis-compras" className="hover:text-blue-400 transition-colors">
+            Mis Compras
           </Link>
           <Link href="#" className="hover:text-blue-400 transition-colors">
             Soporte
@@ -174,7 +176,33 @@ export default function Navbar() {
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <Link
+            href="/favoritos"
+            aria-label={favoritesCount > 0 ? `Favoritos (${favoritesCount})` : 'Favoritos'}
+            title="Mis Favoritos"
+            className="relative p-2 bg-slate-800 hover:bg-slate-700 rounded-full transition-colors flex items-center justify-center border border-slate-700"
+          >
+            <svg
+              className={`w-5 h-5 transition-colors ${favoritesCount > 0 ? 'text-rose-400 fill-rose-400' : 'text-white fill-none'}`}
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z"
+              />
+            </svg>
+            {favoritesCount > 0 && (
+              <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[11px] font-bold min-w-5 h-5 px-1 flex items-center justify-center rounded-full shadow-sm tabular-nums">
+                {favoritesCount}
+              </span>
+            )}
+          </Link>
+
           <CartButton />
 
           {/* Menú hamburguesa: solo móvil */}
@@ -229,8 +257,16 @@ export default function Navbar() {
                   <Link href="/" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
                     Catálogo
                   </Link>
-                  <Link href="/mis-pedidos" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
-                    Mis Pedidos
+                  <Link href="/favoritos" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors flex items-center justify-between">
+                    <span>Favoritos</span>
+                    {favoritesCount > 0 && (
+                      <span className="px-2 py-0.5 text-xs font-bold bg-rose-500 text-white rounded-full">
+                        {favoritesCount}
+                      </span>
+                    )}
+                  </Link>
+                  <Link href="/mis-compras" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
+                    Mis Compras
                   </Link>
                   <Link href="#" onClick={cerrarMenuMovil} className="py-2 hover:text-blue-400 transition-colors">
                     Soporte

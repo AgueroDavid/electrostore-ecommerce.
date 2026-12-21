@@ -7,6 +7,12 @@ import CartPanel from '@/components/CartPanel';
 import ProductGallery from '@/components/pdp/ProductGallery';
 import ProductPurchasePanel from '@/components/pdp/ProductPurchasePanel';
 import RelatedProducts from '@/components/pdp/RelatedProducts';
+import {
+  calcularMontoCuota,
+  formatearAlicuotaIva,
+  formatoARS,
+  normalizarMarcaVisible,
+} from '@/lib/format';
 import type { Producto } from '@/types';
 
 interface ProductoDetalleProps {
@@ -69,6 +75,15 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
   const [tabActiva, setTabActiva] = useState<InfoTab>('descripcion');
 
   const categoriaNombre = producto.categoria || 'General';
+  const marcaVisible = normalizarMarcaVisible(producto.marca);
+  const cuotas = producto.cuotas_sin_interes ?? 0;
+  const textoMediosPago =
+    cuotas > 0
+      ? `Mercado Pago · Hasta ${cuotas} cuotas sin interés de ${formatoARS(calcularMontoCuota(producto.precio, cuotas))}`
+      : 'Mercado Pago (tarjetas y dinero en cuenta)';
+  const textoEntrega = producto.envio_gratis
+    ? 'Envío gratis a domicilio (Andreani) / Retiro gratis en local'
+    : 'Envío a domicilio (Andreani) / Retiro gratis en local';
   const disponibilidadTexto =
     producto.stock === 0
       ? 'Sin stock'
@@ -233,6 +248,15 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
                       scope="row"
                       className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
                     >
+                      Marca
+                    </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">{marcaVisible}</td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
                       Código / ID
                     </th>
                     <td className="sm:py-2.5 font-mono font-semibold text-slate-800">#{producto.id}</td>
@@ -253,9 +277,7 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
                     >
                       Modalidades de entrega
                     </th>
-                    <td className="sm:py-2.5 font-semibold text-slate-900">
-                      Envío a domicilio (Andreani) / Retiro gratis en local
-                    </td>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">{textoEntrega}</td>
                   </tr>
                   <tr className="flex flex-col sm:table-row py-2 sm:py-0">
                     <th
@@ -264,8 +286,17 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
                     >
                       Medios de pago
                     </th>
+                    <td className="sm:py-2.5 font-semibold text-slate-900">{textoMediosPago}</td>
+                  </tr>
+                  <tr className="flex flex-col sm:table-row py-2 sm:py-0">
+                    <th
+                      scope="row"
+                      className="sm:w-56 text-left sm:py-2.5 sm:pr-4 text-slate-500 font-medium whitespace-nowrap"
+                    >
+                      IVA incluido
+                    </th>
                     <td className="sm:py-2.5 font-semibold text-slate-900">
-                      Mercado Pago (tarjetas y dinero en cuenta)
+                      {formatearAlicuotaIva(producto.alicuota_iva)}
                     </td>
                   </tr>
                 </tbody>

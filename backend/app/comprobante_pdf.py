@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import os
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from fpdf import FPDF
@@ -19,6 +20,29 @@ ESTADOS_COMPROBANTE_HABILITADOS = frozenset({"pagado", "enviado", "entregado", "
 
 LEYENDA_NO_FISCAL = "Documento interno no válido como factura fiscal"
 SELLO_ANULADO_REEMBOLSADO = "ANULADO - REEMBOLSADO"
+DEFAULT_ALICUOTA_IVA = 21.0
+ALICUOTAS_IVA_PERMITIDAS = frozenset({0.0, 10.5, 21.0})
+
+
+def calcular_precio_sin_impuestos(precio: Any, alicuota_iva: Any = DEFAULT_ALICUOTA_IVA) -> float:
+    """Calcula el precio neto sin Impuestos Nacionales (Ley 27.743) redondeado a 2 decimales."""
+    try:
+        precio_dec = Decimal(str(precio if precio is not None else 0))
+    except Exception:
+        return 0.0
+    if precio_dec <= 0:
+        return 0.0
+    try:
+        alicuota_dec = Decimal(
+            str(alicuota_iva if alicuota_iva is not None else DEFAULT_ALICUOTA_IVA)
+        )
+    except Exception:
+        alicuota_dec = Decimal("21.0")
+    if alicuota_dec <= 0:
+        return float(precio_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    divisor = Decimal("1") + (alicuota_dec / Decimal("100"))
+    neto = (precio_dec / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return float(neto)
 
 _REEMPLAZOS_LATIN1 = {
     "\u2014": "-",
@@ -318,6 +342,7 @@ def generar_comprobante_pdf_bytes(orden: Any) -> bytes:
     pdf.set_text_color(15, 23, 42)
     pdf.set_font("helvetica", size=9.5)
     subtotal_items = 0.0
+    subtotal_sin_impuestos = 0.0
     for idx, item in enumerate(getattr(orden, "items", []) or []):
         producto = getattr(item, "producto", None)
         nombre_prod = (
@@ -329,6 +354,12 @@ def generar_comprobante_pdf_bytes(orden: Any) -> bytes:
         precio_hist = float(getattr(item, "precio_unitario", 0.0))
         subtotal = cantidad * precio_hist
         subtotal_items += subtotal
+        alicuota_item = (
+            getattr(producto, "alicuota_iva", None)
+            if producto is not None
+            else None
+        )
+        subtotal_sin_impuestos += calcular_precio_sin_impuestos(subtotal, alicuota_item)
 
         fill_row = idx % 2 == 1
         pdf.set_fill_color(248, 250, 252)
@@ -381,6 +412,62 @@ def generar_comprobante_pdf_bytes(orden: Any) -> bytes:
         10,
         text=_pdf_text(_formato_ars(getattr(orden, "total", 0.0))),
         border=1,
+        fill=True,
+        align="R",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    # Desglose informativo de Transparencia Fiscal (Ley 27.743)
+    subtotal_sin_impuestos_redondeado = round(subtotal_sin_impuestos, 2)
+    iva_contenido_estimado = round(max(0.0, subtotal_items - subtotal_sin_impuestos_redondeado), 2)
+
+    pdf.ln(3)
+    pdf.set_draw_color(226, 232, 240)
+    pdf.set_fill_color(248, 250, 252)
+    pdf.set_text_color(71, 85, 105)
+    pdf.set_font("helvetica", style="B", size=8.5)
+    pdf.cell(
+        190,
+        6,
+        text=_pdf_text("Régimen de Transparencia Fiscal al Consumidor (Ley 27.743) - Informativo"),
+        border="TLR",
+        fill=True,
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+    pdf.set_font("helvetica", size=8.5)
+    pdf.cell(
+        152,
+        5.5,
+        text=_pdf_text("Subtotal sin Impuestos Nacionales:"),
+        border="L",
+        fill=True,
+        align="R",
+    )
+    pdf.cell(
+        38,
+        5.5,
+        text=_pdf_text(_formato_ars(subtotal_sin_impuestos_redondeado)),
+        border="R",
+        fill=True,
+        align="R",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+    pdf.cell(
+        152,
+        5.5,
+        text=_pdf_text("IVA contenido estimado:"),
+        border="LB",
+        fill=True,
+        align="R",
+    )
+    pdf.cell(
+        38,
+        5.5,
+        text=_pdf_text(_formato_ars(iva_contenido_estimado)),
+        border="RB",
         fill=True,
         align="R",
         new_x="LMARGIN",

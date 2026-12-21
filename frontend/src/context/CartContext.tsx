@@ -1,7 +1,7 @@
 'use client';
 import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 
-export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; }
+export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; alicuota_iva?: number; }
 export interface AddToCartOptions {
   openCart?: boolean;
 }
@@ -35,7 +35,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
           const nuevaCantidad = Math.min(stock, actual + unidades);
           if (nuevaCantidad === actual) return prev;
           return prev.map((p) =>
-            p.id === producto.id ? { ...p, stock, cantidad: nuevaCantidad } : p
+            p.id === producto.id
+              ? {
+                  ...p,
+                  stock,
+                  alicuota_iva: producto.alicuota_iva ?? p.alicuota_iva,
+                  cantidad: nuevaCantidad,
+                }
+              : p
           );
         }
         return [...prev, { ...producto, stock, cantidad: Math.min(stock, unidades) }];

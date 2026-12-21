@@ -4,7 +4,7 @@ import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
 import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
-import { formatoARS } from '@/lib/format';
+import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 
 function getAdminToken(): string {
   if (typeof window === 'undefined') return '';
@@ -99,6 +99,17 @@ export default function CheckoutPage() {
   }, [codigoPostal, tipoEnvio]);
 
   const subtotal = cart.reduce((acc, item) => acc + (item.precio * (item.cantidad || 1)), 0);
+  const subtotalSinImpuestos = Math.round(
+    cart.reduce(
+      (acc, item) =>
+        acc +
+        calcularPrecioSinImpuestos(
+          item.precio * (item.cantidad || 1),
+          item.alicuota_iva ?? 21
+        ),
+      0
+    ) * 100
+  ) / 100;
   const costoEnvioAplicado = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
   const totalFinal = subtotal + costoEnvioAplicado;
 
@@ -490,6 +501,10 @@ export default function CheckoutPage() {
               <div className="flex justify-between text-gray-600">
                 <span>Productos</span>
                 <span>{formatoARS(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-[11px] text-slate-400">
+                <span>Precio sin Impuestos Nacionales</span>
+                <span className="tabular-nums">{formatoARS(subtotalSinImpuestos)}</span>
               </div>
               <div className="flex justify-between text-gray-600">
                 <span>Envío ({tipoEnvio === 'retiro_local' ? 'Retiro en local' : 'Envío a domicilio'})</span>

@@ -16,6 +16,9 @@ Documentación de análisis, arquitectura y diseño del sistema **ElectroStore**
 | **08** | Análisis (Puente UP) | [08-modelo-analisis.md](./08-modelo-analisis.md) | Modelo de Análisis **BCE** (*Boundary, Control, Entity*): diagrama de clases de análisis, realizaciones conceptuales de casos de uso (`RCA-01` a `RCA-03`) y matriz de trazabilidad `BCE ↔ Diseño Modular 07`. |
 | **09** | Diseño UI/UX | [09-ui-ux-ficha-producto.md](./09-ui-ux-ficha-producto.md) | Especificación de la Ficha de Producto (PDP): layout desktop 2 columnas + mobile sticky bar, galería interactiva con zoom/lightbox, badges dinámicos de stock (`< 5`), CTAs, mini-estimador de envío, relacionados, estados y criterios de aceptación. |
 | **10** | Diseño UI/UX | [10-escala-y-densidad-ui.md](./10-escala-y-densidad-ui.md) | Estándar global de escala raíz responsiva (`14px` en desktop / `16px` en mobile), contenedores acotados (`max-w-6xl` / `max-w-5xl`) y densidad compacta en Navbar, Catálogo, PDP y `/admin`. |
+| **11** | Análisis + UI/UX | [11-filtros-y-cuotas-catalogo.md](./11-filtros-y-cuotas-catalogo.md) | Etapa 2: nuevos atributos de `Producto` (`marca`, `envio_gratis`, `cuotas_sin_interes` ∈ `{0, 3, 6, 9, 12, 18}`), cálculo de cuotas, compatibilidad `CO-11` y sidebar de filtros facetados del catálogo. |
+| **12** | Análisis + UI/UX | [12-carrusel-banners-promocionales.md](./12-carrusel-banners-promocionales.md) | Carrusel de banners promocionales: modelo `Banner`, endpoints públicos y admin con subida/reordenamiento, pestaña `/admin -> Banners` y componente `HeroBannerCarousel`. |
+| **13** | Análisis + UI/UX | [13-precio-sin-impuestos-nacionales.md](./13-precio-sin-impuestos-nacionales.md) | Régimen de Transparencia Fiscal (Ley 27.743): `alicuota_iva` (`21.0`, `10.5`, `0.0`), cálculo de `precio_sin_impuestos`, desglose en PDF/checkout, `CO-11`, Excel y visualización en tienda. |
 
 ## Guía de Orden de Lectura (Proceso Unificado de Craig Larman)
 

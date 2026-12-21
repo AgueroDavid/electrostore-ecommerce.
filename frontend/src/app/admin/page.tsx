@@ -21,6 +21,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { toast } from 'sonner';
 import Modal from '@/components/Modal';
+import AdminBannersTab from '@/components/AdminBannersTab';
 import {
   AdminUndoProvider,
   useAdminUndo,
@@ -31,7 +32,11 @@ import {
 import { useCategorias } from '@/context/CategoriasContext';
 import { API_URL } from '@/lib/config';
 import {
+  ALICUOTAS_IVA_OPCIONES,
+  CUOTAS_SIN_INTERES_OPCIONES,
+  calcularPrecioSinImpuestos,
   formatoARS,
+  formatearCuotaSinInteres,
   formatearFecha,
   getEstadoBadgeClass,
   getEstadoLabel,
@@ -49,7 +54,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 
-type TabName = 'dashboard' | 'inventario' | 'categorias' | 'pedidos';
+type TabName = 'dashboard' | 'inventario' | 'categorias' | 'pedidos' | 'banners';
 
 type IngresoPorDia = {
   fecha: string;
@@ -62,8 +67,7 @@ type TopProducto = {
 };
 
 function UndoSectionButton({ section }: { section: AdminUndoSection }) {
-  const { isUndoing, canUndo, getStackCount, getLastActionDescription, undo } = useAdminUndo();
-  const count = getStackCount(section);
+  const { isUndoing, canUndo, getLastActionDescription, undo } = useAdminUndo();
   const lastDesc = getLastActionDescription(section);
 
   return (
@@ -78,11 +82,6 @@ function UndoSectionButton({ section }: { section: AdminUndoSection }) {
       <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-300 rounded">
         Ctrl+Z
       </kbd>
-      {count > 0 && (
-        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-blue-600 text-white rounded-full">
-          {count}
-        </span>
-      )}
     </button>
   );
 }
@@ -346,6 +345,10 @@ function AdminPanelContent({
   const [precio, setPrecio] = useState('');
   const [stock, setStock] = useState('');
   const [categoriaId, setCategoriaId] = useState<string>('');
+  const [marca, setMarca] = useState('');
+  const [cuotasSinInteres, setCuotasSinInteres] = useState<number>(0);
+  const [envioGratis, setEnvioGratis] = useState<boolean>(false);
+  const [alicuotaIva, setAlicuotaIva] = useState<number>(21);
   const [descripcion, setDescripcion] = useState('');
   const [currentImages, setCurrentImages] = useState<ImagenProducto[]>([]);
   const [imagenes, setImagenes] = useState<{ file: File; previewUrl: string }[]>([]);
@@ -462,6 +465,10 @@ function AdminPanelContent({
     setPrecio('');
     setStock('');
     setCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '');
+    setMarca('');
+    setCuotasSinInteres(0);
+    setEnvioGratis(false);
+    setAlicuotaIva(21);
     setDescripcion('');
     setImagenes([]);
     setCurrentImages([]);
@@ -475,6 +482,10 @@ function AdminPanelContent({
     setPrecio(String(producto.precio));
     setStock(String(producto.stock));
     setCategoriaId(producto.categoria_id ? String(producto.categoria_id) : '');
+    setMarca(producto.marca ?? '');
+    setCuotasSinInteres(producto.cuotas_sin_interes ?? 0);
+    setEnvioGratis(Boolean(producto.envio_gratis));
+    setAlicuotaIva(producto.alicuota_iva ?? 21);
     setDescripcion(producto.descripcion ?? '');
     setImagenes([]);
     setCurrentImages([...(producto.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
@@ -528,6 +539,10 @@ function AdminPanelContent({
       formData.append('stock', String(Number(stock)));
       // Enviar siempre categoria_id ("" desvincula explícitamente a General / NULL)
       formData.append('categoria_id', categoriaId || '');
+      formData.append('marca', marca.trim());
+      formData.append('envio_gratis', envioGratis ? 'true' : 'false');
+      formData.append('cuotas_sin_interes', String(cuotasSinInteres));
+      formData.append('alicuota_iva', String(alicuotaIva));
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
       imagenes.forEach((imagen) => formData.append('images', imagen.file));
 
@@ -566,6 +581,10 @@ function AdminPanelContent({
             precioAnterior: Number(snapshotAnterior.precio),
             descripcionAnterior: snapshotAnterior.descripcion ?? null,
             categoriaIdAnterior: snapshotAnterior.categoria_id ?? null,
+            marcaAnterior: snapshotAnterior.marca ?? null,
+            envioGratisAnterior: Boolean(snapshotAnterior.envio_gratis),
+            cuotasSinInteresAnterior: snapshotAnterior.cuotas_sin_interes ?? 0,
+            alicuotaIvaAnterior: snapshotAnterior.alicuota_iva ?? 21,
             stockDelta,
           },
           `Producto "${actualizado.nombre}" actualizado`
@@ -996,13 +1015,23 @@ function AdminPanelContent({
   const productosFiltrados = useMemo(() => {
     const termino = normalizar(busqueda);
     const categoria = filtroCategoria.trim();
+    const categoriaFisica =
+      categoria && categoria !== 'general'
+        ? categorias.find((c) => c.nombre === categoria) ?? null
+        : null;
 
     return productos.filter((p) => {
       const coincideTexto = !termino || normalizar(p.nombre).includes(termino);
-      const coincideCat = !categoria || p.categoria === categoria;
+      const coincideCat = !categoria
+        ? true
+        : categoria === 'general'
+          ? p.categoria_id === null || p.categoria_id === undefined
+          : categoriaFisica
+            ? p.categoria_id === categoriaFisica.id
+            : p.categoria === categoria;
       return coincideTexto && coincideCat;
     });
-  }, [productos, busqueda, filtroCategoria]);
+  }, [productos, categorias, busqueda, filtroCategoria]);
 
   const cantidadProductosSinCategoria = useMemo(
     () =>
@@ -1047,7 +1076,7 @@ function AdminPanelContent({
 
         {/* Pestañas */}
         <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
-          {(['inventario', 'pedidos', 'categorias', 'dashboard'] as TabName[]).map((tab) => (
+          {(['inventario', 'pedidos', 'categorias', 'banners', 'dashboard'] as TabName[]).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -1057,7 +1086,15 @@ function AdminPanelContent({
                   : 'text-slate-600 hover:bg-gray-100'
               }`}
             >
-              {tab === 'dashboard' ? 'Métricas' : tab === 'inventario' ? 'Inventario' : tab === 'pedidos' ? 'Pedidos' : 'Categorías'}
+              {tab === 'dashboard'
+                ? 'Métricas'
+                : tab === 'inventario'
+                  ? 'Inventario'
+                  : tab === 'pedidos'
+                    ? 'Pedidos'
+                    : tab === 'banners'
+                      ? 'Banners'
+                      : 'Categorías'}
             </button>
           ))}
         </div>
@@ -1164,6 +1201,7 @@ function AdminPanelContent({
                           {c.nombre}
                         </option>
                       ))}
+                      <option value="general">General (sin categoría)</option>
                     </select>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1180,6 +1218,7 @@ function AdminPanelContent({
                       type="button"
                       onClick={() => importInputRef.current?.click()}
                       disabled={importando}
+                      title="Columnas obligatorias: nombre, precio. Opcionales: descripcion, stock, categoria, marca, envio_gratis (si/no), cuotas_sin_interes (0, 3, 6, 9, 12, 18), alicuota_iva (21, 10.5, 0)"
                       className="h-9 px-3.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {importando ? 'Cargando...' : 'Importar Excel'}
@@ -1216,10 +1255,31 @@ function AdminPanelContent({
                         productosFiltrados.map((prod) => (
                         <tr key={prod.id} className="hover:bg-slate-50 transition-colors">
                           <td className="py-2 px-3 text-slate-500">#{prod.id}</td>
-                          <td className="py-2 px-3 font-semibold text-slate-900">{prod.nombre}</td>
+                          <td className="py-2 px-3">
+                            <div className="font-semibold text-slate-900">{prod.nombre}</div>
+                            {(prod.marca || prod.envio_gratis) && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                {prod.marca && (
+                                  <span className="text-[11px] font-medium text-slate-500">
+                                    {prod.marca}
+                                  </span>
+                                )}
+                                {prod.envio_gratis && (
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                    Envío gratis
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2 px-3 text-slate-600">{prod.categoria}</td>
                           <td className="py-2 px-3 text-right font-medium text-slate-900 tabular-nums">
-                            {formatoARS(prod.precio)}
+                            <div>{formatoARS(prod.precio)}</div>
+                            {(prod.cuotas_sin_interes ?? 0) > 0 && (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
+                                {prod.cuotas_sin_interes} cuotas s/i
+                              </span>
+                            )}
                           </td>
                           <td className="py-2 px-3 text-center">
                             <span
@@ -1502,6 +1562,11 @@ function AdminPanelContent({
                 </div>
               </div>
             )}
+
+            {/* TAB: BANNERS */}
+            {activeTab === 'banners' && (
+              <AdminBannersTab getAdminToken={getAdminToken} />
+            )}
           </>
         )}
       </div>
@@ -1519,7 +1584,7 @@ function AdminPanelContent({
           onSubmit={handleGuardarProducto}
           className="grid flex-1 min-h-0 grid-cols-1 gap-8 overflow-y-auto p-6 lg:grid-cols-2"
         >
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Nombre</label>
               <input
@@ -1527,11 +1592,11 @@ function AdminPanelContent({
                 required
                 value={nombre}
                 onChange={(e) => setNombre(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Precio</label>
                 <input
@@ -1540,7 +1605,7 @@ function AdminPanelContent({
                   required
                   value={precio}
                   onChange={(e) => setPrecio(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
               <div>
@@ -1550,25 +1615,106 @@ function AdminPanelContent({
                   required
                   value={stock}
                   onChange={(e) => setStock(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label>
+                <select
+                  value={categoriaId}
+                  onChange={(e) => setCategoriaId(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">General (sin categoría)</option>
+                  {categorias.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Marca</label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={marca}
+                  onChange={(e) => setMarca(e.target.value)}
+                  placeholder="Ej: MSI, Logitech (vacío = Genérico)"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Cuotas sin interés
+                </label>
+                <select
+                  value={cuotasSinInteres}
+                  onChange={(e) => setCuotasSinInteres(Number(e.target.value))}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value={0}>Sin cuotas (0)</option>
+                  {CUOTAS_SIN_INTERES_OPCIONES.map((c) => (
+                    <option key={c} value={c}>
+                      {c} cuotas sin interés
+                    </option>
+                  ))}
+                </select>
+                {cuotasSinInteres > 0 && Number(precio) > 0 && (
+                  <p className="mt-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1">
+                    Se mostrará: {formatearCuotaSinInteres(Number(precio), cuotasSinInteres)}
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-1 sm:pt-6">
+                <label className="inline-flex items-center gap-2.5 h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer select-none w-full">
+                  <input
+                    type="checkbox"
+                    checked={envioGratis}
+                    onChange={(e) => setEnvioGratis(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="text-sm font-medium text-slate-700">Envío gratis</span>
+                </label>
+              </div>
+            </div>
+
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                Alícuota IVA
+              </label>
               <select
-                value={categoriaId}
-                onChange={(e) => setCategoriaId(e.target.value)}
+                value={alicuotaIva}
+                onChange={(e) => setAlicuotaIva(Number(e.target.value))}
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                <option value="">General (sin categoría)</option>
-                {categorias.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nombre}
+                {ALICUOTAS_IVA_OPCIONES.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
                   </option>
                 ))}
               </select>
+              {Number(precio) > 0 && (
+                <p className="mt-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 tabular-nums">
+                  {alicuotaIva === 0 ? (
+                    <span>Exento de impuestos nacionales ({formatoARS(Number(precio))})</span>
+                  ) : (
+                    <>
+                      Precio sin Impuestos Nacionales:{' '}
+                      <strong className="text-slate-800">
+                        {formatoARS(calcularPrecioSinImpuestos(Number(precio), alicuotaIva))}
+                      </strong>
+                    </>
+                  )}
+                </p>
+              )}
             </div>
 
             <div>
@@ -1580,7 +1726,7 @@ function AdminPanelContent({
                 value={descripcion}
                 onChange={(e) => setDescripcion(e.target.value)}
                 placeholder="Detalles técnicos, características, materiales..."
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>

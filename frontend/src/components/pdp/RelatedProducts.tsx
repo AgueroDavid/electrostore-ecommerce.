@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import FavoriteButton from '@/components/FavoriteButton';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import { API_URL } from '@/lib/config';
-import { formatoARS } from '@/lib/format';
+import { calcularPrecioSinImpuestos, formatearCuotaSinInteres, formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
 
 interface RelatedProductsProps {
@@ -104,6 +105,9 @@ export default function RelatedProducts({
           );
           const portada = imagenes[0];
           const imagenRota = portada ? brokenIds.has(portada.id) : false;
+          const alicuotaIva = item.alicuota_iva ?? 21;
+          const precioSinImpuestos =
+            item.precio_sin_impuestos ?? calcularPrecioSinImpuestos(item.precio, alicuotaIva);
 
           return (
             <Link
@@ -134,18 +138,53 @@ export default function RelatedProducts({
                     ¡Últimas {item.stock} u.!
                   </span>
                 )}
+                <div className="absolute top-2 right-2 z-10">
+                  <FavoriteButton productId={item.id} productName={item.nombre} />
+                </div>
               </div>
 
-              <div className="p-3 flex flex-col flex-1 gap-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  {item.categoria || 'General'}
-                </span>
+              <div className="p-3 flex flex-col flex-1 gap-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
+                    {item.categoria || 'General'}
+                  </span>
+                  {item.envio_gratis && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
+                      Envío gratis
+                    </span>
+                  )}
+                </div>
                 <h3 className="text-sm font-semibold text-slate-900 line-clamp-2 group-hover:text-blue-600 transition-colors">
                   {item.nombre}
                 </h3>
-                <p className="mt-auto pt-1.5 text-base font-extrabold text-slate-900 tabular-nums">
-                  {formatoARS(item.precio)}
-                </p>
+                <div className="mt-auto pt-1.5 space-y-1.5">
+                  <div>
+                    <p className="text-base font-extrabold text-slate-900 tabular-nums">
+                      {formatoARS(item.precio)}
+                    </p>
+                    <p className="mt-0.5 tabular-nums">
+                      {alicuotaIva === 0 ? (
+                        <span className="block text-[9.5px] leading-tight tracking-tighter text-slate-400">
+                          Exento de impuestos nacionales
+                        </span>
+                      ) : (
+                        <>
+                          <span className="block text-[9.5px] leading-tight tracking-tighter text-slate-400">
+                            Precio sin Impuestos Nacionales
+                          </span>
+                          <span className="block text-[10.5px] leading-tight font-medium text-slate-500">
+                            {formatoARS(precioSinImpuestos)}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  {(item.cuotas_sin_interes ?? 0) > 0 && (
+                    <p className="text-[10.5px] leading-tight tracking-tight font-semibold text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-lg px-1.5 py-1.5 text-center tabular-nums">
+                      {formatearCuotaSinInteres(item.precio, item.cuotas_sin_interes!)}
+                    </p>
+                  )}
+                </div>
               </div>
             </Link>
           );

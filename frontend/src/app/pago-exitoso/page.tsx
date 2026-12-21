@@ -131,7 +131,7 @@ function PagoExitosoContent() {
       ? 'Mercado Pago informó que el pago fue rechazado o cancelado. Podés intentarlo nuevamente.'
       : estadoPago === 'pendiente'
         ? 'Mercado Pago todavía está procesando el pago. Te avisaremos cuando se acredite.'
-        : 'No pudimos verificar el estado del pago. Revisá tus pedidos o contactanos.';
+        : 'No pudimos verificar el estado del pago. Revisá tus compras o contactanos.';
 
     return (
       <div className="max-w-2xl mx-auto mt-16 p-8 bg-white rounded-2xl shadow-sm border border-gray-100 text-center">
@@ -147,10 +147,10 @@ function PagoExitosoContent() {
 
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link
-            href="/mis-pedidos"
+            href="/mis-compras"
             className="bg-gray-100 text-gray-800 px-6 py-3 rounded-lg font-bold hover:bg-gray-200 transition-colors border border-gray-200 flex items-center justify-center"
           >
-            Ver mis pedidos
+            Ver mis compras
           </Link>
           {esCancelado && (
             <Link

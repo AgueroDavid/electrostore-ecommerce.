@@ -330,3 +330,7 @@
 ### CU-09: Consultar Métricas de Ventas
 - **Actor principal:** Administrador.
 - **Descripción breve:** El Administrador autenticado consulta los indicadores comerciales del negocio para evaluar el desempeño de ventas. El sistema agrega únicamente las órdenes en estados comerciales efectivos (pagadas, enviadas o entregadas) y devuelve dos resúmenes: la evolución de ingresos diarios durante los últimos 30 días y el ranking de los 3 productos más vendidos por cantidad de unidades acumuladas, excluyendo órdenes pendientes, canceladas o reembolsadas.
+
+### CU-10: Gestionar Lista de Favoritos
+- **Actor principal:** Cliente.
+- **Descripción breve:** El Cliente puede marcar o desmarcar productos como favoritos directamente desde el catálogo, la sección de productos relacionados o la ficha detallada del producto, sin requerir autenticación. La selección de identificadores favoritos se persiste localmente en el dispositivo del Cliente. Al consultar su lista de favoritos, el sistema contrasta los identificadores guardados contra el catálogo vigente para exhibir precios y existencias actualizados en tiempo real, descartando automáticamente productos inexistentes o dados de baja lógica, y permitiendo quitar favoritos, limpiar la lista o agregar productos disponibles directamente al carrito de compras. *(En la tienda orientada al Cliente, la vista de historial y seguimiento se presenta bajo la denominación **"Mis Compras"**, manteniéndose **"Pedidos"** exclusivamente para el panel de administración.)*

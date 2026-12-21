@@ -35,7 +35,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from pydantic import BaseModel, Field, SecretStr
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
@@ -48,8 +48,11 @@ from app.security.webhook_signature import (
 
 from app.andreani import cotizar_envio
 from app.comprobante_pdf import (
+    ALICUOTAS_IVA_PERMITIDAS,
+    DEFAULT_ALICUOTA_IVA,
     ESTADOS_COMPROBANTE_HABILITADOS,
     SELLO_ANULADO_REEMBOLSADO,
+    calcular_precio_sin_impuestos,
     construir_url_comprobante_cliente,
     generar_comprobante_pdf_bytes,
     generar_comprobante_token,
@@ -484,6 +487,10 @@ class Producto(Base):
     categoria_rel: Mapped["Categoria"] = relationship(back_populates="productos")
     items_orden: Mapped[list["ItemOrden"]] = relationship(back_populates="producto")
     descripcion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marca: Mapped[str | None] = mapped_column(String(80), nullable=True, default=None)
+    envio_gratis: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cuotas_sin_interes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    alicuota_iva: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("21.00"))
     imagenes: Mapped[list["ProductoImagen"]] = relationship(
         back_populates="producto",
         cascade="all, delete-orphan",
@@ -493,6 +500,10 @@ class Producto(Base):
     @property
     def categoria(self) -> str:
         return self.categoria_rel.nombre if self.categoria_rel else "General"
+
+    @property
+    def precio_sin_impuestos(self) -> float:
+        return calcular_precio_sin_impuestos(self.precio, self.alicuota_iva)
 
 
 class ProductoImagen(Base):
@@ -548,6 +559,17 @@ class ItemOrden(Base):
     producto: Mapped["Producto"] = relationship(back_populates="items_orden")
 
 
+class Banner(Base):
+    __tablename__ = "banners"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    titulo: Mapped[str] = mapped_column(String(120), nullable=False)
+    imagen_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    enlace_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    orden: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 logger = logging.getLogger(__name__)
 
 if "pytest" not in sys.modules:
@@ -559,6 +581,23 @@ if "pytest" not in sys.modules:
         cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS preferencia_id VARCHAR(100);")
         cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);")
         cur_patch.execute("ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS init_point VARCHAR(2000);")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS marca VARCHAR(80);")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS envio_gratis BOOLEAN NOT NULL DEFAULT FALSE;")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS cuotas_sin_interes INTEGER NOT NULL DEFAULT 0;")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS alicuota_iva NUMERIC(5, 2) NOT NULL DEFAULT 21.0;")
+        cur_patch.execute(
+            """
+            CREATE TABLE IF NOT EXISTS banners (
+                id SERIAL PRIMARY KEY,
+                titulo VARCHAR(120) NOT NULL,
+                imagen_url VARCHAR(500) NOT NULL,
+                enlace_url VARCHAR(500),
+                orden INTEGER NOT NULL DEFAULT 0,
+                activo BOOLEAN NOT NULL DEFAULT TRUE,
+                creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            """
+        )
         cur_patch.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_idempotency_key
@@ -628,6 +667,11 @@ class ProductoOut(BaseModel):
     categoria: str
     categoria_id: int | None = None
     descripcion: str | None = None
+    marca: str | None = None
+    envio_gratis: bool = False
+    cuotas_sin_interes: int = 0
+    alicuota_iva: float = DEFAULT_ALICUOTA_IVA
+    precio_sin_impuestos: float = 0.0
     imagenes: list[ImagenOut] = []
     model_config = {"from_attributes": True}
 
@@ -661,6 +705,22 @@ class CategoriaOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BannerOut(BaseModel):
+    id: int
+    titulo: str
+    imagen_url: str
+    enlace_url: str | None = None
+    orden: int
+    activo: bool
+    creado_en: datetime | None = None
+    model_config = {"from_attributes": True}
+
+
+class BannerReordenarItem(BaseModel):
+    id: int
+    orden: int
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -670,6 +730,8 @@ IMAGES_DIR = os.path.join(STATIC_DIR, "images")
 os.makedirs(IMAGES_DIR, exist_ok=True)
 
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+ALLOWED_BANNER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_BANNER_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecnología", version="1.0.0")
 
@@ -1267,11 +1329,324 @@ def eliminar_categoria(
     )
 
 
+# ---------------------------------------------------------------------------
+# Banners promocionales (Spec 12)
+# ---------------------------------------------------------------------------
+def _siguiente_orden_banner(db: Session) -> int:
+    max_orden = db.scalar(select(func.max(Banner.orden)))
+    return 0 if max_orden is None else int(max_orden) + 1
+
+
+def _normalizar_orden_banners(db: Session) -> list[Banner]:
+    banners = list(
+        db.scalars(select(Banner).order_by(Banner.orden.asc(), Banner.id.asc())).all()
+    )
+    ordenes = [b.orden for b in banners]
+    esperado = list(range(len(banners)))
+    if ordenes != esperado:
+        for idx, b in enumerate(banners):
+            b.orden = idx
+        db.commit()
+    return banners
+
+
+def _validar_titulo_banner(titulo_raw: str | None) -> str:
+    titulo = (titulo_raw or "").strip()
+    if not titulo:
+        raise HTTPException(status_code=400, detail="El título del banner es obligatorio")
+    if len(titulo) > 120:
+        raise HTTPException(status_code=400, detail="El título del banner no puede superar los 120 caracteres")
+    return titulo
+
+
+def _normalizar_enlace_banner(enlace_raw: str | None) -> str | None:
+    if enlace_raw is None:
+        return None
+    enlace = enlace_raw.strip()
+    if not enlace:
+        return None
+    if len(enlace) > 500:
+        raise HTTPException(status_code=400, detail="El enlace destino no puede superar los 500 caracteres")
+    if not (enlace.startswith("/") or enlace.startswith("http://") or enlace.startswith("https://")):
+        raise HTTPException(
+            status_code=400,
+            detail="El enlace destino debe comenzar con '/', 'http://' o 'https://'",
+        )
+    return enlace
+
+
+def _validar_imagen_url_banner(url_raw: str | None) -> str:
+    url = (url_raw or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Debe subir una imagen o especificar una URL válida")
+    if len(url) > 500:
+        raise HTTPException(status_code=400, detail="La URL de imagen no puede superar los 500 caracteres")
+    if not (url.startswith("/static/") or url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(
+            status_code=400,
+            detail="La URL de imagen debe comenzar con '/static/', 'http://' o 'https://'",
+        )
+    return url
+
+
+def _parsear_bool_banner(raw: str | None, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    texto = str(raw).strip().lower()
+    if texto == "":
+        return default
+    if texto in {"true", "1", "si", "sí", "yes", "on", "verdadero"}:
+        return True
+    if texto in {"false", "0", "no", "off", "falso"}:
+        return False
+    raise HTTPException(status_code=400, detail="Valor inválido para el campo 'activo'")
+
+
+async def _guardar_imagen_banner(imagen: UploadFile) -> str:
+    filename = (imagen.filename or "").strip()
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_BANNER_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Formato de imagen no permitido. Usá JPG, JPEG, PNG o WebP.",
+        )
+    contenido = await imagen.read(MAX_BANNER_IMAGE_BYTES + 1)
+    if not contenido:
+        raise HTTPException(status_code=400, detail="El archivo de imagen está vacío")
+    if len(contenido) > MAX_BANNER_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="La imagen supera el tamaño máximo permitido de 5 MB",
+        )
+    os.makedirs(IMAGES_DIR, exist_ok=True)
+    nombre_archivo = f"banner_{uuid.uuid4().hex}{ext}"
+    destino = os.path.join(IMAGES_DIR, nombre_archivo)
+    with open(destino, "wb") as buffer:
+        buffer.write(contenido)
+    return f"/static/images/{nombre_archivo}"
+
+
+def _eliminar_archivo_banner_local(imagen_url: str | None) -> None:
+    if not imagen_url or not imagen_url.startswith("/static/images/"):
+        return
+    nombre = os.path.basename(imagen_url)
+    ruta = os.path.abspath(os.path.join(IMAGES_DIR, nombre))
+    images_abs = os.path.abspath(IMAGES_DIR)
+    if not ruta.startswith(images_abs + os.sep):
+        return
+    try:
+        if os.path.exists(ruta):
+            os.remove(ruta)
+    except OSError:
+        logger.warning("No se pudo eliminar archivo local de banner: %s", ruta)
+
+
+@app.get("/api/banners", response_model=list[BannerOut])
+def listar_banners_publicos(db: Session = Depends(get_db)):
+    banners = _normalizar_orden_banners(db)
+    return [b for b in banners if b.activo]
+
+
+@app.get("/api/admin/banners", response_model=list[BannerOut])
+def listar_banners_admin(
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    return _normalizar_orden_banners(db)
+
+
+@app.post("/api/admin/banners", response_model=BannerOut, status_code=status.HTTP_201_CREATED)
+async def crear_banner(
+    titulo: str = Form(...),
+    enlace_url: str | None = Form(default=None),
+    activo: str | None = Form(default="true"),
+    imagen_url: str | None = Form(default=None),
+    imagen: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    titulo_limpio = _validar_titulo_banner(titulo)
+    enlace_limpio = _normalizar_enlace_banner(enlace_url)
+    activo_bool = _parsear_bool_banner(activo, default=True)
+
+    archivo_guardado: str | None = None
+    if imagen is not None and (imagen.filename or "").strip():
+        url_final = await _guardar_imagen_banner(imagen)
+        archivo_guardado = url_final
+    elif imagen_url is not None and imagen_url.strip():
+        url_final = _validar_imagen_url_banner(imagen_url)
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Debe subir una imagen (JPG, PNG, WebP) o ingresar una imagen_url",
+        )
+
+    nuevo = Banner(
+        titulo=titulo_limpio,
+        imagen_url=url_final,
+        enlace_url=enlace_limpio,
+        orden=_siguiente_orden_banner(db),
+        activo=activo_bool,
+    )
+    db.add(nuevo)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if archivo_guardado:
+            _eliminar_archivo_banner_local(archivo_guardado)
+        raise
+    db.refresh(nuevo)
+    return nuevo
+
+
+@app.put("/api/admin/banners/reordenar", response_model=list[BannerOut])
+def reordenar_banners(
+    items: list[BannerReordenarItem],
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    for item in items:
+        banner = db.get(Banner, item.id)
+        if banner:
+            banner.orden = item.orden
+    db.commit()
+    return _normalizar_orden_banners(db)
+
+
+@app.put("/api/admin/banners/{banner_id}", response_model=BannerOut)
+async def actualizar_banner(
+    banner_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    banner = db.get(Banner, banner_id)
+    if not banner:
+        raise HTTPException(status_code=404, detail="Banner no encontrado")
+
+    form = await request.form()
+
+    if "titulo" in form:
+        banner.titulo = _validar_titulo_banner(str(form.get("titulo") or ""))
+    if "enlace_url" in form:
+        banner.enlace_url = _normalizar_enlace_banner(str(form.get("enlace_url") or ""))
+    if "activo" in form:
+        banner.activo = _parsear_bool_banner(str(form.get("activo") or ""), default=banner.activo)
+
+    imagen_anterior: str | None = None
+    nuevo_archivo_guardado: str | None = None
+
+    imagen_campo = form.get("imagen")
+    if (
+        imagen_campo is not None
+        and hasattr(imagen_campo, "filename")
+        and hasattr(imagen_campo, "read")
+        and (getattr(imagen_campo, "filename", None) or "").strip()
+    ):
+        nueva_url = await _guardar_imagen_banner(imagen_campo)  # type: ignore[arg-type]
+        nuevo_archivo_guardado = nueva_url
+        imagen_anterior = banner.imagen_url
+        banner.imagen_url = nueva_url
+    elif "imagen_url" in form:
+        url_recibida = str(form.get("imagen_url") or "").strip()
+        if url_recibida and url_recibida != banner.imagen_url:
+            nueva_url = _validar_imagen_url_banner(url_recibida)
+            imagen_anterior = banner.imagen_url
+            banner.imagen_url = nueva_url
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if nuevo_archivo_guardado:
+            _eliminar_archivo_banner_local(nuevo_archivo_guardado)
+        raise
+
+    if imagen_anterior and imagen_anterior != banner.imagen_url:
+        _eliminar_archivo_banner_local(imagen_anterior)
+
+    db.refresh(banner)
+    return banner
+
+
+@app.delete("/api/admin/banners/{banner_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_banner(
+    banner_id: int,
+    db: Session = Depends(get_db),
+    _admin: None = Depends(verificar_admin),
+):
+    banner = db.get(Banner, banner_id)
+    if not banner:
+        raise HTTPException(status_code=404, detail="Banner no encontrado")
+
+    imagen_url_previa = banner.imagen_url
+    db.delete(banner)
+    db.commit()
+    _eliminar_archivo_banner_local(imagen_url_previa)
+    _normalizar_orden_banners(db)
+
+
+CUOTAS_SIN_INTERES_PERMITIDAS = frozenset({0, 3, 6, 9, 12, 18})
+
+
+def _validar_cuotas_sin_interes(valor: int) -> int:
+    if valor not in CUOTAS_SIN_INTERES_PERMITIDAS:
+        raise HTTPException(
+            status_code=422,
+            detail="cuotas_sin_interes debe ser uno de los valores permitidos: 0, 3, 6, 9, 12, 18",
+        )
+    return valor
+
+
+def _validar_alicuota_iva(valor: float | Decimal | str | None) -> Decimal:
+    if valor is None:
+        return Decimal("21.00")
+    texto = str(valor).strip().rstrip("%").strip().replace(",", ".")
+    if not texto:
+        return Decimal("21.00")
+    try:
+        numero = round(float(texto), 2)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail="alicuota_iva debe ser un número válido: 0, 10.5 o 21",
+        )
+    if numero not in ALICUOTAS_IVA_PERMITIDAS:
+        raise HTTPException(
+            status_code=422,
+            detail="alicuota_iva debe ser uno de los valores permitidos: 0, 10.5 o 21",
+        )
+    return Decimal(f"{numero:.2f}")
+
+
+def _normalizar_marca(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    limpia = raw.strip()
+    if not limpia:
+        return None
+    if len(limpia) > 80:
+        raise HTTPException(
+            status_code=422,
+            detail="La marca no puede superar los 80 caracteres",
+        )
+    return limpia
+
+
 @app.get("/api/productos", response_model=list[ProductoOut])
 def obtener_productos(
     nombre: str | None = None,
     categoria_id: int | None = None,
     categoria: str | None = None,
+    precio_min: float | None = Query(default=None, ge=0),
+    precio_max: float | None = Query(default=None, ge=0),
+    marca: list[str] | None = Query(default=None),
+    envio_gratis: bool | None = None,
+    solo_cuotas: bool | None = None,
+    cuotas: list[str] | None = Query(default=None),
+    en_stock: bool | None = None,
+    orden: str | None = None,
     sort: str | None = None,
     ver_todos: bool = False,
     db: Session = Depends(get_db),
@@ -1288,14 +1663,76 @@ def obtener_productos(
     elif categoria_id:
         query = query.where(Producto.categoria_id == categoria_id)
 
-    if not ver_todos:
+    if precio_min is not None:
+        query = query.where(Producto.precio >= Decimal(str(precio_min)))
+    if precio_max is not None:
+        query = query.where(Producto.precio <= Decimal(str(precio_max)))
+
+    if marca:
+        marcas_tokens = [
+            token.strip()
+            for item in marca
+            for token in item.split(",")
+            if token.strip()
+        ]
+        if marcas_tokens:
+            incluir_generico = False
+            marcas_reales: list[str] = []
+            for tok in marcas_tokens:
+                norm = unicodedata.normalize("NFKD", tok.lower())
+                sin_acentos = "".join(c for c in norm if not unicodedata.combining(c))
+                if sin_acentos == "generico":
+                    incluir_generico = True
+                else:
+                    marcas_reales.append(tok.lower())
+
+            condiciones_marca = []
+            if incluir_generico:
+                condiciones_marca.append(
+                    or_(Producto.marca.is_(None), func.trim(Producto.marca) == "")
+                )
+            if marcas_reales:
+                condiciones_marca.append(func.lower(func.trim(Producto.marca)).in_(marcas_reales))
+            if condiciones_marca:
+                query = query.where(or_(*condiciones_marca))
+
+    if envio_gratis is True:
+        query = query.where(Producto.envio_gratis == True)
+    if solo_cuotas is True:
+        query = query.where(Producto.cuotas_sin_interes > 0)
+
+    if cuotas:
+        cuotas_vals: list[int] = []
+        for item in cuotas:
+            for token in item.split(","):
+                t = token.strip()
+                if not t:
+                    continue
+                try:
+                    val = int(t)
+                except ValueError:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Valor de cuota inválido en filtro: '{t}'",
+                    )
+                if val not in CUOTAS_SIN_INTERES_PERMITIDAS:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="cuotas debe contener solo valores de {0, 3, 6, 9, 12, 18}",
+                    )
+                cuotas_vals.append(val)
+        if cuotas_vals:
+            query = query.where(Producto.cuotas_sin_interes.in_(cuotas_vals))
+
+    if en_stock is True or not ver_todos:
         query = query.where(Producto.stock > 0)
 
-    if sort == "price_asc":
+    criterio_orden = (orden or sort or "").strip().lower()
+    if criterio_orden in {"price_asc", "precio_asc"}:
         query = query.order_by(Producto.precio.asc())
-    elif sort == "price_desc":
+    elif criterio_orden in {"price_desc", "precio_desc"}:
         query = query.order_by(Producto.precio.desc())
-    elif sort == "newest":
+    elif criterio_orden in {"newest", "recientes"}:
         query = query.order_by(Producto.id.desc())
 
     return db.scalars(query).all()
@@ -1401,17 +1838,28 @@ def crear_producto(
     stock: int = Form(10),
     categoria_id: str | None = Form(None),
     descripcion: str | None = Form(None),
+    marca: str | None = Form(None),
+    envio_gratis: bool = Form(False),
+    cuotas_sin_interes: int = Form(0),
+    alicuota_iva: str | None = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
     _, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
+    marca_final = _normalizar_marca(marca)
+    cuotas_final = _validar_cuotas_sin_interes(cuotas_sin_interes)
+    alicuota_final = _validar_alicuota_iva(alicuota_iva)
     nuevo_producto = Producto(
         nombre=nombre,
         precio=Decimal(str(precio)),
         stock=stock,
         categoria_id=cat_id_final,
         descripcion=descripcion,
+        marca=marca_final,
+        envio_gratis=bool(envio_gratis),
+        cuotas_sin_interes=cuotas_final,
+        alicuota_iva=alicuota_final,
         activo=True,
     )
     db.add(nuevo_producto)
@@ -1429,9 +1877,70 @@ def crear_producto(
 
 
 def _normalizar_columna_excel(valor) -> str:
-    """Normaliza cabeceras: minúsculas, sin espacios ni acentos."""
+    """Normaliza cabeceras: minúsculas, sin acentos y espacios internos convertidos a guion bajo."""
     texto = unicodedata.normalize("NFKD", str(valor).strip().lower())
-    return "".join(c for c in texto if not unicodedata.combining(c))
+    sin_acentos = "".join(c for c in texto if not unicodedata.combining(c))
+    return "_".join(sin_acentos.replace("-", " ").split())
+
+
+def _parsear_envio_gratis_excel(valor) -> bool:
+    if valor is None or pd.isna(valor):
+        return False
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, (int, float)):
+        if float(valor) == 1.0:
+            return True
+        if float(valor) == 0.0:
+            return False
+        raise ValueError(f"valor inválido para envio_gratis: '{valor}'")
+
+    texto = unicodedata.normalize("NFKD", str(valor).strip().lower())
+    limpio = "".join(c for c in texto if not unicodedata.combining(c))
+    if limpio == "":
+        return False
+    if limpio in {"si", "true", "1", "yes", "verdadero"}:
+        return True
+    if limpio in {"no", "false", "0", "falso"}:
+        return False
+    raise ValueError(f"valor inválido para envio_gratis: '{valor}'")
+
+
+def _parsear_cuotas_excel(valor) -> int:
+    if valor is None or pd.isna(valor):
+        return 0
+    texto = str(valor).strip()
+    if not texto:
+        return 0
+    try:
+        numero = float(texto)
+    except ValueError:
+        raise ValueError(f"cuotas_sin_interes inválido: '{valor}'")
+    if not numero.is_integer():
+        raise ValueError(f"cuotas_sin_interes debe ser un número entero: '{valor}'")
+    cuotas = int(numero)
+    if cuotas not in CUOTAS_SIN_INTERES_PERMITIDAS:
+        raise ValueError(
+            f"cuotas_sin_interes inválido ({cuotas}); valores permitidos: 0, 3, 6, 9, 12, 18"
+        )
+    return cuotas
+
+
+def _parsear_alicuota_iva_excel(valor) -> Decimal:
+    if valor is None or pd.isna(valor):
+        return Decimal("21.00")
+    texto = str(valor).strip().rstrip("%").strip().replace(",", ".")
+    if not texto:
+        return Decimal("21.00")
+    try:
+        numero = round(float(texto), 2)
+    except ValueError:
+        raise ValueError(f"alicuota_iva inválida: '{valor}'")
+    if numero not in ALICUOTAS_IVA_PERMITIDAS:
+        raise ValueError(
+            f"alicuota_iva inválida ({numero}); valores permitidos: 0, 10.5, 21"
+        )
+    return Decimal(f"{numero:.2f}")
 
 
 # Importación masiva de productos desde un archivo Excel (.xlsx)
@@ -1460,7 +1969,8 @@ async def importar_productos_excel(
             status_code=400,
             detail=(
                 f"Faltan columnas obligatorias: {', '.join(faltantes)}. "
-                "Cabeceras esperadas: nombre, descripcion, precio, stock, categoria"
+                "Cabeceras obligatorias: nombre, precio. "
+                "Opcionales: descripcion, stock, categoria, marca, envio_gratis, cuotas_sin_interes, alicuota_iva"
             ),
         )
 
@@ -1499,6 +2009,30 @@ async def importar_productos_excel(
                 if not descripcion:
                     descripcion = None
 
+                marca_val = fila.get("marca") if "marca" in df.columns else None
+                marca: str | None = str(marca_val).strip() if pd.notna(marca_val) else ""
+                if not marca:
+                    marca = None
+                elif len(marca) > 80:
+                    raise ValueError("la marca no puede superar los 80 caracteres")
+
+                envio_gratis_val = fila.get("envio_gratis") if "envio_gratis" in df.columns else None
+                envio_gratis = _parsear_envio_gratis_excel(envio_gratis_val)
+
+                cuotas_val = (
+                    fila.get("cuotas_sin_interes")
+                    if "cuotas_sin_interes" in df.columns
+                    else None
+                )
+                cuotas_sin_interes = _parsear_cuotas_excel(cuotas_val)
+
+                alicuota_val = (
+                    fila.get("alicuota_iva")
+                    if "alicuota_iva" in df.columns
+                    else None
+                )
+                alicuota_iva = _parsear_alicuota_iva_excel(alicuota_val)
+
                 categoria_val = fila.get("categoria", "")
                 categoria_nombre = str(categoria_val).strip() if pd.notna(categoria_val) else ""
                 if categoria_nombre and categoria_nombre.lower() != "general":
@@ -1525,6 +2059,10 @@ async def importar_productos_excel(
                     stock=stock,
                     categoria_id=categoria_id,
                     descripcion=descripcion,
+                    marca=marca,
+                    envio_gratis=envio_gratis,
+                    cuotas_sin_interes=cuotas_sin_interes,
+                    alicuota_iva=alicuota_iva,
                     activo=True,
                 )
                 db.add(producto)
@@ -1579,6 +2117,10 @@ async def actualizar_producto(
     stock: int = Form(None),
     categoria_id: str | None = Form(None),
     descripcion: str = Form(None),
+    marca: str | None = Form(None),
+    envio_gratis: bool | None = Form(None),
+    cuotas_sin_interes: int | None = Form(None),
+    alicuota_iva: str | None = Form(None),
     activo: bool = Form(None),
     imagenes_existentes: str = Form(default="[]"),
     images: List[UploadFile] = File(default=[]),
@@ -1607,6 +2149,26 @@ async def actualizar_producto(
         actualizar_cat, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
         if actualizar_cat:
             producto.categoria_id = cat_id_final
+
+    if "marca" in form_data:
+        marca_raw = form_data.get("marca")
+        producto.marca = _normalizar_marca(marca_raw if isinstance(marca_raw, str) else marca)
+    elif marca is not None:
+        producto.marca = _normalizar_marca(marca)
+
+    if envio_gratis is not None:
+        producto.envio_gratis = bool(envio_gratis)
+
+    if cuotas_sin_interes is not None:
+        producto.cuotas_sin_interes = _validar_cuotas_sin_interes(cuotas_sin_interes)
+
+    if "alicuota_iva" in form_data:
+        alicuota_raw = form_data.get("alicuota_iva")
+        alicuota_str = alicuota_raw if isinstance(alicuota_raw, str) else alicuota_iva
+        if alicuota_str is not None and alicuota_str.strip() != "":
+            producto.alicuota_iva = _validar_alicuota_iva(alicuota_str)
+    elif alicuota_iva is not None:
+        producto.alicuota_iva = _validar_alicuota_iva(alicuota_iva)
 
     if descripcion is not None:
         producto.descripcion = descripcion
@@ -1694,6 +2256,10 @@ class ProductoRevertirIn(BaseModel):
     precio: Decimal | None = Field(default=None, ge=0)
     descripcion: str | None = None
     categoria_id: int | None = None
+    marca: str | None = None
+    envio_gratis: bool | None = None
+    cuotas_sin_interes: int | None = None
+    alicuota_iva: float | None = None
     activo: bool | None = None
     stock_delta: int | None = None
 
@@ -1738,6 +2304,24 @@ def revertir_cambio_producto(
 
     if "descripcion" in campos_enviados:
         producto.descripcion = payload.descripcion
+
+    if "marca" in campos_enviados:
+        producto.marca = _normalizar_marca(payload.marca)
+
+    if "envio_gratis" in campos_enviados:
+        if payload.envio_gratis is None:
+            raise HTTPException(status_code=400, detail="envio_gratis no puede ser nulo")
+        producto.envio_gratis = bool(payload.envio_gratis)
+
+    if "cuotas_sin_interes" in campos_enviados:
+        if payload.cuotas_sin_interes is None:
+            raise HTTPException(status_code=400, detail="cuotas_sin_interes no puede ser nulo")
+        producto.cuotas_sin_interes = _validar_cuotas_sin_interes(payload.cuotas_sin_interes)
+
+    if "alicuota_iva" in campos_enviados:
+        if payload.alicuota_iva is None:
+            raise HTTPException(status_code=400, detail="alicuota_iva no puede ser nulo")
+        producto.alicuota_iva = _validar_alicuota_iva(payload.alicuota_iva)
 
     if "activo" in campos_enviados:
         if payload.activo is None:
