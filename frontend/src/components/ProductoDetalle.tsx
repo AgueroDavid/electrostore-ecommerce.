@@ -1,12 +1,11 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import CartPanel from '@/components/CartPanel';
 import ProductGallery from '@/components/pdp/ProductGallery';
 import ProductPurchasePanel from '@/components/pdp/ProductPurchasePanel';
-import ProductTechSpecs from '@/components/pdp/ProductTechSpecs';
+import ProductSpecsAccordion from '@/components/pdp/ProductSpecsAccordion';
 import RelatedProducts from '@/components/pdp/RelatedProducts';
 import type { Producto } from '@/types';
 
@@ -14,63 +13,10 @@ interface ProductoDetalleProps {
   producto: Producto;
 }
 
-type InfoTab = 'descripcion' | 'informacion';
-
-function renderizarDescripcion(descripcion: string | null) {
-  const texto = (descripcion ?? '').trim();
-  if (!texto) {
-    return (
-      <p className="text-slate-500 italic text-sm">
-        Este producto aún no cuenta con una descripción detallada.
-      </p>
-    );
-  }
-
-  const lineas = texto
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const bloques: Array<{ tipo: 'lista'; items: string[] } | { tipo: 'parrafo'; texto: string }> = [];
-
-  for (const linea of lineas) {
-    const esVinieta = /^[-*•]\s+/.test(linea);
-    if (esVinieta) {
-      const limpia = linea.replace(/^[-*•]\s+/, '').trim();
-      const ultimo = bloques[bloques.length - 1];
-      if (ultimo && ultimo.tipo === 'lista') {
-        ultimo.items.push(limpia);
-      } else {
-        bloques.push({ tipo: 'lista', items: [limpia] });
-      }
-    } else {
-      bloques.push({ tipo: 'parrafo', texto: linea });
-    }
-  }
-
-  return (
-    <div className="space-y-3 text-slate-700 leading-relaxed text-sm sm:text-[15px] whitespace-pre-line">
-      {bloques.map((bloque, idx) =>
-        bloque.tipo === 'lista' ? (
-          <ul key={idx} className="list-disc pl-5 space-y-1.5 text-slate-700">
-            {bloque.items.map((item, itemIdx) => (
-              <li key={itemIdx}>{item}</li>
-            ))}
-          </ul>
-        ) : (
-          <p key={idx}>{bloque.texto}</p>
-        )
-      )}
-    </div>
-  );
-}
-
 export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
   const router = useRouter();
-  const [tabActiva, setTabActiva] = useState<InfoTab>('descripcion');
 
   const categoriaNombre = producto.categoria || 'General';
-
   const categoriaHref =
     producto.categoria_id !== null
       ? `/?categoria_id=${producto.categoria_id}`
@@ -82,13 +28,6 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
       return;
     }
     router.push(categoriaHref);
-  };
-
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setTabActiva((prev) => (prev === 'descripcion' ? 'informacion' : 'descripcion'));
-    }
   };
 
   return (
@@ -139,82 +78,23 @@ export default function ProductoDetalle({ producto }: ProductoDetalleProps) {
         </nav>
       </div>
 
-      {/* Bloque principal 12 columnas: Galería (7) + Buy Box sticky (5) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Bloque principal 12 columnas: Galería + Acordeones (7) y Buy Box sticky (5) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start lg:items-start">
         <div className="lg:col-span-7">
-          <ProductGallery nombre={producto.nombre} imagenes={producto.imagenes} />
+          <ProductGallery
+            nombre={producto.nombre}
+            precio={producto.precio}
+            imagenes={producto.imagenes}
+          />
+          <div className="mt-6">
+            <ProductSpecsAccordion producto={producto} />
+          </div>
         </div>
 
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 lg:sticky lg:top-24">
           <ProductPurchasePanel producto={producto} />
         </div>
       </div>
-
-      {/* Sección inferior a ancho completo con pestañas: Descripción / Información del producto */}
-      <section
-        aria-label="Detalles del producto"
-        className="mt-8 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
-      >
-        <div
-          role="tablist"
-          aria-label="Secciones de información del producto"
-          onKeyDown={handleTabKeyDown}
-          className="flex border-b border-slate-200 bg-slate-50/70 px-4 sm:px-5 gap-2 overflow-x-auto"
-        >
-          <button
-            type="button"
-            role="tab"
-            id="tab-descripcion"
-            aria-selected={tabActiva === 'descripcion'}
-            aria-controls="panel-descripcion"
-            onClick={() => setTabActiva('descripcion')}
-            className={`py-2.5 px-4 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
-              tabActiva === 'descripcion'
-                ? 'border-blue-600 text-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Descripción
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-informacion"
-            aria-selected={tabActiva === 'informacion'}
-            aria-controls="panel-informacion"
-            onClick={() => setTabActiva('informacion')}
-            className={`py-2.5 px-4 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
-              tabActiva === 'informacion'
-                ? 'border-blue-600 text-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Características Técnicas
-          </button>
-        </div>
-
-        <div className="p-5 lg:p-6">
-          {tabActiva === 'descripcion' ? (
-            <div
-              role="tabpanel"
-              id="panel-descripcion"
-              aria-labelledby="tab-descripcion"
-              className="w-full"
-            >
-              {renderizarDescripcion(producto.descripcion)}
-            </div>
-          ) : (
-            <div
-              role="tabpanel"
-              id="panel-informacion"
-              aria-labelledby="tab-informacion"
-              className="w-full"
-            >
-              <ProductTechSpecs producto={producto} />
-            </div>
-          )}
-        </div>
-      </section>
 
       {/* Grilla de productos relacionados */}
       <RelatedProducts

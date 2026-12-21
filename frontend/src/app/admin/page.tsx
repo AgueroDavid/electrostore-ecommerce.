@@ -355,7 +355,9 @@ function AdminPanelContent({
   const [currentImages, setCurrentImages] = useState<ImagenProducto[]>([]);
   const [imagenes, setImagenes] = useState<{ file: File; previewUrl: string }[]>([]);
   const [imagenUrlExterna, setImagenUrlExterna] = useState('');
+  const [urlsExternasPendientes, setUrlsExternasPendientes] = useState<string[]>([]);
   const [guardando, setGuardando] = useState(false);
+  const MAX_PRODUCT_IMAGES = 6;
 
   // Importación masiva de productos desde Excel
   const [importando, setImportando] = useState(false);
@@ -480,6 +482,7 @@ function AdminPanelContent({
     setImagenes([]);
     setCurrentImages([]);
     setImagenUrlExterna('');
+    setUrlsExternasPendientes([]);
     setModalAbierto(true);
   };
 
@@ -504,20 +507,43 @@ function AdminPanelContent({
     setImagenes([]);
     setCurrentImages([...(producto.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
     setImagenUrlExterna('');
+    setUrlsExternasPendientes([]);
     setModalAbierto(true);
   };
 
   const handleImagenesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nuevas = e.target.files ? Array.from(e.target.files) : [];
+    const ocupadas = currentImages.length + imagenes.length + urlsExternasPendientes.length;
+    const disponibles = Math.max(0, MAX_PRODUCT_IMAGES - ocupadas);
+    if (disponibles === 0) {
+      toast.warning(`Máximo ${MAX_PRODUCT_IMAGES} imágenes por producto.`);
+      e.target.value = '';
+      return;
+    }
+    const seleccionadas = nuevas.slice(0, disponibles);
+    if (nuevas.length > disponibles) {
+      toast.warning(
+        `Solo se agregaron ${disponibles} imagen(es) para respetar el máximo de ${MAX_PRODUCT_IMAGES}.`
+      );
+    }
     setImagenes((prev) => [
       ...prev,
-      ...nuevas.map((file) => ({ file, previewUrl: URL.createObjectURL(file) })),
+      ...seleccionadas.map((file) => ({ file, previewUrl: URL.createObjectURL(file) })),
     ]);
     e.target.value = '';
   };
 
   const removeCurrentImage = (id: number) => {
     setCurrentImages((prev) => prev.filter((img) => img.id !== id));
+  };
+
+  const makePrimaryCurrentImage = (index: number) => {
+    if (index <= 0) return;
+    setCurrentImages((prev) => {
+      if (index >= prev.length) return prev;
+      const objetivo = prev[index];
+      return [objetivo, ...prev.filter((_, i) => i !== index)];
+    });
   };
 
   const moveCurrentImage = (index: number, direction: -1 | 1) => {
@@ -536,6 +562,58 @@ function AdminPanelContent({
       if (objetivo) URL.revokeObjectURL(objetivo.previewUrl);
       return prev.filter((_, i) => i !== index);
     });
+  };
+
+  const handleAgregarUrlExterna = () => {
+    const raw = imagenUrlExterna.trim();
+    if (!raw) return;
+
+    const candidatos = raw
+      .replace(/\r\n/g, '\n')
+      .replace(/\|/g, '\n')
+      .split('\n')
+      .map((u) => u.trim())
+      .filter(Boolean);
+
+    const invalidas = candidatos.filter(
+      (u) => !u.startsWith('http://') && !u.startsWith('https://')
+    );
+    if (invalidas.length > 0) {
+      toast.error('Ingresá URLs válidas que comiencen con http:// o https://');
+      return;
+    }
+
+    const yaExistentes = new Set([
+      ...currentImages.map((img) => img.url),
+      ...urlsExternasPendientes,
+    ]);
+    const nuevasUnicas = candidatos.filter((u) => !yaExistentes.has(u));
+    if (nuevasUnicas.length === 0) {
+      toast.warning('Esa URL ya está en la galería del producto.');
+      setImagenUrlExterna('');
+      return;
+    }
+
+    const ocupadas = currentImages.length + imagenes.length + urlsExternasPendientes.length;
+    const disponibles = Math.max(0, MAX_PRODUCT_IMAGES - ocupadas);
+    if (disponibles === 0) {
+      toast.warning(`Máximo ${MAX_PRODUCT_IMAGES} imágenes por producto.`);
+      return;
+    }
+
+    const aAgregar = nuevasUnicas.slice(0, disponibles);
+    if (nuevasUnicas.length > disponibles) {
+      toast.warning(
+        `Solo se agregaron ${disponibles} URL(s) para respetar el máximo de ${MAX_PRODUCT_IMAGES}.`
+      );
+    }
+
+    setUrlsExternasPendientes((prev) => [...prev, ...aAgregar]);
+    setImagenUrlExterna('');
+  };
+
+  const removePendingExternalUrl = (index: number) => {
+    setUrlsExternasPendientes((prev) => prev.filter((_, i) => i !== index));
   };
 
   // Guardar Producto (POST si es nuevo, PUT si es edición)
@@ -590,7 +668,21 @@ function AdminPanelContent({
       formData.append('alicuota_iva', String(alicuotaIva));
       formData.append('especificaciones_tecnicas', JSON.stringify(especsSaneadas));
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
-      if (imagenUrlExterna.trim()) formData.append('imagen_url', imagenUrlExterna.trim());
+      const urlsParaEnviar = [...urlsExternasPendientes];
+      if (imagenUrlExterna.trim()) {
+        const extraUrls = imagenUrlExterna
+          .replace(/\r\n/g, '\n')
+          .replace(/\|/g, '\n')
+          .split('\n')
+          .map((u) => u.trim())
+          .filter(Boolean);
+        for (const u of extraUrls) {
+          if (!urlsParaEnviar.includes(u)) urlsParaEnviar.push(u);
+        }
+      }
+      if (urlsParaEnviar.length > 0) {
+        formData.append('imagenes_urls', JSON.stringify(urlsParaEnviar));
+      }
       imagenes.forEach((imagen) => formData.append('images', imagen.file));
 
       if (editandoProducto) {
@@ -619,6 +711,7 @@ function AdminPanelContent({
         );
         setCurrentImages([...(actualizado.imagenes ?? [])].sort((a, b) => a.orden - b.orden));
         setImagenUrlExterna('');
+        setUrlsExternasPendientes([]);
         void refrescarCategorias();
 
         registerUndoAction(
@@ -1268,7 +1361,7 @@ function AdminPanelContent({
                       type="button"
                       onClick={() => importInputRef.current?.click()}
                       disabled={importando}
-                      title="Columnas obligatorias: nombre, precio. Opcionales: descripcion, stock, categoria, marca, envio_gratis (si/no), cuotas_sin_interes (0, 3, 6, 9, 12, 18), alicuota_iva (21, 10.5, 0), especificaciones_tecnicas, imagen_url"
+                      title="Columnas obligatorias: nombre, precio. Opcionales: descripcion, stock, categoria, marca, envio_gratis (si/no), cuotas_sin_interes (0, 3, 6, 9, 12, 18), alicuota_iva (21, 10.5, 0), especificaciones_tecnicas, imagen_url (múltiples separadas por | o columnas imagen_url_2..5)"
                       className="h-9 px-3.5 bg-emerald-600 text-white font-semibold text-sm rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {importando ? 'Cargando...' : 'Importar Excel'}
@@ -1783,62 +1876,91 @@ function AdminPanelContent({
 
           <div>
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Imágenes del Producto
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-sm font-medium text-slate-700">
+                  Imágenes del Producto
+                </label>
+                <span className="text-xs font-semibold text-slate-500">
+                  Imágenes actuales ({currentImages.length + imagenes.length + urlsExternasPendientes.length}/{MAX_PRODUCT_IMAGES})
+                </span>
+              </div>
 
               {editandoProducto && (
                 <div className="mb-3">
-                  <p className="text-xs font-medium text-slate-500 mb-2">
-                    Imágenes actuales ({currentImages.length})
-                  </p>
                   {currentImages.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-xs text-slate-400 text-center">
-                      No hay imágenes. Agregá nuevas abajo.
+                      No hay imágenes guardadas. Agregá archivos o URLs externas abajo.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {currentImages.map((img, index) => (
                         <div
                           key={img.id}
-                          className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-50"
+                          className={`relative group rounded-xl overflow-hidden border bg-slate-50 flex flex-col ${
+                            index === 0 ? 'border-blue-500 ring-1 ring-blue-200' : 'border-slate-200'
+                          }`}
                         >
-                          <img
-                            src={resolveImageUrl(img.url)}
-                            alt={`Imagen ${index + 1}`}
-                            referrerPolicy="no-referrer"
-                            className="h-24 w-full object-cover"
-                          />
-                          <div className="absolute top-1 left-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            {index + 1}
+                          <div className="relative h-24 w-full bg-white">
+                            <img
+                              src={resolveImageUrl(img.url)}
+                              alt={`Imagen ${index + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-contain p-1"
+                            />
+                            {index === 0 ? (
+                              <span className="absolute top-1 left-1 rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                                Principal
+                              </span>
+                            ) : (
+                              <span className="absolute top-1 left-1 rounded-md bg-slate-800/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                #{index + 1}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeCurrentImage(img.id)}
+                              aria-label={`Eliminar imagen ${index + 1}`}
+                              title="Quitar imagen"
+                              className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600/90 text-xs font-bold text-white shadow-xs hover:bg-red-700 transition-colors"
+                            >
+                              ×
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => removeCurrentImage(img.id)}
-                            aria-label={`Eliminar imagen ${index + 1}`}
-                            className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-red-700"
-                          >
-                            ✕
-                          </button>
-                          <div className="absolute inset-x-0 bottom-0 flex justify-center gap-1 bg-black/60 py-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-                            <button
-                              type="button"
-                              onClick={() => moveCurrentImage(index, -1)}
-                              disabled={index === 0}
-                              aria-label="Mover imagen hacia arriba"
-                              className="flex h-6 w-6 items-center justify-center rounded bg-white/15 text-xs font-bold text-white transition hover:bg-white/30 disabled:cursor-not-allowed disabled:opacity-30"
-                            >
-                              ↑
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveCurrentImage(index, 1)}
-                              disabled={index === currentImages.length - 1}
-                              aria-label="Mover imagen hacia abajo"
-                              className="flex h-6 w-6 items-center justify-center rounded bg-white/15 text-xs font-bold text-white transition hover:bg-white/30 disabled:cursor-not-allowed disabled:opacity-30"
-                            >
-                              ↓
-                            </button>
+
+                          <div className="flex items-center justify-between gap-1 px-1.5 py-1 bg-slate-50 border-t border-slate-100">
+                            {index > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => makePrimaryCurrentImage(index)}
+                                className="text-[10px] font-semibold text-blue-700 hover:text-blue-900 truncate"
+                              >
+                                Hacer principal
+                              </button>
+                            ) : (
+                              <span className="text-[10px] font-medium text-blue-600">
+                                Portada
+                              </span>
+                            )}
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => moveCurrentImage(index, -1)}
+                                disabled={index === 0}
+                                aria-label="Mover imagen hacia atrás"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded text-[10px] font-bold text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                              >
+                                ‹
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveCurrentImage(index, 1)}
+                                disabled={index === currentImages.length - 1}
+                                aria-label="Mover imagen hacia adelante"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded text-[10px] font-bold text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                              >
+                                ›
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1848,14 +1970,15 @@ function AdminPanelContent({
               )}
 
               <p className="text-xs font-medium text-slate-500 mb-1">
-                {editandoProducto ? 'Agregar nuevas imágenes' : 'Seleccioná las imágenes'}
+                {editandoProducto ? 'Subir nuevas imágenes locales' : 'Seleccioná imágenes locales'}
               </p>
               <input
                 type="file"
                 multiple
                 accept="image/*"
+                disabled={currentImages.length + imagenes.length + urlsExternasPendientes.length >= MAX_PRODUCT_IMAGES}
                 onChange={handleImagenesChange}
-                className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
               />
               {imagenes.length > 0 && (
                 <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -1876,43 +1999,80 @@ function AdminPanelContent({
                         type="button"
                         onClick={() => removeNewImage(index)}
                         aria-label={`Quitar imagen nueva ${index + 1}`}
-                        className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-red-700"
+                        className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-red-600/90 text-xs font-bold text-white hover:bg-red-700"
                       >
-                        ✕
+                        ×
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              {editandoProducto && imagenes.length === 0 && currentImages.length > 0 && (
-                <p className="mt-1 text-xs text-slate-400">
-                  Las imágenes que no quites se conservan con el orden mostrado.
-                </p>
-              )}
 
-              <div className="mt-3">
-                <label className="block text-xs font-medium text-slate-600 mb-1">
-                  O agregar imagen por URL externa (https://...)
+              <div className="mt-3 space-y-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  O agregar imágenes por URL externa (https://... · hasta {MAX_PRODUCT_IMAGES} en total)
                 </label>
-                <input
-                  type="url"
-                  value={imagenUrlExterna}
-                  onChange={(e) => setImagenUrlExterna(e.target.value)}
-                  placeholder="https://ejemplo.com/producto.jpg"
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                {imagenUrlExterna.trim().startsWith('http') && (
-                  <div className="mt-2 flex items-center gap-2.5 p-2 rounded-lg border border-blue-200 bg-blue-50/50">
-                    <img
-                      src={resolveImageUrl(imagenUrlExterna.trim())}
-                      alt="Vista previa URL externa"
-                      referrerPolicy="no-referrer"
-                      className="h-12 w-12 rounded-md object-cover bg-white border border-slate-200 shrink-0"
-                    />
-                    <span className="text-[11px] text-slate-600 leading-snug">
-                      Se agregará a <strong>Imágenes actuales</strong> al guardar los cambios.
-                    </span>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={imagenUrlExterna}
+                    onChange={(e) => setImagenUrlExterna(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAgregarUrlExterna();
+                      }
+                    }}
+                    disabled={currentImages.length + imagenes.length + urlsExternasPendientes.length >= MAX_PRODUCT_IMAGES}
+                    placeholder="https://ejemplo.com/foto.jpg (podés pegar varias separadas por |)"
+                    className="flex-1 h-9 px-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAgregarUrlExterna}
+                    disabled={
+                      !imagenUrlExterna.trim() ||
+                      currentImages.length + imagenes.length + urlsExternasPendientes.length >= MAX_PRODUCT_IMAGES
+                    }
+                    className="h-9 px-3 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-40 shrink-0 transition-colors"
+                  >
+                    + Agregar URL
+                  </button>
+                </div>
+
+                {urlsExternasPendientes.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+                    {urlsExternasPendientes.map((urlExt, idx) => (
+                      <div
+                        key={`${urlExt}-${idx}`}
+                        className="relative rounded-xl overflow-hidden border border-emerald-200 bg-emerald-50/40"
+                      >
+                        <img
+                          src={resolveImageUrl(urlExt)}
+                          alt={`URL nueva ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="h-20 w-full object-contain bg-white p-1"
+                        />
+                        <span className="absolute bottom-1 left-1 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          URL
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removePendingExternalUrl(idx)}
+                          aria-label={`Quitar URL externa ${idx + 1}`}
+                          className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-md bg-red-600/90 text-xs font-bold text-white hover:bg-red-700"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
                   </div>
+                )}
+
+                {editandoProducto && imagenes.length === 0 && urlsExternasPendientes.length === 0 && currentImages.length > 0 && (
+                  <p className="text-xs text-slate-400">
+                    Las imágenes que no quites se conservan con el orden mostrado (la primera es la Principal).
+                  </p>
                 )}
               </div>
             </div>

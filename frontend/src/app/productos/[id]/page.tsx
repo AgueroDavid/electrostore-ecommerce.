@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { API_URL } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
+import { formatoARS } from '@/lib/format';
 import type { Producto } from '@/types';
 import ProductoDetalle from '@/components/ProductoDetalle';
 import ProductErrorState from '@/components/pdp/ProductErrorState';
@@ -43,14 +44,47 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return { title: 'Producto no encontrado | ElectroStore' };
   }
   if (resultado.status === 'error') {
-    return { title: 'Error al cargar producto | ElectroStore' };
+    return { title: 'ElectroStore | Tienda de Tecnología' };
   }
+
   const { producto } = resultado;
+  const precioARS = formatoARS(producto.precio);
+  const title = `${producto.nombre} | ElectroStore`;
+  const ogTitle = `${producto.nombre} — ${precioARS} | ElectroStore`;
+  const resumenDesc = producto.descripcion?.trim()
+    ? `${precioARS} · ${producto.descripcion.trim().slice(0, 140)}`
+    : `Comprá ${producto.nombre} por ${precioARS} en ElectroStore.`;
+
+  const primeraImagen =
+    producto.imagenes && producto.imagenes.length > 0
+      ? [...producto.imagenes].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))[0]?.url
+      : producto.imagen_url;
+  const imagenAbsoluta = primeraImagen ? resolveImageUrl(primeraImagen) : '';
+
   return {
-    title: `${producto.nombre} | ElectroStore`,
-    description: producto.descripcion
-      ? producto.descripcion.slice(0, 160)
-      : `Comprá ${producto.nombre} al mejor precio en ElectroStore.`,
+    title,
+    description: resumenDesc,
+    openGraph: {
+      title: ogTitle,
+      description: resumenDesc,
+      type: 'website',
+      ...(imagenAbsoluta
+        ? {
+            images: [
+              {
+                url: imagenAbsoluta,
+                alt: producto.nombre,
+              },
+            ],
+          }
+        : {}),
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: ogTitle,
+      description: resumenDesc,
+      ...(imagenAbsoluta ? { images: [imagenAbsoluta] } : {}),
+    },
   };
 }
 

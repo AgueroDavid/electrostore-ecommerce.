@@ -10,9 +10,13 @@ import type { EspecificacionGrupo, Producto } from '@/types';
 
 interface ProductTechSpecsProps {
   producto: Producto;
+  ocultarTitulo?: boolean;
 }
 
-export default function ProductTechSpecs({ producto }: ProductTechSpecsProps) {
+export default function ProductTechSpecs({
+  producto,
+  ocultarTitulo = false,
+}: ProductTechSpecsProps) {
   const marcaVisible = normalizarMarcaVisible(producto.marca);
   const categoriaNombre = producto.categoria || 'General';
   const cuotas = producto.cuotas_sin_interes ?? 0;
@@ -59,9 +63,11 @@ export default function ProductTechSpecs({ producto }: ProductTechSpecsProps) {
   return (
     <div className="space-y-4">
       {/* Título superior izquierdo */}
-      <h3 className="text-base sm:text-lg font-bold text-slate-900">
-        Características Técnicas
-      </h3>
+      {!ocultarTitulo && (
+        <h3 className="text-base sm:text-lg font-bold text-slate-900">
+          Características Técnicas
+        </h3>
+      )}
 
       {/* Bloque centrado superior del artículo */}
       <div className="text-center py-2 space-y-0.5">

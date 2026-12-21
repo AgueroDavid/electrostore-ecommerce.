@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveImageUrl } from '@/lib/config';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
+import ProductShareMenu from '@/components/pdp/ProductShareMenu';
 import type { ImagenProducto } from '@/types';
 
 interface ProductGalleryProps {
   nombre: string;
+  precio: number;
   imagenes?: ImagenProducto[];
 }
 
-export default function ProductGallery({ nombre, imagenes = [] }: ProductGalleryProps) {
+export default function ProductGallery({ nombre, precio, imagenes = [] }: ProductGalleryProps) {
   const imagenesOrdenadas = useMemo(
     () => [...imagenes].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0)),
     [imagenes]
@@ -101,58 +103,20 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
 
   return (
     <div
-      className="flex flex-col-reverse lg:flex-row gap-4 outline-none"
+      className="flex flex-col outline-none"
       tabIndex={0}
       onKeyDown={handleGalleryKeyDown}
       aria-label={`Galería de imágenes de ${nombre}`}
     >
-      {/* Tira de miniaturas (vertical en desktop, horizontal en mobile/tablet) */}
-      {total > 1 && (
-        <div
-          className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto lg:max-h-[400px] pb-1 lg:pb-0 lg:pr-1 lg:w-16 shrink-0"
-          role="tablist"
-          aria-label="Miniaturas del producto"
-        >
-          {imagenesOrdenadas.map((img, idx) => {
-            const esActiva = idx === indiceSeguro;
-            const estaRota = brokenIds.has(img.id);
-            return (
-              <button
-                key={img.id}
-                type="button"
-                role="tab"
-                aria-selected={esActiva}
-                aria-label={`Ver imagen ${idx + 1} de ${total}`}
-                onClick={() => setIndiceActivo(idx)}
-                className={`relative w-14 h-14 lg:w-16 lg:h-16 shrink-0 rounded-xl overflow-hidden border-2 bg-white transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
-                  esActiva
-                    ? 'border-blue-600 ring-2 ring-blue-100'
-                    : 'border-slate-200 hover:border-slate-400 opacity-80 hover:opacity-100'
-                }`}
-              >
-                {estaRota ? (
-                  <div className="w-full h-full bg-slate-100 flex items-center justify-center text-[10px] text-slate-400">
-                    N/D
-                  </div>
-                ) : (
-                  <img
-                    src={resolveImageUrl(img.url)}
-                    alt={`${nombre} - miniatura ${idx + 1}`}
-                    referrerPolicy="no-referrer"
-                    onError={() => marcarImagenRota(img.id)}
-                    className="w-full h-full object-cover"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {/* Visor principal */}
-      <div className="relative flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="relative w-full bg-white rounded-2xl border border-slate-200 shadow-sm">
+        {/* Botón flotante de compartir en esquina superior derecha (aislado de zoom/lightbox) */}
+        <div className="absolute top-3 right-3 z-20 flex flex-col gap-2">
+          <ProductShareMenu nombre={nombre} precio={precio} />
+        </div>
+
         <div
-          className={`relative aspect-square max-h-[400px] w-full flex items-center justify-center p-5 overflow-hidden ${
+          className={`relative h-[340px] sm:h-[420px] lg:h-[460px] w-full flex items-center justify-center bg-white p-2 overflow-hidden rounded-2xl ${
             puedeAmpliar ? 'cursor-zoom-in' : ''
           }`}
           onMouseEnter={() => puedeAmpliar && setZoomActivo(true)}
@@ -217,7 +181,7 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
                 irAnterior();
               }}
               aria-label="Imagen anterior"
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-slate-700 border border-slate-200 shadow-sm flex items-center justify-center transition-colors"
+              className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-slate-700 border border-slate-200 shadow-sm flex items-center justify-center transition-colors"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -230,7 +194,7 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
                 irSiguiente();
               }}
               aria-label="Imagen siguiente"
-              className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-slate-700 border border-slate-200 shadow-sm flex items-center justify-center transition-colors"
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-slate-700 border border-slate-200 shadow-sm flex items-center justify-center transition-colors"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -239,6 +203,73 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
           </>
         )}
       </div>
+
+      {/* Tira horizontal de miniaturas fija al pie del bloque */}
+      {total > 1 && (
+        <div className="mt-3 shrink-0 flex items-center justify-center gap-3">
+          {total > 5 && (
+            <button
+              type="button"
+              onClick={irAnterior}
+              aria-label="Miniatura anterior"
+              className="w-8 h-8 shrink-0 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center shadow-2xs transition-colors"
+            >
+              ‹
+            </button>
+          )}
+
+          <div
+            className="flex items-center justify-center gap-2.5 overflow-x-auto py-1"
+            role="tablist"
+            aria-label="Miniaturas del producto"
+          >
+            {imagenesOrdenadas.map((img, idx) => {
+              const esActiva = idx === indiceSeguro;
+              const estaRota = brokenIds.has(img.id);
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={esActiva}
+                  aria-label={`Ver imagen ${idx + 1} de ${total}`}
+                  onClick={() => setIndiceActivo(idx)}
+                  className={`relative w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-xl bg-white overflow-hidden p-1 border-2 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+                    esActiva
+                      ? 'border-blue-600 ring-2 ring-blue-100'
+                      : 'border-slate-200 hover:border-slate-400 opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  {estaRota ? (
+                    <div className="w-full h-full bg-slate-100 flex items-center justify-center text-[10px] text-slate-400">
+                      N/D
+                    </div>
+                  ) : (
+                    <img
+                      src={resolveImageUrl(img.url)}
+                      alt={`${nombre} - miniatura ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => marcarImagenRota(img.id)}
+                      className="w-full h-full object-contain"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {total > 5 && (
+            <button
+              type="button"
+              onClick={irSiguiente}
+              aria-label="Siguiente miniatura"
+              className="w-8 h-8 shrink-0 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 flex items-center justify-center shadow-2xs transition-colors"
+            >
+              ›
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Modal Lightbox a pantalla completa */}
       {lightboxAbierto && imagenActual && !imagenActualRota && (
@@ -324,6 +355,7 @@ export default function ProductGallery({ nombre, imagenes = [] }: ProductGallery
                     src={resolveImageUrl(img.url)}
                     alt={`${nombre} miniatura ${idx + 1}`}
                     referrerPolicy="no-referrer"
+                    onError={() => marcarImagenRota(img.id)}
                     className="w-full h-full object-cover"
                   />
                 </button>

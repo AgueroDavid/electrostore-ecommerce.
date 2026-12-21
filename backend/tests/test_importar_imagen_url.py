@@ -260,3 +260,129 @@ def test_reimportar_excel_agrega_imagen_a_producto_existente_sin_duplicar(client
     detalle_dup = client.get(f"/api/productos/{prod_id}").json()
     assert len(detalle_dup["imagenes"]) == 1
     assert detalle_dup["imagenes"][0]["url"] == url_ryzen
+
+
+def test_importar_excel_multiples_urls_pipe_con_comas_y_columnas_2_a_4_y_hacer_principal(client):
+    # 4 URLs separadas por | incluyendo comas en query/transformaciones de CDN (NO debe hacer split por coma)
+    urls_pipe = [
+        "https://res.cloudinary.com/demo/image/upload/w_800,q_auto/gpu-1.webp",
+        "https://res.cloudinary.com/demo/image/upload/w_800,q_auto/gpu-2.webp",
+        "https://res.cloudinary.com/demo/image/upload/w_800,q_auto/gpu-3.webp",
+        "https://res.cloudinary.com/demo/image/upload/w_800,q_auto/gpu-4.webp",
+    ]
+    # 4 URLs distribuidas en imagen_url + imagen_url_2..4
+    urls_cols = [
+        "https://cdn.ejemplo.com/nb-frente.jpg",
+        "https://cdn.ejemplo.com/nb-perfil.jpg",
+        "https://cdn.ejemplo.com/nb-teclado.jpg",
+        "https://cdn.ejemplo.com/nb-puertos.jpg",
+    ]
+
+    df = pd.DataFrame(
+        [
+            {
+                "nombre": "GPU Multigaleria Pipe",
+                "precio": 750000,
+                "stock": 4,
+                "imagen_url": " | ".join(urls_pipe),
+                "imagen_url_2": "",
+                "imagen_url_3": "",
+                "imagen_url_4": "",
+            },
+            {
+                "nombre": "Notebook Multigaleria Columnas",
+                "precio": 1100000,
+                "stock": 3,
+                "imagen_url": urls_cols[0],
+                "imagen_url_2": urls_cols[1],
+                "imagen_url_3": urls_cols[2],
+                "imagen_url_4": urls_cols[3],
+            },
+        ]
+    )
+
+    res = client.post(
+        "/api/productos/importar",
+        headers=ADMIN_HEADERS,
+        files={
+            "archivo": (
+                "multi_imagenes.xlsx",
+                _excel_bytes(df),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["creados"] == 2
+    assert res.json()["errores"] == 0
+
+    por_nombre = {p["nombre"]: p for p in client.get("/api/productos").json()}
+
+    gpu = por_nombre["GPU Multigaleria Pipe"]
+    assert gpu["imagen_url"] == urls_pipe[0]
+    assert [img["url"] for img in gpu["imagenes"]] == urls_pipe
+    assert [img["orden"] for img in gpu["imagenes"]] == [0, 1, 2, 3]
+
+    nb = por_nombre["Notebook Multigaleria Columnas"]
+    assert nb["imagen_url"] == urls_cols[0]
+    assert [img["url"] for img in nb["imagenes"]] == urls_cols
+    assert [img["orden"] for img in nb["imagenes"]] == [0, 1, 2, 3]
+
+    # Re-importar con 4 URLs repetidas + 3 nuevas -> no duplica y respeta tope máximo de 6 imágenes
+    df_reimp = pd.DataFrame(
+        [
+            {
+                "nombre": "Notebook Multigaleria Columnas",
+                "precio": 1150000,
+                "stock": 5,
+                "imagen_url": " | ".join(
+                    urls_cols
+                    + [
+                        "https://cdn.ejemplo.com/nb-5.jpg",
+                        "https://cdn.ejemplo.com/nb-6.jpg",
+                        "https://cdn.ejemplo.com/nb-7-excede.jpg",
+                    ]
+                ),
+            }
+        ]
+    )
+    res_re = client.post(
+        "/api/productos/importar",
+        headers=ADMIN_HEADERS,
+        files={
+            "archivo": (
+                "multi_reimp.xlsx",
+                _excel_bytes(df_reimp),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert res_re.status_code == 200
+    assert res_re.json()["actualizados"] == 1
+
+    nb_act = client.get(f"/api/productos/{nb['id']}").json()
+    assert len(nb_act["imagenes"]) == 6
+    assert [img["url"] for img in nb_act["imagenes"]] == urls_cols + [
+        "https://cdn.ejemplo.com/nb-5.jpg",
+        "https://cdn.ejemplo.com/nb-6.jpg",
+    ]
+
+    # Marcar la tercera imagen como Principal (moverla al índice 0 vía imagenes_existentes)
+    ids_reordenados = [
+        nb_act["imagenes"][2]["id"],
+        nb_act["imagenes"][0]["id"],
+        nb_act["imagenes"][1]["id"],
+    ]
+    res_princ = client.put(
+        f"/api/admin/productos/{nb['id']}",
+        headers=ADMIN_HEADERS,
+        data={"imagenes_existentes": str(ids_reordenados)},
+    )
+    assert res_princ.status_code == 200, res_princ.text
+    nb_princ = res_princ.json()
+    assert nb_princ["imagen_url"] == urls_cols[2]
+    assert [img["url"] for img in nb_princ["imagenes"]] == [
+        urls_cols[2],
+        urls_cols[0],
+        urls_cols[1],
+    ]

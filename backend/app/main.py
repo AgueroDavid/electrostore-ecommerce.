@@ -757,6 +757,7 @@ os.makedirs(IMAGES_DIR, exist_ok=True)
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 ALLOWED_BANNER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_BANNER_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_IMAGENES_POR_PRODUCTO = 6
 
 app = FastAPI(title="ElectroStore API", description="API para e-commerce de tecnología", version="1.0.0")
 
@@ -1949,8 +1950,10 @@ def _eliminar_imagenes_producto(producto: Producto, db: Session) -> None:
 
 def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
     """
-    Valida una o varias URLs de imagen (separadas por '|' o salto de línea).
-    Acepta URLs externas http:// / https:// y rutas relativas locales /static/.
+    Valida una o varias URLs de imagen:
+    - Acepta lista JSON `["https://...", ...]` o texto separado por `|` o salto de línea (`\\n`).
+    - NO hace split por coma `,` para no romper URLs de CDN con transformaciones (ej. `w_800,q_auto`).
+    - Acepta URLs externas `http://` / `https://` y rutas relativas locales `/static/`.
     """
     if raw is None:
         return []
@@ -1958,11 +1961,22 @@ def _parsear_urls_imagen_externa(raw: str | None) -> list[str]:
     if not texto:
         return []
 
-    candidatos = [
-        parte.strip()
-        for parte in texto.replace("\r\n", "\n").replace("|", "\n").split("\n")
-        if parte.strip()
-    ]
+    candidatos: list[str]
+    if texto.startswith("["):
+        try:
+            parsed = json.loads(texto)
+            if not isinstance(parsed, list):
+                raise ValueError("imagenes_urls JSON debe ser una lista de URLs")
+            candidatos = [str(item).strip() for item in parsed if str(item).strip()]
+        except json.JSONDecodeError:
+            raise ValueError("imagenes_urls contiene un JSON inválido")
+    else:
+        candidatos = [
+            parte.strip()
+            for parte in texto.replace("\r\n", "\n").replace("|", "\n").split("\n")
+            if parte.strip()
+        ]
+
     urls_validas: list[str] = []
     for url in candidatos:
         if len(url) > 2000:
@@ -2022,6 +2036,7 @@ def crear_producto(
     alicuota_iva: str | None = Form(None),
     especificaciones_tecnicas: str | None = Form(None),
     imagen_url: str | None = Form(None),
+    imagenes_urls: str | None = Form(None),
     images: List[UploadFile] = File(default=[]),
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
@@ -2032,7 +2047,10 @@ def crear_producto(
     alicuota_final = _validar_alicuota_iva(alicuota_iva)
     especs_final = _validar_especificaciones_tecnicas(especificaciones_tecnicas)
     try:
-        urls_externas = _parsear_urls_imagen_externa(imagen_url)
+        urls_externas: list[str] = []
+        for url_cand in _parsear_urls_imagen_externa(imagen_url) + _parsear_urls_imagen_externa(imagenes_urls):
+            if url_cand not in urls_externas:
+                urls_externas.append(url_cand)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     nuevo_producto = Producto(
@@ -2051,12 +2069,13 @@ def crear_producto(
     db.add(nuevo_producto)
     db.flush()
 
-    _guardar_imagenes_producto(nuevo_producto, images, db)
+    _guardar_imagenes_producto(nuevo_producto, images[:MAX_IMAGENES_POR_PRODUCTO], db)
     db.flush()
     orden_actual = db.scalar(
         select(func.count(ProductoImagen.id)).where(ProductoImagen.producto_id == nuevo_producto.id)
     ) or 0
-    for idx_url, url_ext in enumerate(urls_externas):
+    cupo_restante = max(0, MAX_IMAGENES_POR_PRODUCTO - orden_actual)
+    for idx_url, url_ext in enumerate(urls_externas[:cupo_restante]):
         db.add(
             ProductoImagen(
                 producto_id=nuevo_producto.id,
@@ -2228,8 +2247,9 @@ async def importar_productos_excel(
             col
             for col in (
                 "imagen_url",
-                "url_imagen",
+                "imagenes_urls",
                 "imagenes_url",
+                "url_imagen",
                 "imagen_principal",
                 "imagen",
                 "imagenes",
@@ -2240,6 +2260,17 @@ async def importar_productos_excel(
         ),
         None,
     )
+    columnas_imagen_extra = [
+        col
+        for col in (
+            "imagen_url_2",
+            "imagen_url_3",
+            "imagen_url_4",
+            "imagen_url_5",
+            "imagen_url_6",
+        )
+        if col in df.columns
+    ]
 
     for numero_fila, (_, fila) in enumerate(df.iterrows(), start=2):
         nombre_producto = ""
@@ -2303,16 +2334,20 @@ async def importar_productos_excel(
                 )
                 especificaciones_tecnicas = _parsear_especificaciones_excel(especs_val)
 
-                imagen_excel_val = (
-                    fila.get(columna_imagen_excel)
-                    if columna_imagen_excel is not None
-                    else None
-                )
-                urls_imagen_excel = (
-                    _parsear_urls_imagen_externa(str(imagen_excel_val))
-                    if imagen_excel_val is not None and pd.notna(imagen_excel_val)
-                    else []
-                )
+                urls_imagen_excel: list[str] = []
+                if columna_imagen_excel is not None:
+                    imagen_excel_val = fila.get(columna_imagen_excel)
+                    if imagen_excel_val is not None and pd.notna(imagen_excel_val):
+                        for u in _parsear_urls_imagen_externa(str(imagen_excel_val)):
+                            if u not in urls_imagen_excel:
+                                urls_imagen_excel.append(u)
+                for col_extra in columnas_imagen_extra:
+                    val_extra = fila.get(col_extra)
+                    if val_extra is not None and pd.notna(val_extra):
+                        for u in _parsear_urls_imagen_externa(str(val_extra)):
+                            if u not in urls_imagen_excel:
+                                urls_imagen_excel.append(u)
+                urls_imagen_excel = urls_imagen_excel[:MAX_IMAGENES_POR_PRODUCTO]
 
                 categoria_val = fila.get("categoria", "")
                 categoria_nombre = str(categoria_val).strip() if pd.notna(categoria_val) else ""
@@ -2363,10 +2398,13 @@ async def importar_productos_excel(
                         producto_existente.especificaciones_tecnicas = especificaciones_tecnicas
 
                     urls_ya_asociadas = {img.url for img in producto_existente.imagenes}
+                    cantidad_actual = len(producto_existente.imagenes)
                     orden_siguiente = (
                         max((img.orden for img in producto_existente.imagenes), default=-1) + 1
                     )
                     for url_img in urls_imagen_excel:
+                        if cantidad_actual >= MAX_IMAGENES_POR_PRODUCTO:
+                            break
                         if url_img in urls_ya_asociadas:
                             continue
                         db.add(
@@ -2378,6 +2416,7 @@ async def importar_productos_excel(
                         )
                         urls_ya_asociadas.add(url_img)
                         orden_siguiente += 1
+                        cantidad_actual += 1
                     db.flush()
                     fue_actualizado = True
                 else:
@@ -2468,6 +2507,7 @@ async def actualizar_producto(
     alicuota_iva: str | None = Form(None),
     especificaciones_tecnicas: str | None = Form(None),
     imagen_url: str | None = Form(None),
+    imagenes_urls: str | None = Form(None),
     activo: bool = Form(None),
     imagenes_existentes: str = Form(default="[]"),
     images: List[UploadFile] = File(default=[]),
@@ -2557,10 +2597,12 @@ async def actualizar_producto(
 
     db.flush()
 
-    # Guardar las NUEVAS imágenes a continuación de las existentes
-    orden_base = len(ids_mantener)
+    # Guardar las NUEVAS imágenes a continuación de las existentes (máx. MAX_IMAGENES_POR_PRODUCTO)
+    orden_base = len(urls_conservadas)
     if any(imagen.filename for imagen in images):
-        for idx, imagen in enumerate(images):
+        for imagen in images:
+            if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
+                break
             if not imagen.filename:
                 continue
             ext = os.path.splitext(imagen.filename)[1].lower()
@@ -2570,34 +2612,46 @@ async def actualizar_producto(
             destino = os.path.join(IMAGES_DIR, nombre_archivo)
             with open(destino, "wb") as buffer:
                 shutil.copyfileobj(imagen.file, buffer)
+            url_local = f"/static/images/{nombre_archivo}"
             db.add(
                 ProductoImagen(
                     producto_id=producto.id,
-                    url=f"/static/images/{nombre_archivo}",
+                    url=url_local,
                     orden=orden_base,
                 )
             )
+            urls_conservadas.add(url_local)
             orden_base += 1
 
     imagen_url_raw = form_data.get("imagen_url") if "imagen_url" in form_data else imagen_url
     imagen_url_str = imagen_url_raw if isinstance(imagen_url_raw, str) else imagen_url
-    if imagen_url_str is not None and imagen_url_str.strip():
-        try:
-            urls_nuevas = _parsear_urls_imagen_externa(imagen_url_str)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        for url_ext in urls_nuevas:
-            if url_ext in urls_conservadas:
-                continue
-            db.add(
-                ProductoImagen(
-                    producto_id=producto.id,
-                    url=url_ext,
-                    orden=orden_base,
-                )
+    imagenes_urls_raw = form_data.get("imagenes_urls") if "imagenes_urls" in form_data else imagenes_urls
+    imagenes_urls_str = imagenes_urls_raw if isinstance(imagenes_urls_raw, str) else imagenes_urls
+
+    urls_nuevas: list[str] = []
+    try:
+        for campo_raw in (imagen_url_str, imagenes_urls_str):
+            if campo_raw and campo_raw.strip():
+                for u in _parsear_urls_imagen_externa(campo_raw):
+                    if u not in urls_nuevas:
+                        urls_nuevas.append(u)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    for url_ext in urls_nuevas:
+        if orden_base >= MAX_IMAGENES_POR_PRODUCTO:
+            break
+        if url_ext in urls_conservadas:
+            continue
+        db.add(
+            ProductoImagen(
+                producto_id=producto.id,
+                url=url_ext,
+                orden=orden_base,
             )
-            urls_conservadas.add(url_ext)
-            orden_base += 1
+        )
+        urls_conservadas.add(url_ext)
+        orden_base += 1
 
     db.commit()
     db.expire_all()

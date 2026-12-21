@@ -22,6 +22,7 @@ Documentación de análisis, arquitectura y diseño del sistema **ElectroStore**
 | **12** | Análisis + UI/UX | [12-carrusel-banners-promocionales.md](./12-carrusel-banners-promocionales.md) | Carrusel de banners promocionales: modelo `Banner`, endpoints públicos y admin con subida/reordenamiento, pestaña `/admin -> Banners` y componente `HeroBannerCarousel`. |
 | **13** | Análisis + UI/UX | [13-precio-sin-impuestos-nacionales.md](./13-precio-sin-impuestos-nacionales.md) | Régimen de Transparencia Fiscal (Ley 27.743): `alicuota_iva` (`21.0`, `10.5`, `0.0`), cálculo de `precio_sin_impuestos`, desglose en PDF/checkout, `CO-11`, Excel y visualización en tienda. |
 | **14** | Análisis + UI/UX | [14-especificaciones-tecnicas-pdp.md](./14-especificaciones-tecnicas-pdp.md) | Características técnicas agrupadas (`especificaciones_tecnicas` JSONB), validación/sanitización, Excel, `CO-11`, editor visual con plantillas en `/admin` y vista agrupada `ProductTechSpecs` en PDP. |
+| **15** | Diseño UI/UX | [15-compartir-producto-redes.md](./15-compartir-producto-redes.md) | Botón flotante de compartir en la PDP (`ProductShareMenu`: WhatsApp, Telegram, Copiar link), accesibilidad (clic afuera / `Escape`) y metadatos Open Graph / Twitter Cards en `generateMetadata`. |
 
 ## Guía de Orden de Lectura (Proceso Unificado de Craig Larman)
 
