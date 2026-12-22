@@ -24,33 +24,45 @@ function PagoExitosoContent() {
   const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!ordenId || !/^\d+$/.test(ordenId)) return;
-    if (tokenParam) {
-      setComprobanteToken(tokenParam);
-      try {
-        sessionStorage.setItem(`comprobante_token_${ordenId}`, tokenParam);
-      } catch {
-        // Ignorar errores de sessionStorage
-      }
-      return;
-    }
-    try {
-      const guardado = sessionStorage.getItem(`comprobante_token_${ordenId}`);
-      if (guardado) setComprobanteToken(guardado);
-    } catch {
-      // Ignorar errores de sessionStorage
-    }
-  }, [ordenId, tokenParam]);
-
-  useEffect(() => {
     if (!ordenId || !/^\d+$/.test(ordenId)) {
       return;
     }
 
     let cancelado = false;
+    let tokenEfectivo = tokenParam ?? '';
+
+    if (tokenParam) {
+      try {
+        sessionStorage.setItem(`comprobante_token_${ordenId}`, tokenParam);
+      } catch {
+        // Ignorar errores de sessionStorage
+      }
+      try {
+        const urlActual = new URL(window.location.href);
+        if (urlActual.searchParams.has('token')) {
+          urlActual.searchParams.delete('token');
+          const urlLimpia = `${urlActual.pathname}${urlActual.search}${urlActual.hash}`;
+          window.history.replaceState(window.history.state, '', urlLimpia);
+        }
+      } catch {
+        // Ignorar errores de History API
+      }
+    } else {
+      try {
+        tokenEfectivo = sessionStorage.getItem(`comprobante_token_${ordenId}`) ?? '';
+      } catch {
+        tokenEfectivo = '';
+      }
+    }
+
+    const headers: HeadersInit = tokenEfectivo
+      ? { 'X-Comprobante-Token': tokenEfectivo }
+      : {};
 
     fetch(`${API_URL}/api/ordenes/${ordenId}/estado-pago`, {
       cache: 'no-store',
+      credentials: 'include',
+      headers,
     })
       .then((respuesta) => {
         if (!respuesta.ok) {
@@ -60,6 +72,9 @@ function PagoExitosoContent() {
       })
       .then((data: { estado?: string }) => {
         if (cancelado) return;
+        if (tokenEfectivo) {
+          setComprobanteToken(tokenEfectivo);
+        }
         const estadoOrden = (data.estado ?? '').toLowerCase();
 
         if (ESTADOS_PAGADOS.has(estadoOrden)) {
@@ -74,21 +89,31 @@ function PagoExitosoContent() {
         setEstadoPago('pendiente');
       })
       .catch(() => {
-        if (!cancelado) setEstadoPago('error');
+        if (!cancelado) {
+          if (tokenEfectivo) {
+            setComprobanteToken(tokenEfectivo);
+          }
+          setEstadoPago('error');
+        }
       });
 
     return () => {
       cancelado = true;
     };
-  }, [ordenId, clearCart]);
+  }, [ordenId, tokenParam, clearCart]);
 
   const descargarComprobante = async () => {
     if (!ordenId || !comprobanteToken || descargandoPdf) return;
     setDescargandoPdf(true);
     setErrorDescarga(null);
     try {
-      const url = `${API_URL}/api/ordenes/${ordenId}/comprobante.pdf?token=${encodeURIComponent(comprobanteToken)}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const url = `${API_URL}/api/ordenes/${ordenId}/comprobante.pdf`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: {
+          'X-Comprobante-Token': comprobanteToken,
+        },
+      });
       if (!res.ok) {
         const errorData = await res.json().catch(() => null);
         const detalle = typeof errorData?.detail === 'string'

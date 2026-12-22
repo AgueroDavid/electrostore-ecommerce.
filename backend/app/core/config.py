@@ -1,3 +1,4 @@
+import hmac
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -57,6 +58,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=5, ge=1, le=25)
     max_excel_rows: int = Field(default=5000, ge=1, le=50_000)
     max_order_items: int = Field(default=50, ge=1, le=200)
+    rate_limit_storage_uri: str = "memory://"
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -91,12 +93,48 @@ class Settings(BaseSettings):
 
 MIN_PRODUCTION_SECRET_LENGTH = 32
 
+_SECRET_PLACEHOLDER_MARKERS = (
+    "replace-with",
+    "your-",
+    "changeme",
+    "example",
+    "tu_secreto",
+    "cambia-esta-clave",
+)
+
+
+def _es_placeholder_secreto(valor: str) -> bool:
+    norm = valor.strip().lower()
+    return any(marker in norm for marker in _SECRET_PLACEHOLDER_MARKERS)
+
+
+def _contiene_wildcard_lista(valor: str) -> bool:
+    return any(item.strip() == "*" for item in (valor or "").split(","))
+
 
 def validar_secretos_produccion(settings: Settings | None = None) -> None:
-    """Fail-fast al iniciar en producción si faltan secretos críticos o son débiles."""
+    """Fail-fast al iniciar en producción si faltan secretos críticos, son débiles, son placeholders o hay wildcards '*'."""
     cfg = settings or get_settings()
     if (cfg.environment or "").strip().lower() != "production":
         return
+
+    cors_origins_raw = (os.getenv("CORS_ORIGINS") or cfg.cors_origins or "").strip()
+    allowed_hosts_raw = (os.getenv("ALLOWED_HOSTS") or cfg.allowed_hosts or "").strip()
+    forwarded_allow_ips_raw = (
+        os.getenv("FORWARDED_ALLOW_IPS") or cfg.forwarded_allow_ips or ""
+    ).strip()
+
+    errores_wildcard: list[str] = []
+    if _contiene_wildcard_lista(cors_origins_raw):
+        errores_wildcard.append("CORS_ORIGINS no puede contener '*' en producción")
+    if _contiene_wildcard_lista(allowed_hosts_raw):
+        errores_wildcard.append("ALLOWED_HOSTS no puede contener '*' en producción")
+    if _contiene_wildcard_lista(forwarded_allow_ips_raw):
+        errores_wildcard.append("FORWARDED_ALLOW_IPS no puede contener '*' en producción")
+    if errores_wildcard:
+        raise ValueError(
+            "Configuración insegura para producción: " + "; ".join(errores_wildcard)
+        )
 
     admin_token = (
         os.getenv("ADMIN_TOKEN")
@@ -106,15 +144,31 @@ def validar_secretos_produccion(settings: Settings | None = None) -> None:
         os.getenv("COMPROBANTE_TOKEN_SECRET")
         or (cfg.comprobante_token_secret.get_secret_value() if cfg.comprobante_token_secret else "")
     ).strip()
+    mp_webhook_secret = (
+        os.getenv("MERCADOPAGO_WEBHOOK_SECRET")
+        or (
+            cfg.mercadopago_webhook_secret.get_secret_value()
+            if cfg.mercadopago_webhook_secret
+            else ""
+        )
+    ).strip()
 
     errores: list[str] = []
-    if len(admin_token) < MIN_PRODUCTION_SECRET_LENGTH:
+    if len(admin_token) < MIN_PRODUCTION_SECRET_LENGTH or _es_placeholder_secreto(admin_token):
         errores.append(
-            f"ADMIN_TOKEN debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres en producción"
+            f"ADMIN_TOKEN debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres y sin valores placeholder en producción"
         )
-    if len(comprobante_secret) < MIN_PRODUCTION_SECRET_LENGTH:
+    if len(comprobante_secret) < MIN_PRODUCTION_SECRET_LENGTH or _es_placeholder_secreto(comprobante_secret):
         errores.append(
-            f"COMPROBANTE_TOKEN_SECRET debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres en producción"
+            f"COMPROBANTE_TOKEN_SECRET debe configurarse con al menos {MIN_PRODUCTION_SECRET_LENGTH} caracteres y sin valores placeholder en producción"
+        )
+    if admin_token and comprobante_secret and hmac.compare_digest(admin_token, comprobante_secret):
+        errores.append(
+            "ADMIN_TOKEN y COMPROBANTE_TOKEN_SECRET deben ser distintos en producción"
+        )
+    if not mp_webhook_secret or _es_placeholder_secreto(mp_webhook_secret):
+        errores.append(
+            "MERCADOPAGO_WEBHOOK_SECRET debe configurarse con un valor real (no placeholder) en producción"
         )
 
     if errores:

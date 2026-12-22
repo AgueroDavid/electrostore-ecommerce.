@@ -1,12 +1,51 @@
 import base64
+import ipaddress
+import logging
 import os
+import re
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 import httpx
 
 from app.core.config import get_settings
 
+logger = logging.getLogger(__name__)
+_LOG_CTRL_RE = re.compile(r"[\r\n\x00-\x1f\x7f]+")
 ANDREANI_HTTP_TIMEOUT_SECONDS = 10.0
+
+
+def _validar_andreani_base_url(base_url: str) -> str:
+    parsed = urlparse((base_url or "").strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if parsed.scheme.lower() != "https" or not host:
+        raise HTTPException(
+            status_code=500,
+            detail="ANDREANI_BASE_URL debe usar HTTPS con un host válido",
+        )
+    if host == "localhost" or host.endswith((".local", ".internal", ".localhost")):
+        raise HTTPException(
+            status_code=500,
+            detail="ANDREANI_BASE_URL no puede apuntar a hosts locales o internos",
+        )
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None and (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+        or not ip_obj.is_global
+    ):
+        raise HTTPException(
+            status_code=500,
+            detail="ANDREANI_BASE_URL no puede apuntar a direcciones IP no globales",
+        )
+    return base_url.strip().rstrip("/")
 
 
 def _get_andreani_config() -> tuple[str, str, str, str]:
@@ -26,10 +65,14 @@ def _get_andreani_config() -> tuple[str, str, str, str]:
 
 async def obtener_token():
     user, password, _, base_url = _get_andreani_config()
+    base_url = _validar_andreani_base_url(base_url)
     auth_string = f"{user}:{password}"
     auth_base64 = base64.b64encode(auth_string.encode("utf-8")).decode("utf-8")
 
-    async with httpx.AsyncClient(timeout=ANDREANI_HTTP_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(
+        timeout=ANDREANI_HTTP_TIMEOUT_SECONDS,
+        follow_redirects=False,
+    ) as client:
         respuesta = await client.get(
             f"{base_url}/login",
             headers={"Authorization": f"Basic {auth_base64}"},
@@ -48,7 +91,8 @@ async def cotizar_envio(cp_destino: str, peso_gramos: int, valor_declarado: floa
 
     # MODO DESARROLLO (MOCK) BLINDADO
     if not contrato_limpio or contrato_limpio == "TEST" or contrato_limpio == "NONE":
-        print(f"📦 MODO MOCK: Simulando envío a CP {cp_destino}")
+        cp_log = _LOG_CTRL_RE.sub(" ", str(cp_destino or "")).strip()[:20]
+        logger.info("Modo mock Andreani: simulando envío a CP %s", cp_log)
 
         kilos = peso_gramos / 1000
         costo_simulado = 4000 + (kilos * 800)
@@ -65,9 +109,13 @@ async def cotizar_envio(cp_destino: str, peso_gramos: int, valor_declarado: floa
     # ---------------------------------------------------------
     # MODO PRODUCCIÓN: Código real de Andreani
     # ---------------------------------------------------------
+    base_url = _validar_andreani_base_url(base_url)
     token = await obtener_token()
 
-    async with httpx.AsyncClient(timeout=ANDREANI_HTTP_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(
+        timeout=ANDREANI_HTTP_TIMEOUT_SECONDS,
+        follow_redirects=False,
+    ) as client:
         respuesta = await client.get(
             f"{base_url}/v1/tarifas",
             params={

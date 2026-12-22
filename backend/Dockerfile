@@ -45,4 +45,7 @@ USER appuser
 
 EXPOSE 8000
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; host = next((h.strip() for h in os.getenv('ALLOWED_HOSTS', '').split(',') if h.strip() and h.strip() != '*'), '127.0.0.1'); req = urllib.request.Request('http://127.0.0.1:8000/', headers={'Host': host}); res = urllib.request.urlopen(req, timeout=4); assert 200 <= res.status < 400"
+
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

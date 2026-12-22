@@ -53,6 +53,7 @@ from app.security.admin_auth import (
     MUTATING_HTTP_METHODS,
     crear_admin_session_cookie,
     resolver_atributos_cookie,
+    revocar_admin_session_cookie,
     validar_admin_session_cookie,
     validar_origen_csrf,
 )
@@ -74,6 +75,7 @@ from app.comprobante_pdf import (
     DEFAULT_ALICUOTA_IVA,
     ESTADOS_COMPROBANTE_HABILITADOS,
     SELLO_ANULADO_REEMBOLSADO,
+    _pdf_text,
     calcular_precio_sin_impuestos,
     construir_url_comprobante_cliente,
     generar_comprobante_pdf_bytes,
@@ -84,19 +86,70 @@ from app.comprobante_pdf import (
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 RATE_LIMIT_DEFAULT = os.getenv("RATE_LIMIT_DEFAULT", "200/minute").strip() or "200/minute"
-limiter = Limiter(key_func=get_remote_address, default_limits=[RATE_LIMIT_DEFAULT])
+RATE_LIMIT_STORAGE_URI = (
+    (get_settings().rate_limit_storage_uri or "").strip() or "memory://"
+)
+limiter = Limiter(
+    key_func=get_remote_address,
+    default_limits=[RATE_LIMIT_DEFAULT],
+    storage_uri=RATE_LIMIT_STORAGE_URI,
+)
 
 
 # Carga variables
 load_dotenv()
+
+logger = logging.getLogger(__name__)
+_LOG_CONTROL_CHARS_RE = re.compile(r"[\r\n\x00-\x1f\x7f]+")
+
+
+def _sanitize_log_value(value: object, max_len: int = 120) -> str:
+    """Elimina CR/LF y caracteres de control y acota longitud para prevenir Log Injection."""
+    limpio = _LOG_CONTROL_CHARS_RE.sub(" ", "" if value is None else str(value)).strip()
+    if len(limpio) > max_len:
+        return limpio[:max_len] + "..."
+    return limpio
+
+
+def _client_ip_segura(request: Request) -> str:
+    return _sanitize_log_value(get_remote_address(request), max_len=64)
+
+
+def _obtener_admin_token() -> str:
+    """Obtiene el ADMIN_TOKEN activo desde get_settings()."""
+    token_obj = get_settings().admin_token
+    return token_obj.get_secret_value().strip() if token_obj else ""
+
+
+def _es_admin_autenticado(
+    request: Request,
+    x_admin_token: str | None = None,
+) -> bool:
+    token_real = _obtener_admin_token()
+    if not token_real:
+        return False
+
+    if x_admin_token and hmac.compare_digest(x_admin_token, token_real):
+        return True
+
+    session_cookie = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
+    return bool(
+        session_cookie and validar_admin_session_cookie(session_cookie, token_real)
+    )
 
 
 def verificar_admin(
     request: Request,
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
 ):
-    token_real = (os.getenv("ADMIN_TOKEN") or "").strip()
+    token_real = _obtener_admin_token()
     if not token_real:
+        logger.warning(
+            "security.admin_auth_failed reason=missing_server_token method=%s path=%s ip=%s",
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
         raise HTTPException(status_code=401, detail="No autorizado")
 
     if x_admin_token and hmac.compare_digest(x_admin_token, token_real):
@@ -106,12 +159,24 @@ def verificar_admin(
     if session_cookie and validar_admin_session_cookie(session_cookie, token_real):
         if request.method.upper() in MUTATING_HTTP_METHODS:
             if not validar_origen_csrf(request, _cors_origins):
+                logger.warning(
+                    "security.admin_csrf_rejected method=%s path=%s ip=%s",
+                    _sanitize_log_value(request.method, 16),
+                    _sanitize_log_value(request.url.path),
+                    _client_ip_segura(request),
+                )
                 raise HTTPException(
                     status_code=403,
                     detail="Origen de solicitud no permitido (CSRF).",
                 )
         return
 
+    logger.warning(
+        "security.admin_auth_failed reason=invalid_credentials method=%s path=%s ip=%s",
+        _sanitize_log_value(request.method, 16),
+        _sanitize_log_value(request.url.path),
+        _client_ip_segura(request),
+    )
     raise HTTPException(status_code=401, detail="No autorizado")
 
 
@@ -143,9 +208,22 @@ conf = ConnectionConfig(
 fm = FastMail(conf)
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\r\n\x00-\x1f\x7f]+")
+
+
 def _esc(valor) -> str:
     """Escapa texto controlado por usuarios/productos antes de interpolarlo en correos HTML."""
     return html.escape("" if valor is None else str(valor), quote=True)
+
+
+def _sanitizar_asunto_email(valor) -> str:
+    """Elimina caracteres de control (CR, LF, NUL, etc.) en cabeceras Subject de SMTP."""
+    return _CONTROL_CHARS_RE.sub(" ", "" if valor is None else str(valor)).strip()
+
+
+def _escapar_patron_like(valor: str) -> str:
+    """Escapa comodines de SQL LIKE (\\, %, _) para tratar la búsqueda como texto literal."""
+    return valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _render_email_html(titulo: str, gradiente: str, contenido_html: str, pie: str) -> str:
@@ -332,8 +410,11 @@ async def enviar_alerta_stock_bajo(producto_id: int, producto_nombre: str, stock
         "ElectroStore - Sistema de Alertas Automáticas",
     )
 
+    asunto_stock_bajo = _sanitizar_asunto_email(
+        f"⚠️ Alerta Stock Bajo: {producto_nombre} (ID: {producto_id}) - ElectroStore"
+    )
     message = MessageSchema(
-        subject=f"⚠️ Alerta Stock Bajo: {producto_nombre} (ID: {producto_id}) - ElectroStore",
+        subject=asunto_stock_bajo,
         recipients=[ALERT_EMAIL_RECEIVER],  # type: ignore
         body=mensaje_html,
         subtype=MessageType.html
@@ -384,8 +465,11 @@ async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
         "ElectroStore - Sistema de Seguridad y Alertas",
     )
 
+    asunto_agotado = _sanitizar_asunto_email(
+        f"🛑 AGOTADO: {producto_nombre} (ID: {producto_id}) - ElectroStore"
+    )
     message = MessageSchema(
-        subject=f"🛑 AGOTADO: {producto_nombre} (ID: {producto_id}) - ElectroStore",
+        subject=asunto_agotado,
         recipients=[ALERT_EMAIL_RECEIVER],  # type: ignore
         body=mensaje_html,
         subtype=MessageType.html
@@ -624,8 +708,6 @@ class Banner(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-logger = logging.getLogger(__name__)
-
 if "pytest" not in sys.modules:
     Base.metadata.create_all(bind=engine)
     try:
@@ -862,15 +944,26 @@ app.state.limiter = limiter
 from slowapi.errors import RateLimitExceeded as _RateLimitExceeded
 from slowapi import _rate_limit_exceeded_handler
 
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore
+def manejar_rate_limit_excedido(request: Request, exc: RateLimitExceeded):
+    logger.warning(
+        "security.rate_limit_exceeded method=%s path=%s ip=%s detail=%s",
+        _sanitize_log_value(request.method, 16),
+        _sanitize_log_value(request.url.path),
+        _client_ip_segura(request),
+        _sanitize_log_value(getattr(exc, "detail", "rate_limit"), 80),
+    )
+    return _rate_limit_exceeded_handler(request, exc)
+
+
+app.add_exception_handler(RateLimitExceeded, manejar_rate_limit_excedido)  # type: ignore
 
 
 @app.exception_handler(Exception)
 async def manejar_error_inesperado(request: Request, exc: Exception):
     logger.exception(
         "Error interno no controlado en %s %s",
-        request.method,
-        request.url.path,
+        _sanitize_log_value(request.method, 16),
+        _sanitize_log_value(request.url.path),
     )
     return JSONResponse(
         status_code=500,
@@ -894,7 +987,13 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Content-Type", "Idempotency-Key", "X-Admin-Token"],
+    allow_headers=[
+        "Accept",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Admin-Token",
+        "X-Comprobante-Token",
+    ],
     expose_headers=["Content-Disposition"],
 )
 
@@ -916,6 +1015,14 @@ async def agregar_cabeceras_seguridad(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    path = request.url.path
+    if path.startswith("/api/admin/") or path == "/api/admin" or path.startswith("/api/ordenes"):
+        response.headers["Cache-Control"] = "no-store"
+    if _is_production:
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
     return response
 
 
@@ -943,8 +1050,14 @@ def admin_login(
     payload: AdminLoginIn,
     response: Response,
 ):
-    token_real = (os.getenv("ADMIN_TOKEN") or "").strip()
+    token_real = _obtener_admin_token()
     if not token_real or not hmac.compare_digest(payload.token.strip(), token_real):
+        logger.warning(
+            "security.admin_login_failed method=%s path=%s ip=%s",
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
         raise HTTPException(status_code=401, detail="Credenciales de administrador inválidas")
 
     cookie_val, ttl = crear_admin_session_cookie(token_real)
@@ -959,6 +1072,12 @@ def admin_login(
         samesite=samesite,
         path="/",
     )
+    logger.info(
+        "security.admin_login_success method=%s path=%s ip=%s",
+        _sanitize_log_value(request.method, 16),
+        _sanitize_log_value(request.url.path),
+        _client_ip_segura(request),
+    )
     return {"authenticated": True, "expires_in": ttl}
 
 
@@ -967,11 +1086,26 @@ def admin_logout(
     request: Request,
     response: Response,
 ):
-    if request.cookies.get(ADMIN_SESSION_COOKIE_NAME):
+    session_cookie = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
+    if session_cookie:
         if not validar_origen_csrf(request, _cors_origins):
+            logger.warning(
+                "security.admin_logout_csrf_rejected method=%s path=%s ip=%s",
+                _sanitize_log_value(request.method, 16),
+                _sanitize_log_value(request.url.path),
+                _client_ip_segura(request),
+            )
             raise HTTPException(
                 status_code=403,
                 detail="Origen de solicitud no permitido (CSRF).",
+            )
+        token_real = _obtener_admin_token()
+        if token_real and revocar_admin_session_cookie(session_cookie, token_real):
+            logger.info(
+                "security.admin_logout_revoked method=%s path=%s ip=%s",
+                _sanitize_log_value(request.method, 16),
+                _sanitize_log_value(request.url.path),
+                _client_ip_segura(request),
             )
     settings = get_settings()
     secure, samesite = resolver_atributos_cookie(settings.environment, request.url.scheme)
@@ -1056,8 +1190,8 @@ def mis_pedidos(_admin: None = Depends(verificar_admin)):
                 }
             )
         return resultado
-    except Exception as e:
-        print(f"ERROR CRÍTICO MIS-PEDIDOS: {e}")
+    except Exception:
+        logger.exception("Error crítico obteniendo pedidos en /api/pedidos/mis-pedidos")
         raise HTTPException(status_code=500, detail="Error al obtener pedidos")
     finally:
         if cur:
@@ -1177,8 +1311,24 @@ def consultar_orden_cliente(
 def obtener_estado_pago(
     request: Request,
     orden_id: int,
+    x_comprobante_token: str | None = Header(default=None, alias="X-Comprobante-Token"),
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
     db: Session = Depends(get_db),
 ):
+    if not _es_admin_autenticado(request, x_admin_token) and not validar_comprobante_token(
+        orden_id, x_comprobante_token
+    ):
+        logger.warning(
+            "security.comprobante_token_rejected event=estado_pago orden_id=%s method=%s path=%s ip=%s",
+            orden_id,
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Token de comprobante inválido o ausente",
+        )
     row = db.execute(
         select(Orden.estado, Orden.estado_envio).where(Orden.id == orden_id)
     ).first()
@@ -1199,7 +1349,6 @@ class EstadoEnvioUpdate(BaseModel):
     estado_envio: str
 
 
-# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.put("/api/admin/ordenes/{orden_id}/estado", response_model=OrdenOut)
 def actualizar_estado_orden(
     orden_id: int,
@@ -1364,13 +1513,14 @@ def _restaurar_stock_items(db: Session, items: list[ItemOrden]) -> None:
             producto.stock += cantidades[producto_id]
 
 
-# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.delete("/api/admin/ordenes/{orden_id}", status_code=status.HTTP_204_NO_CONTENT)
 def eliminar_orden(
+    request: Request,
     orden_id: int,
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
+    estado_previo = ""
     with db.begin():
         orden = db.scalars(
             select(Orden)
@@ -1382,9 +1532,18 @@ def eliminar_orden(
             raise HTTPException(404, "Orden no encontrada")
         if orden.estado not in {"pendiente", "cancelado"}:
             raise HTTPException(400, "Estado no eliminable")
+        estado_previo = orden.estado or ""
         if orden.estado == "pendiente":
             _restaurar_stock_items(db, orden.items)
         db.delete(orden)
+    logger.info(
+        "audit.admin_order_deleted orden_id=%s previous_status=%s result=deleted method=%s path=%s ip=%s",
+        orden_id,
+        _sanitize_log_value(estado_previo, 32),
+        _sanitize_log_value(request.method, 16),
+        _sanitize_log_value(request.url.path),
+        _client_ip_segura(request),
+    )
 
 
 def _siguiente_orden_categoria(db: Session) -> int:
@@ -2131,7 +2290,7 @@ def _normalizar_marca(raw: str | None) -> str | None:
 @limiter.limit("60/minute")
 def obtener_productos(
     request: Request,
-    nombre: str | None = None,
+    nombre: str | None = Query(default=None, max_length=120),
     categoria_id: int | None = None,
     categoria: str | None = None,
     precio_min: float | None = Query(default=None, ge=0),
@@ -2146,15 +2305,19 @@ def obtener_productos(
     ver_todos: bool = False,
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
     db: Session = Depends(get_db),
 ):
+    if ver_todos:
+        verificar_admin(request, x_admin_token)
     query = (
         select(Producto)
         .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
         .where(Producto.activo == True)
     )
     if nombre:
-        query = query.where(Producto.nombre.ilike(f"%{nombre}%"))
+        nombre_escapado = _escapar_patron_like(nombre)
+        query = query.where(Producto.nombre.ilike(f"%{nombre_escapado}%", escape="\\"))
     if (categoria or "").strip().lower() == "general":
         query = query.where(Producto.categoria_id.is_(None))
     elif categoria_id:
@@ -2236,12 +2399,25 @@ def obtener_productos(
 
 
 @app.get("/api/productos/categoria/{categoria_id}", response_model=list[ProductoOut])
-def obtener_productos_por_categoria(categoria_id: int, db: Session = Depends(get_db)):
-    return db.scalars(
+def obtener_productos_por_categoria(
+    request: Request,
+    categoria_id: int,
+    ver_todos: bool = False,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=500),
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+    db: Session = Depends(get_db),
+):
+    if ver_todos:
+        verificar_admin(request, x_admin_token)
+    query = (
         select(Producto)
         .options(selectinload(Producto.imagenes), joinedload(Producto.categoria_rel))
         .where(Producto.activo == True, Producto.categoria_id == categoria_id)
-    ).all()
+    )
+    if not ver_todos:
+        query = query.where(Producto.stock > 0)
+    return db.scalars(query.order_by(Producto.id.asc()).offset(skip).limit(limit)).all()
 
 
 @app.get("/api/productos/{producto_id}", response_model=ProductoOut)
@@ -3437,7 +3613,7 @@ def crear_orden_con_reserva(
                 detail="El código postal es obligatorio para envíos a domicilio.",
             )
         if costo_envio is None:
-            costo_envio = Decimal(str(calcular_costo_envio(cp)["costo"]))
+            costo_envio = Decimal(str(_calcular_tarifa_envio_por_cp(cp)["costo"]))
         else:
             costo_envio = max(Decimal("0"), Decimal(str(costo_envio)))
     else:
@@ -3538,11 +3714,9 @@ def _payload_coincide_con_orden(payload: OrdenCreate, orden: Orden) -> bool:
     recibidos = sorted((int(item.producto_id), int(item.cantidad)) for item in payload.items)
     if esperados != recibidos or payload.tipo_envio != orden.tipo_envio:
         return False
-    email_orden = _extraer_email_orden(orden)
+    email_orden = (_extraer_email_orden(orden) or "").strip().lower()
     email_payload = (payload.cliente_email or "").strip().lower()
-    if email_orden and email_payload and not hmac.compare_digest(email_orden, email_payload):
-        return False
-    return True
+    return hmac.compare_digest(email_orden, email_payload)
 
 
 def _resumen_error_mp(mp_response: object) -> tuple[object, object]:
@@ -3556,15 +3730,41 @@ def _resumen_error_mp(mp_response: object) -> tuple[object, object]:
     return mp_response.get("status"), error_code
 
 
-# Tarifas de envío dinámicas por prefijo de Código Postal argentino
-@app.get("/api/envios/calcular")
-def calcular_costo_envio(cp: str):
-    cp = cp.strip()
-    if cp.startswith(("40", "41")):
+_CP_ARGENTINO_RE = re.compile(r"^(\d{4}|[A-Za-z]\d{4}[A-Za-z]{3})$")
+
+
+def _validar_cp_argentino(cp_raw: str) -> str:
+    cp = (cp_raw or "").strip().upper()
+    if not _CP_ARGENTINO_RE.match(cp):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Código postal inválido. Debe ser de 4 dígitos (ej. 4000) "
+                "o CPA de 8 caracteres (ej. T4000AAA)."
+            ),
+        )
+    return cp
+
+
+def _calcular_tarifa_envio_por_cp(cp_raw: str) -> dict[str, object]:
+    cp = (cp_raw or "").strip().upper()
+    digitos = cp[1:5] if len(cp) == 8 and cp[0].isalpha() else cp
+    if digitos.startswith(("40", "41")):
         return {"costo": 2500, "zona": "Local / Provincial"}
-    if cp.startswith(("1", "2")) or cp.startswith(("42", "43", "44", "45", "46")):
+    if digitos.startswith(("1", "2")) or digitos.startswith(("42", "43", "44", "45", "46")):
         return {"costo": 5500, "zona": "Buenos Aires, Centro y NOA"}
     return {"costo": 8000, "zona": "Resto del país"}
+
+
+# Tarifas de envío dinámicas por prefijo de Código Postal argentino
+@app.get("/api/envios/calcular")
+@limiter.limit("30/minute")
+def calcular_costo_envio(
+    request: Request,
+    cp: str = Query(..., min_length=4, max_length=12),
+):
+    cp_valido = _validar_cp_argentino(cp)
+    return _calcular_tarifa_envio_por_cp(cp_valido)
 
 
 # Cotización de envío real vía API de Andreani
@@ -3572,15 +3772,21 @@ def calcular_costo_envio(cp: str):
 @limiter.limit("20/minute")
 async def endpoint_cotizar_envio(
     request: Request,
-    cp_destino: str,
-    peso: int = 1000,
-    valor: float = 0.0,
+    cp_destino: str = Query(..., min_length=4, max_length=12),
+    peso: int = Query(default=1000, ge=1, le=100000),
+    valor: float = Query(default=0.0, ge=0.0, le=100_000_000.0, allow_inf_nan=False),
 ):
     """
     Consulta el costo de envío.
     Ejemplo de uso desde el frontend: /api/envios/cotizar?cp_destino=1000&peso=1500&valor=50000
     """
-    tarifa = await cotizar_envio(cp_destino, peso, valor)
+    cp_valido = _validar_cp_argentino(cp_destino)
+    if not math.isfinite(valor):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El valor declarado debe ser un número finito válido.",
+        )
+    tarifa = await cotizar_envio(cp_valido, peso, valor)
     return {"proveedor": "Andreani", "cotizacion": tarifa}
 
 
@@ -3689,7 +3895,10 @@ async def crear_orden(
             except HTTPException:
                 raise
             except Exception:
-                logger.exception("No se pudo cotizar el envío a domicilio para el CP %s", cp)
+                logger.exception(
+                    "No se pudo cotizar el envío a domicilio para el CP %s",
+                    _sanitize_log_value(cp, max_len=20),
+                )
                 raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
             costo_envio = _extraer_costo_tarifa(tarifa)
 
@@ -3889,8 +4098,8 @@ def _validar_firma_webhook(request: Request) -> str:
             raise HTTPException(status_code=403, detail="Firma de webhook ausente") from exc
         logger.warning(
             "Webhook rechazado: firma inválida (%s, request-id=%s)",
-            exc.reason,
-            x_request_id,
+            _sanitize_log_value(exc.reason, max_len=64),
+            _sanitize_log_value(x_request_id),
         )
         raise HTTPException(status_code=403, detail="Firma de webhook inválida") from exc
 
@@ -3929,13 +4138,27 @@ def _reembolsar_pago_no_aplicable(
     )
 
 
+_PAYMENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 def _procesar_pago_mercadopago(
     db: Session,
     payment_id: str,
     background_tasks: BackgroundTasks,
 ) -> ResultadoPago:
+    payment_id_str = str(payment_id or "")
+    if not _PAYMENT_ID_RE.match(payment_id_str):
+        logger.warning(
+            "security.invalid_payment_id payment_id=%s",
+            _sanitize_log_value(payment_id_str, max_len=80),
+        )
+        return ResultadoPago(
+            resultado="invalid",
+            payment_id=payment_id_str,
+            error=True,
+        )
     try:
-        payment_response = mp_sdk.payment().get(payment_id)
+        payment_response = mp_sdk.payment().get(payment_id_str)
     except Exception:
         logger.exception("Error consultando el pago %s en Mercado Pago", payment_id)
         return ResultadoPago(
@@ -4187,11 +4410,22 @@ async def mercadopago_webhook(
     if not payment_id:
         return Response(status_code=200)
 
-    if data_id_firmado != str(payment_id):
+    payment_id_str = str(payment_id)
+    if data_id_firmado != payment_id_str:
         raise HTTPException(status_code=403, detail="ID de firma no coincide con el cuerpo")
 
+    if not _PAYMENT_ID_RE.match(payment_id_str):
+        logger.warning(
+            "security.webhook_invalid_payment_id payment_id=%s method=%s path=%s ip=%s",
+            _sanitize_log_value(payment_id_str, max_len=80),
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
+        raise HTTPException(status_code=400, detail="Identificador de pago inválido")
+
     try:
-        resultado = _procesar_pago_mercadopago(db, str(payment_id), background_tasks)
+        resultado = _procesar_pago_mercadopago(db, payment_id_str, background_tasks)
     except Exception as exc:
         logger.exception("Error temporal procesando el pago %s desde el webhook", payment_id)
         raise HTTPException(
@@ -4205,9 +4439,9 @@ async def mercadopago_webhook(
     return Response(status_code=200)
 
 
-# TODO: Proteger ruta con dependencia de autenticación JWT de administrador.
 @app.post("/api/ordenes/{orden_id}/reembolso")
 async def reembolsar_orden(
+    request: Request,
     orden_id: int,
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
@@ -4269,6 +4503,13 @@ async def reembolsar_orden(
         orden.estado = "reembolsado"
         orden.estado_envio = None
         db.commit()
+        logger.info(
+            "audit.admin_order_refunded orden_id=%s result=reembolsado method=%s path=%s ip=%s",
+            orden_id,
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
     except HTTPException:
         raise
     except Exception:
@@ -4405,13 +4646,25 @@ async def reenviar_comprobante_admin(
 
 
 @app.get("/api/ordenes/{orden_id}/comprobante.pdf")
+@limiter.limit("20/minute")
 def descargar_comprobante_cliente(
+    request: Request,
     orden_id: int,
+    x_comprobante_token: str | None = Header(default=None, alias="X-Comprobante-Token"),
     token: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
+    # Priorizar cabecera X-Comprobante-Token; mantener fallback por query string para enlaces directos en correos
+    token_efectivo = (x_comprobante_token or "").strip() or (token or "").strip() or None
     # Validación criptográfica HMAC en tiempo constante ANTES de consultar la BD (RN-18)
-    if not validar_comprobante_token(orden_id, token):
+    if not validar_comprobante_token(orden_id, token_efectivo):
+        logger.warning(
+            "security.comprobante_token_rejected event=comprobante_pdf orden_id=%s method=%s path=%s ip=%s",
+            orden_id,
+            _sanitize_log_value(request.method, 16),
+            _sanitize_log_value(request.url.path),
+            _client_ip_segura(request),
+        )
         raise HTTPException(
             status_code=403,
             detail="Token de comprobante inválido o ausente",
@@ -4513,7 +4766,13 @@ def descargar_etiqueta_envio(
     tipo_envio_txt = orden.tipo_envio.replace("_", " ").title()
     pdf.set_text_color(30, 41, 59)
     pdf.set_font("helvetica", size=7)
-    pdf.cell(0, 4, text=f"ORDEN {orden.id} | {fecha_txt} {hora_txt} | {tipo_envio_txt}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(
+        0,
+        4,
+        text=_pdf_text(f"ORDEN {orden.id} | {fecha_txt} {hora_txt} | {tipo_envio_txt}"),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
     pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
     pdf.ln(3)
 
@@ -4524,20 +4783,20 @@ def descargar_etiqueta_envio(
     pdf.ln(1)
 
     pdf.set_font("helvetica", size=15, style="B")
-    pdf.multi_cell(0, 8, text=nombre_destinatario, align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 8, text=_pdf_text(nombre_destinatario), align="L", new_x="LMARGIN", new_y="NEXT")
 
     pdf.set_font("helvetica", size=13, style="B")
-    pdf.multi_cell(0, 7, text=direccion_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 7, text=_pdf_text(direccion_linea), align="L", new_x="LMARGIN", new_y="NEXT")
 
     if ciudad_linea:
         pdf.set_font("helvetica", size=12, style="B")
-        pdf.multi_cell(0, 7, text=ciudad_linea, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 7, text=_pdf_text(ciudad_linea), align="L", new_x="LMARGIN", new_y="NEXT")
 
     pdf.ln(1)
     pdf.set_font("helvetica", size=10, style="B")
-    pdf.cell(0, 5, text=f"TEL: {telefono_destinatario}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 5, text=_pdf_text(f"TEL: {telefono_destinatario}"), new_x="LMARGIN", new_y="NEXT")
     if cp:
-        pdf.cell(0, 5, text=f"CP: {cp}", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 5, text=_pdf_text(f"CP: {cp}"), new_x="LMARGIN", new_y="NEXT")
 
     pdf.ln(2)
     pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
@@ -4551,7 +4810,7 @@ def descargar_etiqueta_envio(
         pdf.set_font("helvetica", size=7, style="B")
         pdf.multi_cell(0, 4, text="INDICACIONES", border="LTR", fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("helvetica", size=8)
-        pdf.multi_cell(0, 5, text=observaciones, border="LBR", fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 5, text=_pdf_text(observaciones), border="LBR", fill=True, align="L", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(1)
         pdf.line(5, pdf.y, pdf.w - 5, pdf.y)
         pdf.ln(1)
@@ -4638,10 +4897,13 @@ async def revision_diaria_stock():
             subtype=MessageType.html
         )
         await fm.send_message(message)
-        print("✅ Reporte diario de stock enviado por correo.")
+        logger.info(
+            "Reporte diario de stock enviado por correo (%d artículos críticos).",
+            len(productos_criticos),
+        )
 
-    except Exception as e:
-        print(f"❌ Error al enviar reporte de stock diario: {e}")
+    except Exception:
+        logger.exception("Error al enviar reporte de stock diario")
     finally:
         db.close()
 
@@ -4704,7 +4966,9 @@ def iniciar_tareas_programadas():
         coalesce=True,
     )
     scheduler.start()
-    print("⏰ Reloj interno iniciado. Revisión de stock diaria y liberación de órdenes pendientes cada 5 minutos.")
+    logger.info(
+        "Scheduler interno iniciado: revisión de stock diaria y liberación de órdenes pendientes cada 5 minutos."
+    )
 
 
 # ============================================

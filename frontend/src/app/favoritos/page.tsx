@@ -29,30 +29,60 @@ export default function FavoritosPage() {
   useEffect(() => {
     let cancelado = false;
 
-    fetch(`${API_URL}/api/productos?ver_todos=true`, { cache: 'no-store' })
-      .then((res) => {
+    const cargarFavoritos = async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/productos`, { cache: 'no-store' });
         if (!res.ok) throw new Error('No se pudo cargar el catálogo');
-        return res.json();
-      })
-      .then((data: unknown) => {
+        const data: unknown = await res.json();
         if (cancelado || !Array.isArray(data)) return;
-        const activos = (data as Producto[]).filter((p) => p.activo !== false);
+
+        const porId = new Map<number, Producto>();
+        for (const prod of data as Producto[]) {
+          if (prod.activo !== false) {
+            porId.set(prod.id, prod);
+          }
+        }
+
+        // Consultar individualmente favoritos que pudieran estar activos con stock 0
+        const faltantes = favorites.filter((id) => !porId.has(id));
+        if (faltantes.length > 0) {
+          const extras = await Promise.all(
+            faltantes.map(async (id) => {
+              try {
+                const r = await fetch(`${API_URL}/api/productos/${id}`, { cache: 'no-store' });
+                if (!r.ok) return null;
+                return (await r.json()) as Producto;
+              } catch {
+                return null;
+              }
+            })
+          );
+          if (cancelado) return;
+          for (const prod of extras) {
+            if (prod && prod.activo !== false) {
+              porId.set(prod.id, prod);
+            }
+          }
+        }
+
+        const activos = Array.from(porId.values());
         setCatalogoActivo(activos);
         pruneFavorites(new Set(activos.map((p) => p.id)));
-      })
-      .catch(() => {
+      } catch {
         if (!cancelado) {
           setError('No pudimos actualizar precios y stock de tus favoritos en este momento.');
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelado) setCargando(false);
-      });
+      }
+    };
+
+    void cargarFavoritos();
 
     return () => {
       cancelado = true;
     };
-  }, [pruneFavorites]);
+  }, [favorites, pruneFavorites]);
 
   const productosFavoritos = useMemo(() => {
     if (favorites.length === 0 || catalogoActivo.length === 0) return [];

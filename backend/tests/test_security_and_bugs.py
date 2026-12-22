@@ -236,10 +236,10 @@ class TestProductosPutYDelete:
 
 
 # ---------------------------------------------------------------------------
-# 3. GET /api/ordenes/{id}/estado-pago público con datos mínimos no sensibles
+# 3. GET /api/ordenes/{id}/estado-pago protegido con X-Comprobante-Token o admin
 # ---------------------------------------------------------------------------
 class TestEstadoPagoPublico:
-    def test_estado_pago_accesible_sin_token_y_sin_datos_sensibles(self, client, db_session):
+    def test_estado_pago_protegido_con_token_y_sin_datos_sensibles(self, client, db_session):
         cliente = Usuario(
             nombre="María López",
             email="maria@privado.test",
@@ -262,7 +262,15 @@ class TestEstadoPagoPublico:
         db_session.commit()
         db_session.refresh(orden)
 
-        res = client.get(f"/api/ordenes/{orden.id}/estado-pago")
+        # Sin credenciales rechaza 403 tanto en orden existente como inexistente (anti-enumeración)
+        assert client.get(f"/api/ordenes/{orden.id}/estado-pago").status_code == 403
+        assert client.get("/api/ordenes/999999/estado-pago").status_code == 403
+
+        token_comprobante = main_module.generar_comprobante_token(orden.id)
+        res = client.get(
+            f"/api/ordenes/{orden.id}/estado-pago",
+            headers={"X-Comprobante-Token": token_comprobante},
+        )
         assert res.status_code == 200
         data = res.json()
         assert data == {
@@ -272,7 +280,19 @@ class TestEstadoPagoPublico:
         }
         assert set(data.keys()) == {"orden_id", "estado", "estado_envio"}
 
-        assert client.get("/api/ordenes/999999/estado-pago").status_code == 404
+        # Admin también puede consultar y recibe 404 en orden inexistente
+        res_admin = client.get(
+            f"/api/ordenes/{orden.id}/estado-pago",
+            headers={"X-Admin-Token": ADMIN_TOKEN},
+        )
+        assert res_admin.status_code == 200
+        assert (
+            client.get(
+                "/api/ordenes/999999/estado-pago",
+                headers={"X-Admin-Token": ADMIN_TOKEN},
+            ).status_code
+            == 404
+        )
 
 
 # ---------------------------------------------------------------------------

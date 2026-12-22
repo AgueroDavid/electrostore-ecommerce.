@@ -1,0 +1,81 @@
+name: Security & CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests & pip-audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt pip-audit
+
+      - name: Run backend test suite
+        env:
+          ENVIRONMENT: development
+          ENV_FILE: .env.ci
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5433/ecommerce_db
+          SMTP_USERNAME: ci@electrostore.com
+          PUBLIC_API_URL: https://ci.electrostore.com
+          ADMIN_TOKEN: ci-admin-test-token-not-for-prod-32ch
+          COMPROBANTE_TOKEN_SECRET: ci-comprobante-test-secret-not-prod-32
+          MERCADOPAGO_ACCESS_TOKEN: TEST-ci-mercadopago-token
+        run: pytest -q
+
+      - name: Audit Python dependencies (pip-audit)
+        # CVE-2026-137940 (pillow==13.0.0): aún sin versión parcheada publicada y no alcanzable
+        # en ElectroStore (afecta PIL.ImageMath sobre TIFF modo I; no usamos ImageMath ni TIFF).
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+
+  frontend:
+    name: Frontend npm audit & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev
+
+      - name: Build frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+        run: npm run build

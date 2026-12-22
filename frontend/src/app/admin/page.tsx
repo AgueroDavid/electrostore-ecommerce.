@@ -116,7 +116,10 @@ async function obtenerDatosPanel(): Promise<{
   };
 
   const [resProd, resCat, resOrd] = await Promise.all([
-    fetch(`${API_URL}/api/productos?ver_todos=true`, { cache: 'no-store' }),
+    fetch(`${API_URL}/api/productos?ver_todos=true`, {
+      credentials: 'include',
+      cache: 'no-store',
+    }),
     fetch(`${API_URL}/api/categorias`, { cache: 'no-store' }),
     fetch(`${API_URL}/api/ordenes`, {
       credentials: 'include',
@@ -125,7 +128,7 @@ async function obtenerDatosPanel(): Promise<{
     }),
   ]);
 
-  if (resOrd.status === 401) {
+  if (resOrd.status === 401 || resProd.status === 401) {
     return {
       productos: [],
       categorias: [],

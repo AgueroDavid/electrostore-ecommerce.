@@ -85,15 +85,28 @@ export default function MisComprasPage() {
   };
 
   const descargarComprobante = async () => {
-    if (!orden || !orden.comprobante_disponible || !orden.comprobante_url || descargandoPdf) {
+    if (
+      !orden ||
+      !orden.comprobante_disponible ||
+      (!orden.comprobante_token && !orden.comprobante_url) ||
+      descargandoPdf
+    ) {
       return;
     }
 
     setDescargandoPdf(true);
     setErrorDescarga(null);
     try {
-      const url = `${API_URL}${orden.comprobante_url}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = orden.comprobante_token
+        ? await fetch(`${API_URL}/api/ordenes/${orden.id}/comprobante.pdf`, {
+            cache: 'no-store',
+            headers: {
+              'X-Comprobante-Token': orden.comprobante_token,
+            },
+          })
+        : await fetch(`${API_URL}${orden.comprobante_url}`, {
+            cache: 'no-store',
+          });
       if (!res.ok) {
         const errorData = await res.json().catch(() => null);
         const detalle =
@@ -288,7 +301,7 @@ export default function MisComprasPage() {
                     : 'El comprobante PDF se habilita una vez acreditado el pago.'}
                 </p>
 
-                {orden.comprobante_disponible && orden.comprobante_url ? (
+                {orden.comprobante_disponible && (orden.comprobante_token || orden.comprobante_url) ? (
                   <button
                     type="button"
                     disabled={descargandoPdf}

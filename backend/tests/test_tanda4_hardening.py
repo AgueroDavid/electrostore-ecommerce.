@@ -156,6 +156,7 @@ class TestCsrfYSecretosProduccion:
         # En production con secretos fuertes (>= 32 chars) -> OK
         monkeypatch.setenv("ADMIN_TOKEN", "A" * 32)
         monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", "B" * 32)
+        monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "C" * 32)
         validar_secretos_produccion(cfg_prod_bad)
 
 
