@@ -289,7 +289,14 @@ class TestEmailsWebhookYErrores:
         assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;" in venta_body
         assert "&lt;script&gt;steal()&lt;/script&gt;" in venta_body
 
-    def test_webhook_valida_firma_antes_de_parsear_body_y_tolerancia_default_300(self, client):
+    def test_webhook_valida_firma_antes_de_parsear_body_y_tolerancia_default_300(
+        self, client, monkeypatch
+    ):
+        from app.core.config import get_settings
+
+        monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "test-webhook-secret-tanda3")
+        get_settings.cache_clear()
+
         cfg = Settings(database_url="postgresql://u:p@localhost:5433/db")
         assert cfg.mercadopago_webhook_tolerance_seconds == 300
         assert not hasattr(cfg, "MP_WEBHOOK_SECRET")

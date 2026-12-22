@@ -19,10 +19,10 @@ jobs:
         working-directory: backend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: "pip"
@@ -43,8 +43,10 @@ jobs:
           SMTP_USERNAME: ci@electrostore.com
           PUBLIC_API_URL: https://ci.electrostore.com
           ADMIN_TOKEN: ci-admin-test-token-not-for-prod-32ch
-          COMPROBANTE_TOKEN_SECRET: ci-comprobante-test-secret-not-prod-32
+          COMPROBANTE_TOKEN_SECRET: ci-comprobante-test-secret-not-for-prod-32
           MERCADOPAGO_ACCESS_TOKEN: TEST-ci-mercadopago-token
+          MERCADOPAGO_WEBHOOK_SECRET: ci-mercadopago-webhook-secret-not-for-prod-32
+          ANDREANI_CONTRATO: TEST
         run: pytest -q
 
       - name: Audit Python dependencies (pip-audit)
@@ -60,10 +62,10 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: "npm"
