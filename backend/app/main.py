@@ -4020,6 +4020,10 @@ def confirmar_orden_pagada(
     orden_id: int,
     monto_pagado: Decimal,
     payment_id: str,
+    *,
+    shipping_amount: Decimal = Decimal("0"),
+    total_paid_amount: Decimal | None = None,
+    coupon_amount: Decimal = Decimal("0"),
 ) -> ResultadoConfirmacionOrden:
     with db.begin():
         orden = db.scalars(
@@ -4059,7 +4063,43 @@ def confirmar_orden_pagada(
                 confirmada=False,
                 motivo=f"estado_{orden.estado}",
             )
-        if monto_pagado < orden.total:
+
+        costo_envio_orden = Decimal(orden.costo_envio or 0)
+        subtotal_orden = max(Decimal("0"), Decimal(orden.total) - costo_envio_orden)
+
+        # Caso A: transaction_amount cubre por sí solo el total completo de la orden
+        # (sin envío o si MP ya incluyó el envío dentro de transaction_amount).
+        monto_suficiente = monto_pagado >= orden.total
+
+        # Caso B: Checkout Pro con preference_data["shipments"] separa shipping_amount
+        # de transaction_amount. Validamos cada componente y aplicamos guarda anti-doble-conteo
+        # contemplando cupones promocionales de MP (total_paid_amount + coupon_amount >= orden.total).
+        if (
+            not monto_suficiente
+            and costo_envio_orden > 0
+            and shipping_amount > 0
+            and monto_pagado >= subtotal_orden
+            and shipping_amount >= costo_envio_orden
+            and (monto_pagado + shipping_amount) >= orden.total
+        ):
+            if total_paid_amount is None or (total_paid_amount + coupon_amount) >= orden.total:
+                monto_suficiente = True
+
+        if not monto_suficiente:
+            logger.warning(
+                "payment.amount_insufficient orden_id=%s payment_id=%s "
+                "transaction_amount=%s shipping_amount=%s total_paid_amount=%s coupon_amount=%s "
+                "orden_subtotal=%s orden_costo_envio=%s orden_total=%s",
+                orden_id,
+                _sanitize_log_value(payment_id, 64),
+                monto_pagado,
+                shipping_amount,
+                total_paid_amount,
+                coupon_amount,
+                subtotal_orden,
+                costo_envio_orden,
+                orden.total,
+            )
             return ResultadoConfirmacionOrden(
                 orden=orden,
                 confirmada=False,
@@ -4082,19 +4122,14 @@ def crear_orden_con_reserva(
         cantidades[item.producto_id] += item.cantidad
 
     direccion = _parsear_direccion_envio(payload.direccion_envio)
+    cp_envio = ""
     if payload.tipo_envio == "envio_domicilio":
-        cp = str(direccion.get("codigo_postal") or "").strip()
-        if not cp:
+        cp_envio = str(direccion.get("codigo_postal") or "").strip()
+        if not cp_envio:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="El código postal es obligatorio para envíos a domicilio.",
             )
-        if costo_envio is None:
-            costo_envio = Decimal(str(_calcular_tarifa_envio_por_cp(cp)["costo"]))
-        else:
-            costo_envio = max(Decimal("0"), Decimal(str(costo_envio)))
-    else:
-        costo_envio = Decimal("0")
 
     with db.begin():
         productos = db.scalars(
@@ -4115,6 +4150,16 @@ def crear_orden_con_reserva(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uno o más productos ya no están disponibles.",
             )
+
+        todos_envio_gratis = bool(productos_por_id) and all(
+            bool(producto.envio_gratis) for producto in productos_por_id.values()
+        )
+        if payload.tipo_envio != "envio_domicilio" or todos_envio_gratis:
+            costo_envio_efectivo = Decimal("0")
+        elif costo_envio is None:
+            costo_envio_efectivo = Decimal(str(_calcular_tarifa_envio_por_cp(cp_envio)["costo"]))
+        else:
+            costo_envio_efectivo = max(Decimal("0"), Decimal(str(costo_envio)))
 
         total = Decimal("0")
         items_para_guardar: list[ItemOrden] = []
@@ -4142,7 +4187,7 @@ def crear_orden_con_reserva(
                 )
             )
 
-        total += costo_envio
+        total += costo_envio_efectivo
 
         usuario = None
         cliente_email = (payload.cliente_email or "").strip().lower()
@@ -4172,7 +4217,7 @@ def crear_orden_con_reserva(
             total=total,
             items=items_para_guardar,
             tipo_envio=payload.tipo_envio,
-            costo_envio=costo_envio,
+            costo_envio=costo_envio_efectivo,
             direccion_envio=payload.direccion_envio,
             usuario_id=usuario.id if usuario else None,
             idempotency_key=idempotency_key,
@@ -4216,14 +4261,38 @@ def _payload_coincide_con_orden(payload: OrdenCreate, orden: Orden) -> bool:
 
 
 def _resumen_error_mp(mp_response: object) -> tuple[object, object]:
-    """Extrae únicamente status y código de error de Mercado Pago sin volcar PII del pagador."""
+    """Extrae status, error/message y cause resumido de Mercado Pago sin volcar PII del pagador."""
     if not isinstance(mp_response, dict):
         return type(mp_response).__name__, None
     resp = mp_response.get("response")
-    error_code = None
+    error_detail = None
     if isinstance(resp, dict):
-        error_code = resp.get("error") or resp.get("status_detail") or resp.get("message")
-    return mp_response.get("status"), error_code
+        error_code = resp.get("error") or resp.get("status_detail")
+        message = resp.get("message")
+        if error_code and message and str(error_code).strip() != str(message).strip():
+            error_detail = f"{error_code}: {message}"
+        else:
+            error_detail = error_code or message
+
+        causes = resp.get("cause")
+        if isinstance(causes, list) and causes:
+            partes_causa: list[str] = []
+            for c in causes[:3]:
+                if isinstance(c, dict):
+                    c_code = c.get("code")
+                    c_desc = c.get("description") or c.get("message")
+                    if c_code is not None and c_desc:
+                        partes_causa.append(f"{c_code}:{c_desc}")
+                    elif c_code is not None:
+                        partes_causa.append(str(c_code))
+                    elif c_desc:
+                        partes_causa.append(str(c_desc))
+                elif c is not None:
+                    partes_causa.append(str(c))
+            if partes_causa:
+                causa_txt = "; ".join(partes_causa)
+                error_detail = f"{error_detail} [cause={causa_txt}]" if error_detail else f"cause={causa_txt}"
+    return mp_response.get("status"), error_detail
 
 
 _CP_ARGENTINO_RE = re.compile(r"^(\d{4}|[A-Za-z]\d{4}[A-Za-z]{3})$")
@@ -4250,6 +4319,14 @@ def _calcular_tarifa_envio_por_cp(cp_raw: str) -> dict[str, object]:
     if digitos.startswith(("1", "2")) or digitos.startswith(("42", "43", "44", "45", "46")):
         return {"costo": 5500, "zona": "Buenos Aires, Centro y NOA"}
     return {"costo": 8000, "zona": "Resto del país"}
+
+
+@app.get("/api/config/publica")
+def obtener_config_publica():
+    """Configuración pública del storefront sincronizada con la cuenta de Mercado Pago."""
+    return {
+        "mp_cuotas_sin_interes": get_settings().mercadopago_cuotas_sin_interes,
+    }
 
 
 # Tarifas de envío dinámicas por prefijo de Código Postal argentino
@@ -4391,7 +4468,7 @@ async def crear_orden(
 
     if nueva_orden is None:
         dir_data = _parsear_direccion_envio(payload.direccion_envio)
-        costo_envio = Decimal("0")
+        costo_envio: Decimal | None = Decimal("0")
         if payload.tipo_envio == "envio_domicilio":
             cp = str(dir_data.get("codigo_postal") or "").strip()
             if not cp:
@@ -4399,17 +4476,34 @@ async def crear_orden(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail="El código postal es obligatorio para envíos a domicilio.",
                 )
-            try:
-                tarifa = await cotizar_envio(cp, 2000, 0.0)
-            except HTTPException:
-                raise
-            except Exception:
-                logger.exception(
-                    "No se pudo cotizar el envío a domicilio para el CP %s",
-                    _sanitize_log_value(cp, max_len=20),
-                )
-                raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
-            costo_envio = _extraer_costo_tarifa(tarifa)
+            producto_ids_orden = sorted({item.producto_id for item in payload.items})
+            with db.begin():
+                filas_envio = db.execute(
+                    select(Producto.id, Producto.envio_gratis).where(
+                        Producto.id.in_(producto_ids_orden),
+                        Producto.activo == True,
+                    )
+                ).all()
+            todos_envio_gratis = (
+                len(filas_envio) == len(producto_ids_orden)
+                and all(bool(es_gratis) for _, es_gratis in filas_envio)
+            )
+            if todos_envio_gratis:
+                # Si todos los ítems tienen envío gratis, evitar cotización externa;
+                # crear_orden_con_reserva revalida bajo FOR UPDATE en PostgreSQL.
+                costo_envio = None
+            else:
+                try:
+                    tarifa = await cotizar_envio(cp, 2000, 0.0)
+                except HTTPException:
+                    raise
+                except Exception:
+                    logger.exception(
+                        "No se pudo cotizar el envío a domicilio para el CP %s",
+                        _sanitize_log_value(cp, max_len=20),
+                    )
+                    raise HTTPException(status_code=502, detail="No se pudo cotizar el envío")
+                costo_envio = _extraer_costo_tarifa(tarifa)
 
         try:
             nueva_orden = crear_orden_con_reserva(
@@ -4663,6 +4757,22 @@ class ResultadoPago:
     payment_status: str | None = None
     payment_id: str | None = None
     error: bool = False
+    detalle_error: str | None = None
+
+
+def _parsear_decimal_mp_opcional(raw_value: object, *, permitir_cero: bool = True) -> Decimal | None:
+    """Parsea un monto opcional proveniente de Mercado Pago validando finitud y signo no negativo."""
+    if raw_value is None or isinstance(raw_value, bool):
+        return None
+    try:
+        valor = Decimal(str(raw_value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not valor.is_finite():
+        return None
+    if valor < 0 or (not permitir_cero and valor == 0):
+        return None
+    return valor
 
 
 def _reembolsar_pago_no_aplicable(
@@ -4678,15 +4788,32 @@ def _reembolsar_pago_no_aplicable(
         max_retries=MP_REFUND_MAX_RETRIES,
         idempotency_key=f"auto-refund-{payment_id_raw}",
     )
+    detalle_error: str | None = None
     try:
-        refund = _obtener_mp_sdk().refund().create(payment_id_mp, request_options=refund_options)
+        refund = _obtener_mp_sdk().refund().create(
+            payment_id_mp,
+            {},
+            request_options=refund_options,
+        )
         aceptado = (
             isinstance(refund, dict)
             and refund.get("status") in (200, 201)
         )
-    except Exception:
+        if not aceptado:
+            mp_status, mp_err = _resumen_error_mp(refund)
+            mp_err_safe = _sanitize_log_value(mp_err, 256)
+            detalle_error = f"status={mp_status}, error={mp_err_safe}"
+            logger.error(
+                "Mercado Pago rechazó el reembolso automático orden_id=%s payment_id=%s (status=%s, error=%s)",
+                orden_id,
+                _sanitize_log_value(payment_id_raw, 64),
+                mp_status,
+                mp_err_safe,
+            )
+    except Exception as exc:
         logger.exception("No se pudo reembolsar pago no aplicable %s", payment_id_raw)
         aceptado = False
+        detalle_error = f"exception={type(exc).__name__}"
 
     return ResultadoPago(
         resultado="refunded" if aceptado else "error",
@@ -4694,6 +4821,7 @@ def _reembolsar_pago_no_aplicable(
         payment_status="approved",
         payment_id=payment_id_raw,
         error=not aceptado,
+        detalle_error=detalle_error,
     )
 
 
@@ -4705,11 +4833,13 @@ async def _ejecutar_reembolso_no_aplicable_background(
     """Ejecuta el reembolso automático fuera del request del webhook para garantizar SLA < 22s."""
     res = await asyncio.to_thread(_reembolsar_pago_no_aplicable, payment_id, orden_id)
     if res.error:
+        detalle_safe = _sanitize_log_value(res.detalle_error or "sin_detalle", 256)
         logger.error(
-            "payment.auto_refund_failed orden_id=%s payment_id=%s motivo=%s",
+            "payment.auto_refund_failed orden_id=%s payment_id=%s motivo=%s detalle=%s",
             orden_id,
             _sanitize_log_value(payment_id, 64),
             _sanitize_log_value(motivo, 64),
+            detalle_safe,
         )
         await enviar_alerta_evento_pago_admin(
             orden_id,
@@ -4717,7 +4847,8 @@ async def _ejecutar_reembolso_no_aplicable_background(
             "auto_refund_failed",
             (
                 f"No se pudo completar el reembolso automático del pago no aplicable "
-                f"(motivo: {motivo}). Requiere reembolso manual desde el panel de Mercado Pago."
+                f"(motivo: {motivo}; respuesta MP: {detalle_safe}). "
+                f"Requiere reembolso manual desde el panel de Mercado Pago."
             ),
         )
 
@@ -4829,13 +4960,8 @@ def _procesar_pago_mercadopago(
             )
 
         raw_amount = payment.get("transaction_amount")
-        try:
-            if raw_amount is None or isinstance(raw_amount, bool):
-                raise InvalidOperation("transaction_amount ausente")
-            monto_pagado = Decimal(str(raw_amount))
-            if not monto_pagado.is_finite() or monto_pagado <= 0:
-                raise InvalidOperation("transaction_amount no positivo o no finito")
-        except (InvalidOperation, ValueError, TypeError):
+        monto_pagado = _parsear_decimal_mp_opcional(raw_amount, permitir_cero=False)
+        if monto_pagado is None:
             logger.error(
                 "security.mp_invalid_transaction_amount payment_id=%s orden_id=%s raw_amount=%s",
                 _sanitize_log_value(payment_id_str, 64),
@@ -4850,7 +4976,30 @@ def _procesar_pago_mercadopago(
                 error=False,
             )
 
-        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado, payment_id_str)
+        shipping_amount_mp = (
+            _parsear_decimal_mp_opcional(payment.get("shipping_amount"), permitir_cero=True)
+            or Decimal("0")
+        )
+        coupon_amount_mp = (
+            _parsear_decimal_mp_opcional(payment.get("coupon_amount"), permitir_cero=True)
+            or Decimal("0")
+        )
+        tx_details = payment.get("transaction_details")
+        total_paid_amount_mp = (
+            _parsear_decimal_mp_opcional(tx_details.get("total_paid_amount"), permitir_cero=True)
+            if isinstance(tx_details, dict)
+            else None
+        )
+
+        resultado = confirmar_orden_pagada(
+            db,
+            orden_id,
+            monto_pagado,
+            payment_id_str,
+            shipping_amount=shipping_amount_mp,
+            total_paid_amount=total_paid_amount_mp,
+            coupon_amount=coupon_amount_mp,
+        )
 
         if resultado.orden is None:
             logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id_str)
@@ -5346,6 +5495,7 @@ async def reembolsar_orden(
             refund_info = await asyncio.to_thread(
                 _obtener_mp_sdk().refund().create,
                 payment_id_mp,
+                {},
                 request_options=refund_options,
             )
         except Exception:

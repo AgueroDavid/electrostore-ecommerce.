@@ -1,7 +1,15 @@
 'use client';
 import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
 
-export interface Producto { id: number; nombre: string; precio: number; cantidad?: number; stock?: number; alicuota_iva?: number; }
+export interface Producto {
+  id: number;
+  nombre: string;
+  precio: number;
+  cantidad?: number;
+  stock?: number;
+  alicuota_iva?: number;
+  envio_gratis?: boolean;
+}
 export interface AddToCartOptions {
   openCart?: boolean;
 }
@@ -40,6 +48,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
                   ...p,
                   stock,
                   alicuota_iva: producto.alicuota_iva ?? p.alicuota_iva,
+                  envio_gratis: producto.envio_gratis ?? p.envio_gratis,
                   cantidad: nuevaCantidad,
                 }
               : p

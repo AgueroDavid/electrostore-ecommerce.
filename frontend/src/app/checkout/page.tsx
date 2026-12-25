@@ -85,11 +85,17 @@ function CheckoutContent() {
   const [referencia, setReferencia] = useState('');
 
   const [costoEnvio, setCostoEnvio] = useState<number>(0);
+  const [envioCotizado, setEnvioCotizado] = useState(false);
   const [calculandoEnvio, setCalculandoEnvio] = useState(false);
 
+  const esEnvioGratis = cart.length > 0 && cart.every((item) => Boolean(item.envio_gratis));
+  const tieneAlgunEnvioGratis = cart.some((item) => Boolean(item.envio_gratis));
+  const esCarritoMixtoEnvio = tieneAlgunEnvioGratis && !esEnvioGratis;
+
   // Cálculo dinámico del envío por CP con debounce (300ms): solo con envío a
-  // domicilio y CP de exactamente 4 dígitos. Los setStates van dentro del
-  // callback (nunca síncronos en el cuerpo del effect).
+  // domicilio y CP de exactamente 4 dígitos. Si todos los productos del carrito
+  // tienen envío gratis, el envío es $0 sin cotizar con Andreani.
+  // Los setStates van dentro del callback (nunca síncronos en el cuerpo del effect).
   useEffect(() => {
     const cp = codigoPostal.trim();
     const habilitado = tipoEnvio === 'envio_domicilio' && cp.length === 4;
@@ -98,22 +104,32 @@ function CheckoutContent() {
     const timeout = setTimeout(() => {
       if (!habilitado) {
         setCostoEnvio(0);
+        setEnvioCotizado(false);
+        setCalculandoEnvio(false);
+        return;
+      }
+      if (esEnvioGratis) {
+        setCostoEnvio(0);
+        setEnvioCotizado(true);
         setCalculandoEnvio(false);
         return;
       }
       setCalculandoEnvio(true);
+      setEnvioCotizado(false);
       fetch(`${API_URL}/api/envios/cotizar?cp_destino=${encodeURIComponent(cp)}&peso=2000&valor=0`)
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Error cotizando el envío con Andreani'))))
         .then((data: { proveedor: string; cotizacion: { tarifaConIva: number; diasEntrega: number; estado: string } }) => {
           if (cancelado) return;
           const tarifa = Number(data?.cotizacion?.tarifaConIva) || 0;
           setCostoEnvio(tarifa);
+          setEnvioCotizado(tarifa > 0);
           setCalculandoEnvio(false);
         })
         .catch((error) => {
           console.error('Error al cotizar el envío:', error);
           if (!cancelado) {
             setCostoEnvio(0);
+            setEnvioCotizado(false);
             setCalculandoEnvio(false);
           }
         });
@@ -123,7 +139,7 @@ function CheckoutContent() {
       cancelado = true;
       clearTimeout(timeout);
     };
-  }, [codigoPostal, tipoEnvio]);
+  }, [codigoPostal, tipoEnvio, esEnvioGratis]);
 
   const subtotal = cart.reduce((acc, item) => acc + (item.precio * (item.cantidad || 1)), 0);
   const subtotalSinImpuestos = Math.round(
@@ -137,7 +153,8 @@ function CheckoutContent() {
       0
     ) * 100
   ) / 100;
-  const costoEnvioAplicado = tipoEnvio === 'envio_domicilio' ? costoEnvio : 0;
+  const costoEnvioAplicado =
+    tipoEnvio === 'envio_domicilio' && !esEnvioGratis ? costoEnvio : 0;
   const totalFinal = subtotal + costoEnvioAplicado;
 
   const confirmarEnvio = (e: React.FormEvent) => {
@@ -297,7 +314,11 @@ function CheckoutContent() {
         setErrorCheckout('Por favor completá todos los campos obligatorios del domicilio de entrega.');
         return;
       }
-      if (codigoPostal.trim().length !== 4 || calculandoEnvio || costoEnvio === 0) {
+      if (
+        codigoPostal.trim().length !== 4 ||
+        calculandoEnvio ||
+        (!esEnvioGratis && (!envioCotizado || costoEnvio <= 0))
+      ) {
         setErrorCheckout('Ingresá un código postal de 4 dígitos para calcular el costo de envío.');
         return;
       }
@@ -634,14 +655,21 @@ function CheckoutContent() {
                 <span>Envío ({tipoEnvio === 'retiro_local' ? 'Retiro en local' : 'Envío a domicilio'})</span>
                 {tipoEnvio === 'retiro_local' ? (
                   <span className="text-gray-400 text-xs">Sin costo</span>
+                ) : esEnvioGratis ? (
+                  <span className="text-emerald-700 font-bold">Gratis</span>
                 ) : calculandoEnvio ? (
                   <span className="text-gray-400 text-xs">Calculando...</span>
-                ) : costoEnvio > 0 ? (
+                ) : envioCotizado && costoEnvio > 0 ? (
                   <span className="text-blue-600 font-bold">+ {formatoARS(costoEnvio)}</span>
                 ) : (
                   <span className="text-gray-400 text-xs">Ingresa tu CP</span>
                 )}
               </div>
+              {tipoEnvio === 'envio_domicilio' && esCarritoMixtoEnvio && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 leading-snug">
+                  El envío gratis aplica únicamente cuando todos los productos del carrito lo incluyen.
+                </p>
+              )}
               <div className="flex justify-between font-extrabold text-xl pt-3 mt-3 border-t border-gray-200 text-slate-900">
                 <span>Total estimado</span>
                 <span>{formatoARS(totalFinal)}</span>

@@ -10,6 +10,7 @@
 - M-7 (BE): Reembolso admin permitido en pagado/enviado/entregado restaurando stock solo en pagado.
 """
 
+import json
 import logging
 import uuid
 from decimal import Decimal
@@ -266,9 +267,10 @@ class TestC2ReembolsoPostgresYReglasAdmin:
 
         tx_state_during_http: list[bool] = []
 
-        def _fake_refund_create(payment_id_arg, request_options=None):
+        def _fake_refund_create(payment_id_arg, refund_object=None, request_options=None):
             tx_state_during_http.append(session_holder["db"].in_transaction())
             assert payment_id_arg == 987654
+            assert refund_object == {}
             assert isinstance(request_options, RequestOptions)
             assert request_options.connection_timeout == main_module.MP_REFUND_TIMEOUT_SECONDS
             assert request_options.max_retries == main_module.MP_REFUND_MAX_RETRIES
@@ -1727,7 +1729,8 @@ class TestP2WebhookSlaYBinaryModeYGuardiaReembolso:
         )
         estado_en_vuelo: list[str] = []
 
-        def _fail_refund(pid, request_options=None):
+        def _fail_refund(pid, refund_object=None, request_options=None):
+            assert refund_object == {}
             db_session.expire_all()
             estado_en_vuelo.append(db_session.get(Orden, orden_env.id).estado)
             return {"status": 400, "response": {"error": "insufficient_funds"}}
@@ -1974,3 +1977,425 @@ class TestPulidoFinalAuditoria:
         assert "notification_url" in captured[0]
         assert captured[0]["notification_url"].endswith("/webhook/mercadopago?source_news=webhooks")
         assert "notification_url" not in captured[1]
+
+
+class TestEnvioGratisYCuotasGlobalesMp:
+    def test_carrito_100_porciento_envio_gratis_no_cobra_ni_envia_shipments(
+        self, client, db_session, monkeypatch
+    ):
+        prod1 = Producto(
+            nombre="Notebook Pro",
+            precio=Decimal("420000.00"),
+            stock=5,
+            activo=True,
+            envio_gratis=True,
+        )
+        prod2 = Producto(
+            nombre="Mouse Wireless",
+            precio=Decimal("30000.00"),
+            stock=5,
+            activo=True,
+            envio_gratis=True,
+        )
+        db_session.add_all([prod1, prod2])
+        db_session.commit()
+        db_session.refresh(prod1)
+        db_session.refresh(prod2)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        captured: list[dict] = []
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.append(dict(pref_data))
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-FREE-SHIP",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-FREE-SHIP",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+        cotizar_mock = AsyncMock(return_value={"tarifaConIva": 5600})
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "cotizar_envio", cotizar_mock),
+        ):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-free-ship-{uuid.uuid4()}"},
+                json={
+                    "items": [
+                        {"producto_id": prod1.id, "cantidad": 1},
+                        {"producto_id": prod2.id, "cantidad": 1},
+                    ],
+                    "tipo_envio": "envio_domicilio",
+                    "direccion_envio": json.dumps(
+                        {"calle": "Av. Corrientes", "numero": "1234", "codigo_postal": "1425"}
+                    ),
+                    "cliente_email": "freeship@ejemplo.com",
+                },
+            )
+
+        assert r.status_code == 201
+        cotizar_mock.assert_not_awaited()
+        orden_id = r.json()["id"]
+        db_session.expire_all()
+        orden = db_session.get(Orden, orden_id)
+        assert orden is not None
+        assert orden.costo_envio == Decimal("0.00")
+        assert orden.total == Decimal("450000.00")
+        assert len(captured) == 1
+        assert "shipments" not in captured[0]
+
+    def test_carrito_mixto_cobra_envio_y_envia_shipments_a_mp(
+        self, client, db_session, monkeypatch
+    ):
+        prod_gratis = Producto(
+            nombre="Notebook Pro",
+            precio=Decimal("420000.00"),
+            stock=5,
+            activo=True,
+            envio_gratis=True,
+        )
+        prod_pago = Producto(
+            nombre="Cable USB-C",
+            precio=Decimal("10000.00"),
+            stock=5,
+            activo=True,
+            envio_gratis=False,
+        )
+        db_session.add_all([prod_gratis, prod_pago])
+        db_session.commit()
+        db_session.refresh(prod_gratis)
+        db_session.refresh(prod_pago)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        captured: list[dict] = []
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.append(dict(pref_data))
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-MIX-SHIP",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-MIX-SHIP",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+        cotizar_mock = AsyncMock(return_value={"tarifaConIva": 5600})
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "cotizar_envio", cotizar_mock),
+        ):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-mix-ship-{uuid.uuid4()}"},
+                json={
+                    "items": [
+                        {"producto_id": prod_gratis.id, "cantidad": 1},
+                        {"producto_id": prod_pago.id, "cantidad": 1},
+                    ],
+                    "tipo_envio": "envio_domicilio",
+                    "direccion_envio": json.dumps(
+                        {"calle": "Av. Corrientes", "numero": "1234", "codigo_postal": "1425"}
+                    ),
+                    "cliente_email": "mixship@ejemplo.com",
+                },
+            )
+
+        assert r.status_code == 201
+        cotizar_mock.assert_awaited_once()
+        orden_id = r.json()["id"]
+        db_session.expire_all()
+        orden = db_session.get(Orden, orden_id)
+        assert orden is not None
+        assert orden.costo_envio == Decimal("5600.00")
+        assert orden.total == Decimal("435600.00")
+        assert len(captured) == 1
+        assert captured[0]["shipments"] == {"cost": 5600.0, "mode": "not_specified"}
+
+    def test_config_cuotas_sin_interes_validacion_y_endpoint_publico(self, client, monkeypatch):
+        from pydantic import ValidationError
+        from app.core.config import Settings
+
+        # Valores permitidos: {0, 3, 6, 9, 12}
+        for valido in (0, 3, 6, 9, 12):
+            cfg = Settings(
+                database_url="postgresql://user:pass@localhost:5432/db",
+                mercadopago_cuotas_sin_interes=valido,
+            )
+            assert cfg.mercadopago_cuotas_sin_interes == valido
+
+        # Valores no permitidos son rechazados
+        for invalido in (-1, 1, 5, 18):
+            with pytest.raises(ValidationError):
+                Settings(
+                    database_url="postgresql://user:pass@localhost:5432/db",
+                    mercadopago_cuotas_sin_interes=invalido,
+                )
+
+        # Endpoint público refleja default 0 y override por entorno
+        monkeypatch.delenv("MERCADOPAGO_CUOTAS_SIN_INTERES", raising=False)
+        get_settings.cache_clear()
+        r_default = client.get("/api/config/publica")
+        assert r_default.status_code == 200
+        assert r_default.json() == {"mp_cuotas_sin_interes": 0}
+
+        monkeypatch.setenv("MERCADOPAGO_CUOTAS_SIN_INTERES", "6")
+        get_settings.cache_clear()
+        r_override = client.get("/api/config/publica")
+        assert r_override.status_code == 200
+        assert r_override.json() == {"mp_cuotas_sin_interes": 6}
+        get_settings.cache_clear()
+
+
+class TestValidacionShippingCouponYRefundBody:
+    def _seed_orden_con_envio(
+        self,
+        db_session,
+        *,
+        precio_prod: Decimal = Decimal("420000.00"),
+        costo_envio: Decimal = Decimal("5600.00"),
+    ) -> Orden:
+        prod = Producto(nombre="Monitor Gamer 240Hz", precio=precio_prod, stock=5, activo=True)
+        db_session.add(prod)
+        db_session.flush()
+        orden = Orden(
+            total=precio_prod + costo_envio,
+            estado="pendiente",
+            tipo_envio="envio_domicilio",
+            costo_envio=costo_envio,
+            direccion_envio='{"codigo_postal":"1425","calle":"Corrientes","numero":"1234"}',
+            idempotency_key=f"idem-ship-{uuid.uuid4()}",
+        )
+        orden.items.append(
+            ItemOrden(producto_id=prod.id, cantidad=1, precio_unitario=precio_prod)
+        )
+        db_session.add(orden)
+        db_session.commit()
+        db_session.refresh(orden)
+        return orden
+
+    def test_pago_aprobado_con_shipping_amount_separado_y_cuotas_confirma_orden(
+        self, db_session_factory
+    ):
+        with db_session_factory() as seed_db:
+            orden_id = self._seed_orden_con_envio(seed_db).id
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 197457591662,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": 420000,
+                "shipping_amount": 5600,
+                "coupon_amount": 0,
+                "transaction_details": {"total_paid_amount": 509400.64},
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "197457591662", bg)
+
+        assert res.resultado == "ok"
+        assert res.error is False
+        assert not any(
+            t.func is main_module._ejecutar_reembolso_no_aplicable_background
+            for t in bg.tasks
+        )
+        with db_session_factory() as verify_db:
+            orden = verify_db.get(Orden, orden_id)
+            assert orden.estado == "pagado"
+            assert orden.id_pago == "197457591662"
+
+    def test_pago_aprobado_con_shipping_amount_y_cupon_promocional_mp_confirma_orden(
+        self, db_session_factory
+    ):
+        with db_session_factory() as seed_db:
+            orden_id = self._seed_orden_con_envio(seed_db).id
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 197457591663,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": 420000,
+                "shipping_amount": 5600,
+                "coupon_amount": 10000,
+                "transaction_details": {"total_paid_amount": 415600},
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "197457591663", bg)
+
+        assert res.resultado == "ok"
+        with db_session_factory() as verify_db:
+            orden = verify_db.get(Orden, orden_id)
+            assert orden.estado == "pagado"
+            assert orden.id_pago == "197457591663"
+
+    @pytest.mark.parametrize(
+        "tx_amount,ship_amount,coupon_amount,total_paid",
+        [
+            # Subpago de productos
+            (410000, 5600, 0, 415600),
+            # Subpago de envío
+            (420000, 2000, 0, 422000),
+            # Guarda anti-doble-conteo: sin cupón suficiente, total_paid_amount < orden.total
+            (420000, 5600, 0, 420000),
+            # Cupón insuficiente para cubrir diferencia
+            (420000, 5600, 2000, 420000),
+        ],
+    )
+    def test_pago_insuficiente_o_doble_conteo_rechaza_y_loguea_montos(
+        self, db_session_factory, caplog, tx_amount, ship_amount, coupon_amount, total_paid
+    ):
+        with db_session_factory() as seed_db:
+            orden_id = self._seed_orden_con_envio(seed_db).id
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 197457591664,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": tx_amount,
+                "shipping_amount": ship_amount,
+                "coupon_amount": coupon_amount,
+                "transaction_details": {"total_paid_amount": total_paid},
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with (
+            caplog.at_level(logging.WARNING),
+            db_session_factory() as wh_db,
+            patch.object(main_module, "mp_sdk", fake_sdk),
+        ):
+            res = _procesar_pago_mercadopago(wh_db, "197457591664", bg)
+
+        assert res.resultado == "refund_scheduled"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "pendiente"
+        assert any("payment.amount_insufficient" in rec.message for rec in caplog.records)
+        assert any(f"orden_total=425600.00" in rec.message for rec in caplog.records)
+
+    @pytest.mark.parametrize("ship_amount", [0, 5600])
+    def test_pago_donde_transaction_amount_ya_incluye_envio_confirma_sin_duplicar(
+        self, db_session_factory, ship_amount
+    ):
+        with db_session_factory() as seed_db:
+            orden_id = self._seed_orden_con_envio(seed_db).id
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 197457591665,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": 425600,
+                "shipping_amount": ship_amount,
+                "coupon_amount": 0,
+                "transaction_details": {"total_paid_amount": 425600},
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "197457591665", bg)
+
+        assert res.resultado == "ok"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "pagado"
+
+    def test_reembolso_automatico_envia_body_json_vacio_y_loguea_error_detallado_en_alerta(
+        self, caplog
+    ):
+        import asyncio
+        import mercadopago
+
+        # 1) Verificar contra el SDK real (3.7.0) con HttpClient mockeado que se envía data="{}"
+        real_sdk = mercadopago.SDK("APP_USR-test-token")
+        fake_http = MagicMock()
+        fake_http.post.return_value = {
+            "status": 400,
+            "response": {
+                "error": "bad_request",
+                "message": "The payment cannot be refunded",
+                "cause": [{"code": 2017, "description": "insufficient_money_for_refund"}],
+            },
+        }
+        real_refund_resource = real_sdk.refund()
+        real_refund_resource._MPBase__http_client = fake_http
+        wrapped_sdk = MagicMock()
+        wrapped_sdk.refund.return_value = real_refund_resource
+
+        alerta_mock = AsyncMock()
+        with (
+            caplog.at_level(logging.ERROR),
+            patch.object(main_module, "mp_sdk", wrapped_sdk),
+            patch.object(main_module, "enviar_alerta_evento_pago_admin", alerta_mock),
+        ):
+            asyncio.run(
+                main_module._ejecutar_reembolso_no_aplicable_background(
+                    "197457591662", 2, "pago_insuficiente"
+                )
+            )
+
+        fake_http.post.assert_called_once()
+        _, post_kwargs = fake_http.post.call_args
+        assert post_kwargs["data"] == "{}"
+        assert post_kwargs["headers"]["Content-type"] == "application/json"
+        assert post_kwargs["headers"]["x-idempotency-key"] == "auto-refund-197457591662"
+
+        # 2) Verificar logging detallado (status, error, message, cause) y detalle en email al admin
+        logs_joined = "\n".join(rec.message for rec in caplog.records)
+        assert "status=400" in logs_joined
+        assert "bad_request" in logs_joined
+        assert "2017:insufficient_money_for_refund" in logs_joined
+
+        alerta_mock.assert_awaited_once()
+        detalle_email = alerta_mock.call_args.args[3]
+        assert "status=400" in detalle_email
+        assert "2017:insufficient_money_for_refund" in detalle_email

@@ -8,18 +8,20 @@ import FavoriteButton from '@/components/FavoriteButton';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import { useCart } from '@/context/CartContext';
 import { useFavorites } from '@/context/FavoritesContext';
-import { API_URL, resolveImageUrl } from '@/lib/config';
+import { API_URL, LEYENDA_CUOTAS_MP_ESTANDAR, resolveImageUrl } from '@/lib/config';
 import {
   calcularPrecioSinImpuestos,
   formatearCuotaSinInteres,
   formatoARS,
   normalizarMarcaVisible,
 } from '@/lib/format';
+import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
 import type { Producto } from '@/types';
 
 export default function FavoritosPage() {
   const { favorites, clearFavorites, pruneFavorites } = useFavorites();
   const { addToCart } = useCart();
+  const cuotasGlobalesMp = useMpCuotasSinInteres();
 
   const [catalogoActivo, setCatalogoActivo] = useState<Producto[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -262,9 +264,13 @@ export default function FavoritosPage() {
                     </div>
 
                     <div className="mt-auto space-y-2 pt-1">
-                      {(producto.cuotas_sin_interes ?? 0) > 0 && (
+                      {cuotasGlobalesMp > 0 ? (
                         <p className="text-[10.5px] leading-tight tracking-tight font-semibold text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-lg px-1.5 py-1.5 text-center tabular-nums">
-                          {formatearCuotaSinInteres(producto.precio, producto.cuotas_sin_interes!)}
+                          {formatearCuotaSinInteres(producto.precio, cuotasGlobalesMp)}
+                        </p>
+                      ) : (
+                        <p className="text-[10.5px] leading-tight tracking-tight font-medium text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-1.5 py-1.5 text-center">
+                          {LEYENDA_CUOTAS_MP_ESTANDAR}
                         </p>
                       )}
 
@@ -280,6 +286,7 @@ export default function FavoritosPage() {
                             precio: producto.precio,
                             stock: producto.stock,
                             alicuota_iva: alicuotaIva,
+                            envio_gratis: Boolean(producto.envio_gratis),
                           });
                         }}
                         className={`w-full py-1.5 px-2.5 rounded-lg font-semibold text-xs transition-all ${

@@ -14,7 +14,7 @@ import FavoriteButton from '@/components/FavoriteButton';
 import HeroBannerCarousel from '@/components/HeroBannerCarousel';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import { useCategorias } from '@/context/CategoriasContext';
-import { API_URL, resolveImageUrl } from '@/lib/config';
+import { API_URL, LEYENDA_CUOTAS_MP_ESTANDAR, resolveImageUrl } from '@/lib/config';
 import {
   CUOTAS_SIN_INTERES_OPCIONES,
   calcularPrecioSinImpuestos,
@@ -22,6 +22,7 @@ import {
   formatoARS,
   normalizarMarcaVisible,
 } from '@/lib/format';
+import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
 import type { Producto } from '@/types';
 
 const esSortValue = (valor: string | null): valor is CatalogSortValue =>
@@ -64,6 +65,8 @@ function CatalogoContent() {
 
   const { addToCart } = useCart();
   const { categorias, hayProductosGeneral } = useCategorias();
+  const cuotasGlobalesMp = useMpCuotasSinInteres();
+  const hayCuotasSinInteres = cuotasGlobalesMp > 0;
 
   // Lectura de parámetros de URL (fuente de verdad navegable)
   const qParam = searchParams.get('q');
@@ -157,7 +160,7 @@ function CatalogoContent() {
       opciones?: { omitirCuotas?: boolean; omitirMarcas?: boolean }
     ): boolean => {
       if (q && !producto.nombre.toLowerCase().includes(q)) return false;
-      if (soloCuotas && (producto.cuotas_sin_interes ?? 0) <= 0) return false;
+      if (hayCuotasSinInteres && soloCuotas && cuotasGlobalesMp <= 0) return false;
       if (envioGratis && !producto.envio_gratis) return false;
       if (retiroInmediato && producto.stock <= 0) return false;
 
@@ -174,8 +177,8 @@ function CatalogoContent() {
         }
       }
 
-      if (!opciones?.omitirCuotas && cuotasSeleccionadas.length > 0) {
-        if (!cuotasSeleccionadas.includes(producto.cuotas_sin_interes ?? 0)) {
+      if (hayCuotasSinInteres && !opciones?.omitirCuotas && cuotasSeleccionadas.length > 0) {
+        if (!cuotasSeleccionadas.includes(cuotasGlobalesMp)) {
           return false;
         }
       }
@@ -191,6 +194,8 @@ function CatalogoContent() {
     },
     [
       q,
+      hayCuotasSinInteres,
+      cuotasGlobalesMp,
       soloCuotas,
       envioGratis,
       retiroInmediato,
@@ -219,13 +224,13 @@ function CatalogoContent() {
   // Contadores dinámicos de FORMAS DE PAGO (sin auto-excluirse)
   const cuotasCounts = useMemo(() => {
     const mapa: Record<number, number> = { 3: 0, 6: 0, 9: 0, 12: 0, 18: 0 };
+    if (!hayCuotasSinInteres) return mapa;
     for (const p of productos) {
       if (!coincideFiltros(p, { omitirCuotas: true })) continue;
-      const c = p.cuotas_sin_interes ?? 0;
-      if (c in mapa) mapa[c] += 1;
+      if (cuotasGlobalesMp in mapa) mapa[cuotasGlobalesMp] += 1;
     }
     return mapa;
-  }, [productos, coincideFiltros]);
+  }, [productos, coincideFiltros, hayCuotasSinInteres, cuotasGlobalesMp]);
 
   // Marcas dinámicas con contador (N), ordenadas por cantidad descendente
   const marcasDisponibles = useMemo<BrandFacetItem[]>(() => {
@@ -319,7 +324,7 @@ function CatalogoContent() {
   // Chips removibles de filtros activos
   const chipsActivos = useMemo(() => {
     const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
-    if (soloCuotas) {
+    if (hayCuotasSinInteres && soloCuotas) {
       chips.push({
         id: 'solo_cuotas',
         label: 'Cuotas sin interés',
@@ -340,12 +345,14 @@ function CatalogoContent() {
         onRemove: () => handleToggleBoolParam('en_stock', true),
       });
     }
-    for (const c of cuotasSeleccionadas) {
-      chips.push({
-        id: `cuota-${c}`,
-        label: `${c} cuotas sin interés`,
-        onRemove: () => handleToggleCuota(c),
-      });
+    if (hayCuotasSinInteres) {
+      for (const c of cuotasSeleccionadas) {
+        chips.push({
+          id: `cuota-${c}`,
+          label: `${c} cuotas sin interés`,
+          onRemove: () => handleToggleCuota(c),
+        });
+      }
     }
     if (precioMinParam || precioMaxParam) {
       const minTxt = precioMinParam ? formatoARS(Number(precioMinParam)) : 'Min';
@@ -366,6 +373,7 @@ function CatalogoContent() {
     return chips;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    hayCuotasSinInteres,
     soloCuotas,
     envioGratis,
     retiroInmediato,
@@ -386,6 +394,7 @@ function CatalogoContent() {
     totalResultados: productosFiltrados.length,
     sortActivo,
     onSortChange: handleSortChange,
+    mostrarFiltrosCuotas: hayCuotasSinInteres,
     soloCuotas,
     onToggleSoloCuotas: () => handleToggleBoolParam('solo_cuotas', soloCuotas),
     envioGratis,
@@ -555,7 +564,6 @@ function CatalogoContent() {
                     ? producto.imagenes[0]
                     : null;
                 const imagenRota = portada ? brokenImgIds.has(portada.id) : false;
-                const cuotas = producto.cuotas_sin_interes ?? 0;
                 const alicuotaIva = producto.alicuota_iva ?? 21;
                 const precioSinImpuestos =
                   producto.precio_sin_impuestos ??
@@ -642,9 +650,13 @@ function CatalogoContent() {
                         </div>
 
                         <div className="mt-auto space-y-2 pt-1">
-                          {cuotas > 0 && (
+                          {cuotasGlobalesMp > 0 ? (
                             <p className="text-[10.5px] leading-tight tracking-tight font-semibold text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-lg px-1.5 py-1.5 text-center tabular-nums">
-                              {formatearCuotaSinInteres(producto.precio, cuotas)}
+                              {formatearCuotaSinInteres(producto.precio, cuotasGlobalesMp)}
+                            </p>
+                          ) : (
+                            <p className="text-[10.5px] leading-tight tracking-tight font-medium text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-1.5 py-1.5 text-center">
+                              {LEYENDA_CUOTAS_MP_ESTANDAR}
                             </p>
                           )}
 
@@ -659,6 +671,7 @@ function CatalogoContent() {
                                 precio: producto.precio,
                                 stock: producto.stock,
                                 alicuota_iva: alicuotaIva,
+                                envio_gratis: Boolean(producto.envio_gratis),
                               });
                             }}
                             disabled={producto.stock === 0}

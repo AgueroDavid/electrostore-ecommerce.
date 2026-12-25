@@ -1986,9 +1986,12 @@ function AdminPanelContent({
                 </select>
                 {cuotasSinInteres > 0 && Number(precio) > 0 && (
                   <p className="mt-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1">
-                    Se mostrará: {formatearCuotaSinInteres(Number(precio), cuotasSinInteres)}
+                    Referencia interna: {formatearCuotaSinInteres(Number(precio), cuotasSinInteres)}
                   </p>
                 )}
+                <p className="mt-1.5 text-[11px] leading-snug text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  Las cuotas sin interés visibles en la tienda y en Checkout Pro se definen globalmente desde la cuenta de Mercado Pago (<code>MERCADOPAGO_CUOTAS_SIN_INTERES</code> / <code>NEXT_PUBLIC_MP_CUOTAS_SIN_INTERES</code>).
+                </p>
               </div>
 
               <div className="pt-1 sm:pt-6">

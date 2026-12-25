@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import FavoriteButton from '@/components/FavoriteButton';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
-import { API_URL, resolveImageUrl } from '@/lib/config';
+import { API_URL, LEYENDA_CUOTAS_MP_ESTANDAR, resolveImageUrl } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatearCuotaSinInteres, formatoARS } from '@/lib/format';
+import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
 import type { Producto } from '@/types';
 
 interface RelatedProductsProps {
@@ -22,6 +23,7 @@ export default function RelatedProducts({
   const [productos, setProductos] = useState<Producto[]>([]);
   const [cargando, setCargando] = useState(true);
   const [brokenIds, setBrokenIds] = useState<Set<number>>(() => new Set());
+  const cuotasGlobalesMp = useMpCuotasSinInteres();
 
   useEffect(() => {
     let cancelado = false;
@@ -180,9 +182,13 @@ export default function RelatedProducts({
                       )}
                     </p>
                   </div>
-                  {(item.cuotas_sin_interes ?? 0) > 0 && (
+                  {cuotasGlobalesMp > 0 ? (
                     <p className="text-[10.5px] leading-tight tracking-tight font-semibold text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-lg px-1.5 py-1.5 text-center tabular-nums">
-                      {formatearCuotaSinInteres(item.precio, item.cuotas_sin_interes!)}
+                      {formatearCuotaSinInteres(item.precio, cuotasGlobalesMp)}
+                    </p>
+                  ) : (
+                    <p className="text-[10.5px] leading-tight tracking-tight font-medium text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-1.5 py-1.5 text-center">
+                      {LEYENDA_CUOTAS_MP_ESTANDAR}
                     </p>
                   )}
                 </div>

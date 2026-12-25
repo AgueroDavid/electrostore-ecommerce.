@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     mercadopago_use_sandbox: bool = False
     mercadopago_binary_mode: bool = True
     mercadopago_send_notification_url: bool = True
+    mercadopago_cuotas_sin_interes: int = 0
 
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
@@ -75,6 +76,15 @@ class Settings(BaseSettings):
     @property
     def allowed_host_list(self) -> list[str]:
         return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+
+    @field_validator("mercadopago_cuotas_sin_interes")
+    @classmethod
+    def _validate_mp_cuotas_sin_interes(cls, value: int) -> int:
+        if value not in {0, 3, 6, 9, 12}:
+            raise ValueError(
+                "MERCADOPAGO_CUOTAS_SIN_INTERES debe ser uno de: 0, 3, 6, 9 o 12"
+            )
+        return value
 
     @field_validator("database_url")
     @classmethod

@@ -6,7 +6,9 @@ import { toast } from 'sonner';
 import { useCart } from '@/context/CartContext';
 import FavoriteButton from '@/components/FavoriteButton';
 import ProductShippingEstimator from '@/components/pdp/ProductShippingEstimator';
+import { LEYENDA_CUOTAS_MP_ESTANDAR } from '@/lib/config';
 import { calcularMontoCuota, calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
+import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
 import type { Producto } from '@/types';
 
 interface ProductPurchasePanelProps {
@@ -16,6 +18,7 @@ interface ProductPurchasePanelProps {
 export default function ProductPurchasePanel({ producto }: ProductPurchasePanelProps) {
   const router = useRouter();
   const { cart, addToCart } = useCart();
+  const cuotasGlobalesMp = useMpCuotasSinInteres();
 
   const itemEnCarrito = cart.find((item) => item.id === producto.id);
   const cantidadEnCarrito = itemEnCarrito?.cantidad ?? 0;
@@ -67,6 +70,7 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
         precio: producto.precio,
         stock: stockTotal,
         alicuota_iva: alicuotaIva,
+        envio_gratis: Boolean(producto.envio_gratis),
       },
       cantidadEfectiva,
       { openCart: true }
@@ -86,6 +90,7 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
           precio: producto.precio,
           stock: stockTotal,
           alicuota_iva: alicuotaIva,
+          envio_gratis: Boolean(producto.envio_gratis),
         },
         cantidadEfectiva,
         { openCart: false }
@@ -148,12 +153,16 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
               ? 'Exento de impuestos nacionales'
               : `Precio sin Impuestos Nacionales: ${formatoARS(precioSinImpuestos)}`}
           </p>
-          {(producto.cuotas_sin_interes ?? 0) > 0 && (
+          {cuotasGlobalesMp > 0 ? (
             <p className="text-sm font-semibold text-blue-700">
-              Hasta {producto.cuotas_sin_interes} cuotas sin interés de{' '}
+              Hasta {cuotasGlobalesMp} cuotas sin interés de{' '}
               <span className="tabular-nums">
-                {formatoARS(calcularMontoCuota(producto.precio, producto.cuotas_sin_interes!))}
+                {formatoARS(calcularMontoCuota(producto.precio, cuotasGlobalesMp))}
               </span>
+            </p>
+          ) : (
+            <p className="text-xs font-medium text-slate-600">
+              {LEYENDA_CUOTAS_MP_ESTANDAR}
             </p>
           )}
           {!sinStock && !topeEnCarrito && cantidadEfectiva > 1 && (

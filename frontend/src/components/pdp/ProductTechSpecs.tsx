@@ -1,11 +1,13 @@
 'use client';
 
+import { LEYENDA_CUOTAS_MP_ESTANDAR } from '@/lib/config';
 import {
   calcularMontoCuota,
   formatearAlicuotaIva,
   formatoARS,
   normalizarMarcaVisible,
 } from '@/lib/format';
+import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
 import type { EspecificacionGrupo, Producto } from '@/types';
 
 interface ProductTechSpecsProps {
@@ -19,7 +21,7 @@ export default function ProductTechSpecs({
 }: ProductTechSpecsProps) {
   const marcaVisible = normalizarMarcaVisible(producto.marca);
   const categoriaNombre = producto.categoria || 'General';
-  const cuotas = producto.cuotas_sin_interes ?? 0;
+  const cuotas = useMpCuotasSinInteres();
 
   const disponibilidadTexto =
     producto.stock === 0
@@ -33,7 +35,7 @@ export default function ProductTechSpecs({
   const textoCuotas =
     cuotas > 0
       ? `Hasta ${cuotas} cuotas sin interés de ${formatoARS(calcularMontoCuota(producto.precio, cuotas))}`
-      : 'Contado / Mercado Pago';
+      : LEYENDA_CUOTAS_MP_ESTANDAR;
 
   const textoEntrega = producto.envio_gratis
     ? 'Envío gratis a domicilio (Andreani) / Retiro gratis en local'
@@ -53,7 +55,7 @@ export default function ProductTechSpecs({
               { clave: 'Marca', valor: marcaVisible },
               { clave: 'Categoría', valor: categoriaNombre },
               { clave: 'Disponibilidad', valor: disponibilidadTexto },
-              { clave: 'Cuotas sin interés', valor: textoCuotas },
+              { clave: cuotas > 0 ? 'Cuotas sin interés' : 'Financiación', valor: textoCuotas },
               { clave: 'Modalidades de entrega', valor: textoEntrega },
               { clave: 'IVA incluido', valor: formatearAlicuotaIva(producto.alicuota_iva) },
             ],

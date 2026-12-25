@@ -149,9 +149,13 @@ export default function ProductShippingEstimator({
             <span className="font-semibold text-slate-800">
               Envío a domicilio ({cotizacion.proveedor} · CP {cotizacion.cp})
             </span>
-            <span className="font-bold text-slate-900 text-sm">
-              {formatoARS(cotizacion.tarifaConIva)}
-            </span>
+            {envioGratis ? (
+              <span className="font-bold text-emerald-700 text-sm">Gratis</span>
+            ) : (
+              <span className="font-bold text-slate-900 text-sm">
+                {formatoARS(cotizacion.tarifaConIva)}
+              </span>
+            )}
           </div>
           {cotizacion.diasEntrega !== undefined && (
             <p className="text-slate-600">

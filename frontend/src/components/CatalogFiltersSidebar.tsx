@@ -21,6 +21,7 @@ interface CatalogFiltersSidebarProps {
   totalResultados: number;
   sortActivo: CatalogSortValue;
   onSortChange: (value: CatalogSortValue) => void;
+  mostrarFiltrosCuotas?: boolean;
   soloCuotas: boolean;
   onToggleSoloCuotas: () => void;
   envioGratis: boolean;
@@ -73,6 +74,7 @@ export default function CatalogFiltersSidebar({
   totalResultados,
   sortActivo,
   onSortChange,
+  mostrarFiltrosCuotas = false,
   soloCuotas,
   onToggleSoloCuotas,
   envioGratis,
@@ -158,11 +160,13 @@ export default function CatalogFiltersSidebar({
 
       {/* 2. Tarjeta blanca de toggles */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-xs">
-        <ToggleRow
-          label="Cuotas sin interés"
-          checked={soloCuotas}
-          onChange={onToggleSoloCuotas}
-        />
+        {mostrarFiltrosCuotas && (
+          <ToggleRow
+            label="Cuotas sin interés"
+            checked={soloCuotas}
+            onChange={onToggleSoloCuotas}
+          />
+        )}
         <ToggleRow
           label="Envío gratis"
           checked={envioGratis}
@@ -175,37 +179,39 @@ export default function CatalogFiltersSidebar({
         />
       </div>
 
-      {/* 3. FORMAS DE PAGO */}
-      <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-xs">
-        <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-          Formas de pago
-        </h3>
-        <div className="space-y-2">
-          {CUOTAS_SIN_INTERES_OPCIONES.map((cuota) => {
-            const count = cuotasCounts[cuota] ?? 0;
-            const checked = cuotasSeleccionadas.includes(cuota);
-            return (
-              <label
-                key={cuota}
-                className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none hover:text-blue-700"
-              >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleCuota(cuota)}
-                    className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span className="truncate">{cuota} cuotas sin interés</span>
-                </span>
-                <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
-                  ({count})
-                </span>
-              </label>
-            );
-          })}
+      {/* 3. FORMAS DE PAGO (solo visible si Mercado Pago tiene cuotas sin interés globales) */}
+      {mostrarFiltrosCuotas && (
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-xs">
+          <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Formas de pago
+          </h3>
+          <div className="space-y-2">
+            {CUOTAS_SIN_INTERES_OPCIONES.map((cuota) => {
+              const count = cuotasCounts[cuota] ?? 0;
+              const checked = cuotasSeleccionadas.includes(cuota);
+              return (
+                <label
+                  key={cuota}
+                  className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none hover:text-blue-700"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => onToggleCuota(cuota)}
+                      className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="truncate">{cuota} cuotas sin interés</span>
+                  </span>
+                  <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                    ({count})
+                  </span>
+                </label>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 4. PRECIO */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-xs">
