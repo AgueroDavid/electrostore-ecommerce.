@@ -1225,3 +1225,144 @@ class TestFase3RetornoYConstraintsPostgres:
         )
         assert r.status_code == 200
         assert r.json()["stock"] == 12
+
+
+class TestFase4HardeningAuditoriaYRetornoEfimero:
+    @pytest.mark.parametrize("bad_data", ["texto-invalido", 12345, [1, 2, 3], True])
+    def test_webhook_tolera_body_data_no_dict_sin_500(self, client, bad_data):
+        with patch.object(main_module, "_validar_firma_webhook", return_value="123"):
+            r = client.post(
+                "/webhook/mercadopago",
+                json={"type": "payment", "data": bad_data},
+            )
+        assert r.status_code == 200
+
+    def test_crear_orden_sin_email_no_envia_email_hardcodeado_de_prueba(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Cable HDMI", precio=Decimal("8000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        captured: dict = {}
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.update(pref_data)
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-NOEMAIL",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-NOEMAIL",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-noemail-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                },
+            )
+
+        assert r.status_code == 201
+        payer = captured.get("payer") or {}
+        assert payer.get("email") != "clientedeprueba@gmail.com"
+        assert "email" not in payer
+
+    def test_webhook_deduplica_por_x_request_id_en_tabla_webhook_eventos_y_no_registra_503(
+        self, client, db_session
+    ):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+
+        fake_payment_api = MagicMock()
+        # 1er intento falla temporalmente (503) -> NO debe guardarse en webhook_eventos
+        # 2do intento aprueba -> SÍ se guarda en webhook_eventos
+        # 3er intento con mismo x-request-id -> se corta antes de llamar a MP API
+        fake_payment_api.get.side_effect = [
+            TimeoutError("timeout transitorio MP"),
+            {
+                "status": 200,
+                "response": {
+                    "id": 950001,
+                    "status": "approved",
+                    "currency_id": "ARS",
+                    "live_mode": True,
+                    "external_reference": str(orden.id),
+                    "transaction_amount": float(orden.total),
+                },
+            },
+        ]
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        req_id = f"req-dedup-{uuid.uuid4()}"
+        payload = {"type": "payment", "action": "payment.created", "data": {"id": "950001"}}
+        headers = {"x-request-id": req_id}
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="950001"),
+            patch.object(main_module.fm, "send_message", AsyncMock()),
+        ):
+            r1 = client.post("/webhook/mercadopago", headers=headers, json=payload)
+            assert r1.status_code == 503
+
+            r2 = client.post("/webhook/mercadopago", headers=headers, json=payload)
+            assert r2.status_code == 200
+
+            r3 = client.post("/webhook/mercadopago", headers=headers, json=payload)
+            assert r3.status_code == 200
+
+        # Solo 2 llamadas reales a MP (fallo + éxito); el 3ro fue cortado por webhook_eventos
+        assert fake_payment_api.get.call_count == 2
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pagado"
+        ev = db_session.scalars(
+            select(main_module.WebhookEvento).where(main_module.WebhookEvento.request_id == req_id)
+        ).first()
+        assert ev is not None
+        assert ev.payment_id == "950001"
+        assert ev.payment_status == "approved"
+        assert ev.resultado == "ok"
+
+    def test_token_retorno_efimero_sirve_para_estado_pago_pero_no_descarga_pdf_y_expira(
+        self, client, db_session
+    ):
+        from app.comprobante_pdf import generar_retorno_token, validar_retorno_token
+
+        orden, _ = _seed_orden(db_session, estado="pagado", id_pago="960001")
+        rt = generar_retorno_token(orden.id)
+
+        # Aceptado en GET /estado-pago
+        r_estado = client.get(
+            f"/api/ordenes/{orden.id}/estado-pago",
+            headers={"X-Comprobante-Token": rt},
+        )
+        assert r_estado.status_code == 200
+        assert r_estado.json()["estado"] == "pagado"
+
+        # Rechazado en GET /comprobante.pdf (no da acceso al PDF permanente)
+        r_pdf = client.get(
+            f"/api/ordenes/{orden.id}/comprobante.pdf",
+            headers={"X-Comprobante-Token": rt},
+        )
+        assert r_pdf.status_code == 403
+
+        # Rechazado para otra orden y tras expirar TTL
+        assert validar_retorno_token(orden.id + 1, rt) is False
+        rt_expirado = generar_retorno_token(orden.id, ttl_seconds=10, now_ts=1_000_000)
+        assert validar_retorno_token(orden.id, rt_expirado, now_ts=1_000_005) is True
+        assert validar_retorno_token(orden.id, rt_expirado, now_ts=1_000_020) is False

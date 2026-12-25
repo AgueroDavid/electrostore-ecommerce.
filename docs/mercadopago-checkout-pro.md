@@ -1,6 +1,6 @@
 # Checkout Pro - Integración ElectroStore
 
-Esta integración usa **Checkout Pro** con preferencia estándar y webhook con validación de firma. El backend es la única fuente de verdad para precios, stock y estado del pago.
+Esta integración usa **Checkout Pro** con preferencia estándar, validación temprana de firma en webhooks, deduplicación por evento y re-consulta obligatoria a la API oficial de Mercado Pago. El backend es la única fuente de verdad para precios, stock y estado del pago.
 
 ## Documentación oficial
 
@@ -12,41 +12,42 @@ Esta integración usa **Checkout Pro** con preferencia estándar y webhook con v
 
 ## Variables de entorno
 
-Copiar `backend/.env.example` a `backend/.env` y completar:
+Copiar `backend/.env.example` a `backend/.env.development` (o configurar en el entorno de producción) y completar:
 
-- `MERCADOPAGO_ACCESS_TOKEN`: credencial de la aplicación.
-- `MERCADOPAGO_WEBHOOK_SECRET`: secreto de Webhooks en Tus integraciones.
-- `PUBLIC_API_URL`: URL pública HTTPS del backend, por ejemplo el dominio de producción o un túnel de desarrollo.
+- `MERCADOPAGO_ACCESS_TOKEN`: credencial de la aplicación (en `ENVIRONMENT=production` se rechazan valores vacíos, placeholders o prefijo `TEST-` al iniciar).
+- `MERCADOPAGO_WEBHOOK_SECRET`: secreto de Webhooks en *Tus integraciones*.
+- `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS`: ventana de tolerancia de timestamp (default `300` s; soporta `ts` en segundos y milisegundos).
+- `MERCADOPAGO_USE_SANDBOX`: `false` por defecto (usa `init_point`, recomendado también con usuarios de prueba de Checkout Pro); establecer `true` solo en desarrollo si se requiere el legacy `sandbox_init_point`.
+- `PUBLIC_API_URL`: URL pública HTTPS del backend (obligatoria `https://` y no local en producción y al crear preferencias).
 - `FRONTEND_URL`: URL del frontend usada para redirecciones.
-- `ENVIRONMENT=production` para usar `init_point`; en desarrollo se usa `sandbox_init_point`.
-- Opcional: `MERCADOPAGO_WEBHOOK_TOLERANCE_SECONDS` para validar la antigüedad del timestamp.
-
-`PUBLIC_API_URL` y `FRONTEND_URL` no deben apuntar a `localhost` en la preferencia enviada a Mercado Pago. El backend puede redirigir a `localhost` después de recibir el retorno público.
+- `ORDEN_PENDIENTE_TTL_MINUTOS` (default `30`) y `ORDEN_PENDIENTE_GRACE_MINUTOS` (default `5`): vigencia de preferencia y margen de gracia antes de que el cron libere stock reservado.
 
 ## Flujo implementado
 
-1. El frontend envía el carrito a `POST /api/ordenes` sin precios ni totales.
-2. El backend bloquea stock, calcula precios, envío y total, y crea la orden.
-3. El backend crea la preferencia con `items`, `payer`, `back_urls`, `notification_url`, `auto_return: approved` y `external_reference`.
-4. El usuario es redirigido a Mercado Pago mediante `init_point` o `sandbox_init_point`.
-5. Mercado Pago envía webhooks a `POST /webhook/mercadopago?source_news=webhooks`.
-6. El backend valida `x-signature` con el validador oficial del SDK, consulta el pago real y actualiza la orden de forma idempotente.
-7. El retorno del navegador pasa por `GET /api/mp/retorno/{success|failure|pending}`.
-8. El backend verifica el pago antes de redirigir al frontend.
-9. La página de éxito consulta `GET /api/ordenes/{id}/estado-pago`; no confía en el query string.
+1. El frontend envía el carrito a `POST /api/ordenes` sin precios ni totales, reutilizando la misma `Idempotency-Key` ante reintentos transitorios del mismo checkout.
+2. El backend bloquea stock en orden determinístico (`ORDER BY productos.id FOR UPDATE`), calcula precios desde PostgreSQL, cotiza envío y crea la orden.
+3. El backend crea la preferencia (timeout acotado `10s`, fuera del event loop vía `asyncio.to_thread`) excluyendo medios offline (`ticket`, `atm`), con `back_urls` firmadas mediante token efímero de retorno (`rt`, TTL 30 min, solo válido para `estado-pago`), `notification_url` con `?source_news=webhooks`, `auto_return: approved`, `external_reference` y `expiration_date_to` en UTC. Valida en servidor que `init_point` pertenezca al dominio oficial HTTPS de Mercado Pago y compensa stock de inmediato si MP rechaza con error permanente `4xx`.
+4. El usuario es redirigido a Mercado Pago mediante el `init_point` validado.
+5. Mercado Pago envía notificaciones a `POST /webhook/mercadopago?source_news=webhooks`.
+6. El backend valida `x-signature` + `x-request-id` antes de parsear el JSON, deduplica eventos repetidos en la tabla `webhook_eventos`, re-consulta el pago oficial en MP (`6s` timeout, cumpliendo el SLA de `22s`), verifica `currency_id == "ARS"`, `live_mode == True` (en producción), `transaction_amount` y `external_reference`, y actualiza la orden de forma idempotente.
+7. El retorno del navegador pasa por `GET /api/mp/retorno/{success|failure|pending}`, que actúa como redirección pura validando `external_reference` numérico (no modifica estados ni confía en el query string; el webhook es la única fuente de confirmación).
+8. La página `/pago-exitoso` realiza polling acotado (hasta 8 intentos cada `2.5s`, más verificación manual) contra `GET /api/ordenes/{id}/estado-pago` usando `sessionStorage` o el token efímero `rt`, limpiando el carrito solo cuando el backend confirma un estado pagado.
 
 ## Endpoints relevantes
 
-- `POST /api/ordenes`: crea orden, reserva stock y devuelve `init_point`.
-- `POST /webhook/mercadopago`: recibe y valida notificaciones.
-- `GET /api/mp/retorno/{estado}`: puente de retorno; verifica el pago y redirige.
-- `GET /api/ordenes/{id}/estado-pago`: estado resumido para la pantalla de éxito.
+- `POST /api/ordenes`: crea orden, reserva stock y devuelve `init_point` y `comprobante_token` (en cuerpo JSON con `Cache-Control: no-store`).
+- `POST /webhook/mercadopago` (y alias `/api/webhooks/mercadopago`): recibe, valida firma, deduplica y procesa notificaciones.
+- `GET /api/mp/retorno/{estado}`: puente de redirección pura hacia `/pago-exitoso`, `/checkout` o `/mis-compras`.
+- `GET /api/ordenes/{id}/estado-pago`: estado resumido para la pantalla de éxito (acepta `comprobante_token`, token efímero `rt` o sesión admin).
+- `POST /api/ordenes/{id}/reembolso`: reembolso total desde panel admin (permitido en `pagado`, `enviado` y `entregado`; restaura stock únicamente desde `pagado`, ejecutando el llamado a MP fuera de la transacción de BD).
 
-## Estados procesados
+## Estados procesados en Webhook
 
-- `approved`: confirma la orden una sola vez.
-- `rejected`, `cancelled`, `expired`: cancela la orden y repone stock si corresponde.
-- `refunded`, `charged_back`: marca la orden como reembolsada y repone stock.
+- `approved`: confirma la orden una sola vez; idempotente incluso si la orden ya avanzó a `enviado`, `entregado` o `reembolsado` para el mismo `id_pago` (reembolsa excedente solo si llega un `payment_id` distinto).
+- `rejected`: mantiene la reserva de stock dentro del TTL para permitir reintentos de tarjeta dentro de Checkout Pro.
+- `cancelled`, `expired`: cancela la orden pendiente y repone stock.
+- `refunded`, `charged_back`: marca la orden como reembolsada desde `pagado`, `enviado` o `entregado` (restaurando stock únicamente si aún estaba en `pagado`), emite comprobante anulado y alerta al admin en contracargos, post-despacho o reembolsos parciales.
+- `in_mediation`: registra la disputa y envía alerta crítica por correo al administrador.
 - `pending`, `in_process`, `authorized`: mantiene la reserva y responde `pending`.
 
 ## Pruebas
@@ -54,18 +55,16 @@ Copiar `backend/.env.example` a `backend/.env` y completar:
 Desde `backend`:
 
 ```bash
-./venv/bin/python -m unittest discover -s tests -v
+./venv/bin/pytest -v
 ```
 
-Las pruebas cubren firma válida, `data.id` alfanumérico, encabezados faltantes, firma alterada, secreto faltante y tolerancia de timestamp.
+La suite cubre validación de firma (segundos y milisegundos, `data.id` alfanumérico, encabezados faltantes, firma alterada, tolerancia), idempotencia en estados posteriores, SQL compilado para PostgreSQL (`FOR UPDATE OF ordenes`), `currency_id`/`live_mode`, timeouts y `RequestOptions`, deduplicación `webhook_eventos`, token de retorno efímero `rt`, constraints `CHECK (stock >= 0)` y `uq_ordenes_id_pago`.
 
 ## Validación humana obligatoria
 
-1. Completar `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`, `PUBLIC_API_URL` y `FRONTEND_URL` en `backend/.env`.
+1. Completar `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`, `PUBLIC_API_URL` y `FRONTEND_URL`.
 2. Configurar en Mercado Pago la URL de webhook pública y el evento **Payments**.
-3. Probar con credenciales de prueba: pago aprobado, rechazado y pendiente.
-4. Verificar que el webhook llegue en menos de 22 segundos y responder 200/201.
-5. Confirmar que una notificación duplicada no vuelva a descontar stock ni envíe correos duplicados.
-6. Probar reembolso y contracargo.
-7. Validar HTTPS, CORS, logs y alertas en el entorno de producción.
-8. Revisar que `PUBLIC_API_URL` sea accesible desde Internet; Mercado Pago no acepta dominios locales.
+3. Probar con usuarios de prueba: pago aprobado, rechazado seguido de reintento aprobado, y cancelado/expirado.
+4. Verificar que el webhook responda `200` en menos de `22s` y que los reenvíos con mismo `x-request-id` queden deduplicados en `webhook_eventos`.
+5. Probar reembolso manual desde admin (en `pagado` y en `enviado`) y contracargo desde MP.
+6. Validar HTTPS, CORS, logs y alertas SMTP en producción.

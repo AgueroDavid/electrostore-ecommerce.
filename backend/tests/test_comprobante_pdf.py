@@ -372,18 +372,24 @@ def test_crear_orden_emite_comprobante_token_y_back_urls_y_retorno_lo_propaga(
     assert token_emitido == generar_comprobante_token(orden_id)
 
     back_urls = preferencia_capturada["back_urls"]
-    assert f"token={token_emitido}" in back_urls["success"]
-    assert f"token={token_emitido}" in back_urls["pending"]
+    # B-4: back_urls usa token efímero 'rt=' y NO expone el comprobante_token permanente a Mercado Pago
+    assert "rt=ret." in back_urls["success"]
+    assert "rt=ret." in back_urls["pending"]
+    assert token_emitido not in back_urls["success"]
+    assert token_emitido not in back_urls["pending"]
 
-    # Verificar propagación en GET /api/mp/retorno/success
+    # Verificar propagación de rt en GET /api/mp/retorno/success
+    from urllib.parse import parse_qs, urlparse
+
+    rt_emitido = parse_qs(urlparse(back_urls["success"]).query)["rt"][0]
     r_ret = client.get(
         "/api/mp/retorno/success",
-        params={"external_reference": str(orden_id), "token": token_emitido},
+        params={"external_reference": str(orden_id), "rt": rt_emitido},
         follow_redirects=False,
     )
     assert r_ret.status_code == 302
     location = r_ret.headers["location"]
-    assert f"/pago-exitoso?orden={orden_id}&token={token_emitido}" in location
+    assert f"/pago-exitoso?orden={orden_id}&rt={rt_emitido}" in location
 
 
 def _extraer_mensajes_cliente(send_mock: AsyncMock, email_cliente: str) -> list:

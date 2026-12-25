@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -126,6 +127,49 @@ def validar_comprobante_token(orden_id: int, token: str | None) -> bool:
     except RuntimeError:
         return False
     return hmac.compare_digest(esperado, token_limpio)
+
+
+DEFAULT_RETORNO_TOKEN_TTL_SECONDS = 1800
+
+
+def generar_retorno_token(
+    orden_id: int,
+    *,
+    ttl_seconds: int = DEFAULT_RETORNO_TOKEN_TTL_SECONDS,
+    now_ts: int | None = None,
+) -> str:
+    """Genera un token HMAC-SHA256 de vida corta (30 min) exclusivo para consultar estado-pago tras retorno de MP."""
+    secreto = f"retorno:v1:{_obtener_secreto_comprobante()}"
+    ahora = int(time.time()) if now_ts is None else int(now_ts)
+    expira = ahora + max(1, int(ttl_seconds))
+    mensaje = f"retorno:{int(orden_id)}:{expira}".encode("utf-8")
+    firma = hmac.new(secreto.encode("utf-8"), mensaje, hashlib.sha256).hexdigest()
+    return f"ret.{expira}.{firma}"
+
+
+def validar_retorno_token(
+    orden_id: int,
+    token: str | None,
+    *,
+    now_ts: int | None = None,
+) -> bool:
+    """Valida en tiempo constante un token de retorno efímero (no sirve para descargar comprobante.pdf)."""
+    if not token or not isinstance(token, str):
+        return False
+    partes = token.strip().split(".")
+    if len(partes) != 3 or partes[0] != "ret" or not partes[1].isdigit():
+        return False
+    expira = int(partes[1])
+    ahora = int(time.time()) if now_ts is None else int(now_ts)
+    if ahora > expira:
+        return False
+    try:
+        secreto = f"retorno:v1:{_obtener_secreto_comprobante()}"
+    except RuntimeError:
+        return False
+    mensaje = f"retorno:{int(orden_id)}:{expira}".encode("utf-8")
+    esperado = hmac.new(secreto.encode("utf-8"), mensaje, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(esperado, partes[2])
 
 
 def construir_url_comprobante_cliente(orden_id: int, public_api_url: str | None = None) -> str:

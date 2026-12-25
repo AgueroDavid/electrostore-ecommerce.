@@ -81,7 +81,9 @@ from app.comprobante_pdf import (
     construir_url_comprobante_cliente,
     generar_comprobante_pdf_bytes,
     generar_comprobante_token,
+    generar_retorno_token,
     validar_comprobante_token,
+    validar_retorno_token,
 )
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -825,6 +827,17 @@ class Banner(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class WebhookEvento(Base):
+    __tablename__ = "webhook_eventos"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    request_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    payment_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    action: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resultado: Mapped[str] = mapped_column(String(64), nullable=False)
+    recibido_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 if "pytest" not in sys.modules:
     Base.metadata.create_all(bind=engine)
     try:
@@ -850,6 +863,25 @@ if "pytest" not in sys.modules:
                 activo BOOLEAN NOT NULL DEFAULT TRUE,
                 creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+            """
+        )
+        cur_patch.execute(
+            """
+            CREATE TABLE IF NOT EXISTS webhook_eventos (
+                id SERIAL PRIMARY KEY,
+                request_id VARCHAR(128) NOT NULL UNIQUE,
+                payment_id VARCHAR(64) NOT NULL,
+                action VARCHAR(64),
+                payment_status VARCHAR(64),
+                resultado VARCHAR(64) NOT NULL,
+                recibido_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            """
+        )
+        cur_patch.execute(
+            """
+            CREATE INDEX IF NOT EXISTS ix_webhook_eventos_payment_id
+            ON webhook_eventos(payment_id);
             """
         )
         cur_patch.execute(
@@ -1452,8 +1484,10 @@ def obtener_estado_pago(
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
     db: Session = Depends(get_db),
 ):
-    if not _es_admin_autenticado(request, x_admin_token) and not validar_comprobante_token(
-        orden_id, x_comprobante_token
+    if (
+        not _es_admin_autenticado(request, x_admin_token)
+        and not validar_comprobante_token(orden_id, x_comprobante_token)
+        and not validar_retorno_token(orden_id, x_comprobante_token)
     ):
         logger.warning(
             "security.comprobante_token_rejected event=estado_pago orden_id=%s method=%s path=%s ip=%s",
@@ -4017,6 +4051,7 @@ async def endpoint_cotizar_envio(
 def retorno_mercadopago(
     estado: str,
     external_reference: str | None = Query(default=None),
+    rt: str | None = Query(default=None),
     token: str | None = Query(default=None),
 ):
     frontend_url = get_settings().frontend_url.rstrip("/")
@@ -4029,14 +4064,18 @@ def retorno_mercadopago(
         params: dict[str, str] = {}
         if orden_valida:
             params["orden"] = orden_valida
-        if token:
+        if rt:
+            params["rt"] = rt
+        elif token:
             params["token"] = token
         query = f"?{urlencode(params)}" if params else ""
         destino = f"/pago-exitoso{query}"
     elif estado == "pending":
         if orden_valida:
             params = {"orden": orden_valida}
-            if token:
+            if rt:
+                params["rt"] = rt
+            elif token:
                 params["token"] = token
             destino = f"/pago-exitoso?{urlencode(params)}"
         else:
@@ -4190,9 +4229,9 @@ async def crear_orden(
             "currency_id": "ARS",
         })
 
-    payer_data: dict = {
-        "email": payload.cliente_email if payload.cliente_email else "clientedeprueba@gmail.com",
-    }
+    payer_data: dict = {}
+    if payload.cliente_email:
+        payer_data["email"] = payload.cliente_email
     
     if payload.cliente_nombre:
         payer_data["name"] = payload.cliente_nombre
@@ -4222,14 +4261,14 @@ async def crear_orden(
         }
 
     comprobante_token = generar_comprobante_token(orden_id)
+    retorno_token = generar_retorno_token(orden_id)
     ahora_utc = datetime.now(timezone.utc)
     fecha_creacion = nueva_orden.fecha_creacion or ahora_utc
     if fecha_creacion.tzinfo is None:
         fecha_creacion = fecha_creacion.replace(tzinfo=timezone.utc)
     base_expiracion = max(fecha_creacion, ahora_utc)
-    preference_data = {
+    preference_data: dict = {
         "items": items_mp,
-        "payer": payer_data,
         "payment_methods": {
             "excluded_payment_types": [
                 {"id": "ticket"},
@@ -4237,9 +4276,9 @@ async def crear_orden(
             ],
         },
         "back_urls": {
-            "success": f"{public_api_url}/api/mp/retorno/success?{urlencode({'token': comprobante_token})}",
+            "success": f"{public_api_url}/api/mp/retorno/success?{urlencode({'rt': retorno_token})}",
             "failure": f"{public_api_url}/api/mp/retorno/failure",
-            "pending": f"{public_api_url}/api/mp/retorno/pending?{urlencode({'token': comprobante_token})}",
+            "pending": f"{public_api_url}/api/mp/retorno/pending?{urlencode({'rt': retorno_token})}",
         },
         "notification_url": (
             f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
@@ -4251,6 +4290,8 @@ async def crear_orden(
             base_expiracion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
         ).isoformat(timespec="milliseconds"),
     }
+    if payer_data:
+        preference_data["payer"] = payer_data
 
     # Creación segura de preferencia con timeout acotado fuera del event loop
     pref_request_options = _mp_request_options(
@@ -4825,11 +4866,16 @@ async def mercadopago_webhook(
         return Response(status_code=200)
 
     topic_or_type = body.get("type") or body.get("topic") or ""
+    data_raw = body.get("data")
+    data_obj = data_raw if isinstance(data_raw, dict) else {}
+    action_raw = body.get("action")
+    action_str = str(action_raw)[:64] if isinstance(action_raw, str) and action_raw else None
+
     payment_id = None
     if topic_or_type == "payment":
-        payment_id = (body.get("data") or {}).get("id") or body.get("id")
-    elif body.get("action") == "payment.created" or body.get("action") == "payment.updated":
-        payment_id = (body.get("data") or {}).get("id")
+        payment_id = data_obj.get("id") or body.get("id")
+    elif action_raw in {"payment.created", "payment.updated"}:
+        payment_id = data_obj.get("id")
     if not payment_id:
         return Response(status_code=200)
 
@@ -4847,6 +4893,21 @@ async def mercadopago_webhook(
         )
         raise HTTPException(status_code=400, detail="Identificador de pago inválido")
 
+    x_request_id = (request.headers.get("x-request-id") or "").strip()[:128]
+    if x_request_id:
+        evento_previo = db.scalars(
+            select(WebhookEvento).where(WebhookEvento.request_id == x_request_id)
+        ).first()
+        db.rollback()
+        if evento_previo is not None:
+            logger.info(
+                "webhook.duplicate_request_id_ignored request_id=%s payment_id=%s resultado_previo=%s",
+                _sanitize_log_value(x_request_id, 64),
+                _sanitize_log_value(payment_id_str, 64),
+                _sanitize_log_value(evento_previo.resultado, 32),
+            )
+            return Response(status_code=200)
+
     try:
         resultado = await asyncio.to_thread(
             _procesar_pago_mercadopago,
@@ -4863,6 +4924,26 @@ async def mercadopago_webhook(
 
     if resultado.error or resultado.resultado == "error":
         raise HTTPException(status_code=503, detail="Error temporal procesando el pago")
+
+    if x_request_id:
+        try:
+            with db.begin():
+                db.add(
+                    WebhookEvento(
+                        request_id=x_request_id,
+                        payment_id=payment_id_str,
+                        action=action_str,
+                        payment_status=(resultado.payment_status or "")[:64] or None,
+                        resultado=(resultado.resultado or "ok")[:64],
+                    )
+                )
+        except IntegrityError:
+            db.rollback()
+            logger.info(
+                "webhook.duplicate_request_id_race request_id=%s payment_id=%s",
+                _sanitize_log_value(x_request_id, 64),
+                _sanitize_log_value(payment_id_str, 64),
+            )
 
     return Response(status_code=200)
 

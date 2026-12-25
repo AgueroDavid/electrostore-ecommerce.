@@ -17,6 +17,7 @@ function PagoExitosoContent() {
   const searchParams = useSearchParams();
   const ordenId = searchParams.get('orden') ?? searchParams.get('external_reference');
   const tokenParam = searchParams.get('token');
+  const retornoTokenParam = searchParams.get('rt');
   const { clearCart } = useCart();
   const [estadoPago, setEstadoPago] = useState<EstadoPago>(() => (
     ordenId && /^\d+$/.test(ordenId) ? 'verificando' : 'error'
@@ -33,7 +34,7 @@ function PagoExitosoContent() {
 
     let cancelado = false;
     let timeoutId: number | null = null;
-    let tokenEfectivo = tokenParam ?? '';
+    let tokenComprobante = tokenParam ?? '';
 
     if (tokenParam) {
       try {
@@ -41,26 +42,40 @@ function PagoExitosoContent() {
       } catch {
         // Ignorar errores de sessionStorage
       }
+    } else {
+      try {
+        tokenComprobante = sessionStorage.getItem(`comprobante_token_${ordenId}`) ?? '';
+      } catch {
+        tokenComprobante = '';
+      }
+    }
+
+    // Limpiar tokens sensibles (token / rt) de la barra de direcciones e historial
+    if (tokenParam || retornoTokenParam) {
       try {
         const urlActual = new URL(window.location.href);
+        let cambio = false;
         if (urlActual.searchParams.has('token')) {
           urlActual.searchParams.delete('token');
+          cambio = true;
+        }
+        if (urlActual.searchParams.has('rt')) {
+          urlActual.searchParams.delete('rt');
+          cambio = true;
+        }
+        if (cambio) {
           const urlLimpia = `${urlActual.pathname}${urlActual.search}${urlActual.hash}`;
           window.history.replaceState(window.history.state, '', urlLimpia);
         }
       } catch {
         // Ignorar errores de History API
       }
-    } else {
-      try {
-        tokenEfectivo = sessionStorage.getItem(`comprobante_token_${ordenId}`) ?? '';
-      } catch {
-        tokenEfectivo = '';
-      }
     }
 
-    const headers: HeadersInit = tokenEfectivo
-      ? { 'X-Comprobante-Token': tokenEfectivo }
+    // Para estado-pago aceptamos comprobanteToken (sessionStorage) o el token efímero de retorno (rt)
+    const tokenParaEstado = tokenComprobante || (retornoTokenParam ?? '');
+    const headers: HeadersInit = tokenParaEstado
+      ? { 'X-Comprobante-Token': tokenParaEstado }
       : {};
 
     const consultarEstado = (intento: number) => {
@@ -77,8 +92,8 @@ function PagoExitosoContent() {
         })
         .then((data: { estado?: string }) => {
           if (cancelado) return;
-          if (tokenEfectivo) {
-            setComprobanteToken(tokenEfectivo);
+          if (tokenComprobante) {
+            setComprobanteToken(tokenComprobante);
           }
           const estadoOrden = (data.estado ?? '').toLowerCase();
 
@@ -103,8 +118,8 @@ function PagoExitosoContent() {
         })
         .catch(() => {
           if (!cancelado) {
-            if (tokenEfectivo) {
-              setComprobanteToken(tokenEfectivo);
+            if (tokenComprobante) {
+              setComprobanteToken(tokenComprobante);
             }
             setEstadoPago('error');
           }
@@ -119,7 +134,7 @@ function PagoExitosoContent() {
         window.clearTimeout(timeoutId);
       }
     };
-  }, [ordenId, tokenParam, clearCart, reintentoManual]);
+  }, [ordenId, tokenParam, retornoTokenParam, clearCart, reintentoManual]);
 
   const descargarComprobante = async () => {
     if (!ordenId || !comprobanteToken || descargandoPdf) return;
