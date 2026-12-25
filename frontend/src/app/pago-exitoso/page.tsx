@@ -10,6 +10,8 @@ type EstadoPago = 'verificando' | 'aprobado' | 'pendiente' | 'cancelado' | 'erro
 
 const ESTADOS_PAGADOS = new Set(['pagado', 'enviado', 'entregado']);
 const ESTADOS_CANCELADOS = new Set(['cancelado', 'reembolsado']);
+const MAX_INTENTOS_VERIFICACION = 8;
+const INTERVALO_POLLING_MS = 2500;
 
 function PagoExitosoContent() {
   const searchParams = useSearchParams();
@@ -22,6 +24,7 @@ function PagoExitosoContent() {
   const [comprobanteToken, setComprobanteToken] = useState<string>(tokenParam ?? '');
   const [descargandoPdf, setDescargandoPdf] = useState(false);
   const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
+  const [reintentoManual, setReintentoManual] = useState(0);
 
   useEffect(() => {
     if (!ordenId || !/^\d+$/.test(ordenId)) {
@@ -29,6 +32,7 @@ function PagoExitosoContent() {
     }
 
     let cancelado = false;
+    let timeoutId: number | null = null;
     let tokenEfectivo = tokenParam ?? '';
 
     if (tokenParam) {
@@ -59,48 +63,63 @@ function PagoExitosoContent() {
       ? { 'X-Comprobante-Token': tokenEfectivo }
       : {};
 
-    fetch(`${API_URL}/api/ordenes/${ordenId}/estado-pago`, {
-      cache: 'no-store',
-      credentials: 'include',
-      headers,
-    })
-      .then((respuesta) => {
-        if (!respuesta.ok) {
-          throw new Error('No se pudo verificar el estado del pago');
-        }
-        return respuesta.json();
+    const consultarEstado = (intento: number) => {
+      fetch(`${API_URL}/api/ordenes/${ordenId}/estado-pago`, {
+        cache: 'no-store',
+        credentials: 'include',
+        headers,
       })
-      .then((data: { estado?: string }) => {
-        if (cancelado) return;
-        if (tokenEfectivo) {
-          setComprobanteToken(tokenEfectivo);
-        }
-        const estadoOrden = (data.estado ?? '').toLowerCase();
-
-        if (ESTADOS_PAGADOS.has(estadoOrden)) {
-          setEstadoPago('aprobado');
-          clearCart();
-          return;
-        }
-        if (ESTADOS_CANCELADOS.has(estadoOrden)) {
-          setEstadoPago('cancelado');
-          return;
-        }
-        setEstadoPago('pendiente');
-      })
-      .catch(() => {
-        if (!cancelado) {
+        .then((respuesta) => {
+          if (!respuesta.ok) {
+            throw new Error('No se pudo verificar el estado del pago');
+          }
+          return respuesta.json();
+        })
+        .then((data: { estado?: string }) => {
+          if (cancelado) return;
           if (tokenEfectivo) {
             setComprobanteToken(tokenEfectivo);
           }
-          setEstadoPago('error');
-        }
-      });
+          const estadoOrden = (data.estado ?? '').toLowerCase();
+
+          if (ESTADOS_PAGADOS.has(estadoOrden)) {
+            setEstadoPago('aprobado');
+            clearCart();
+            return;
+          }
+          if (ESTADOS_CANCELADOS.has(estadoOrden)) {
+            setEstadoPago('cancelado');
+            return;
+          }
+          if (intento < MAX_INTENTOS_VERIFICACION) {
+            timeoutId = window.setTimeout(() => {
+              if (!cancelado) {
+                consultarEstado(intento + 1);
+              }
+            }, INTERVALO_POLLING_MS);
+            return;
+          }
+          setEstadoPago('pendiente');
+        })
+        .catch(() => {
+          if (!cancelado) {
+            if (tokenEfectivo) {
+              setComprobanteToken(tokenEfectivo);
+            }
+            setEstadoPago('error');
+          }
+        });
+    };
+
+    consultarEstado(1);
 
     return () => {
       cancelado = true;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
     };
-  }, [ordenId, tokenParam, clearCart]);
+  }, [ordenId, tokenParam, clearCart, reintentoManual]);
 
   const descargarComprobante = async () => {
     if (!ordenId || !comprobanteToken || descargandoPdf) return;
@@ -171,6 +190,18 @@ function PagoExitosoContent() {
         {ordenId && <p className="text-sm text-gray-500 mb-6">Orden <strong>#{ordenId}</strong></p>}
 
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          {estadoPago === 'pendiente' && ordenId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEstadoPago('verificando');
+                setReintentoManual((n) => n + 1);
+              }}
+              className="bg-[#009EE3] text-white px-6 py-3 rounded-lg font-bold hover:bg-[#0088C4] transition-colors flex items-center justify-center"
+            >
+              Volver a verificar estado
+            </button>
+          )}
           <Link
             href="/mis-compras"
             className="bg-gray-100 text-gray-800 px-6 py-3 rounded-lg font-bold hover:bg-gray-200 transition-colors border border-gray-200 flex items-center justify-center"

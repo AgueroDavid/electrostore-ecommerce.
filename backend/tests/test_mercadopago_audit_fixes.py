@@ -1081,3 +1081,147 @@ class TestFase2ResilienciaPreferenciaFirmaYTtl:
         # Configuración completa y segura -> OK
         monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
         validar_secretos_produccion(cfg_prod)
+
+
+class TestFase3RetornoYConstraintsPostgres:
+    def test_retorno_pending_redirige_a_pago_exitoso_y_filtra_external_reference_no_numerico(
+        self, client
+    ):
+        # pending con external_reference numérico -> /pago-exitoso?orden=...
+        r_pend_ok = client.get(
+            "/api/mp/retorno/pending",
+            params={"external_reference": "456", "token": "tok123"},
+            follow_redirects=False,
+        )
+        assert r_pend_ok.status_code == 302
+        assert r_pend_ok.headers["location"].endswith("/pago-exitoso?orden=456&token=tok123")
+
+        # pending sin external_reference o con valor no numérico -> /mis-compras
+        r_pend_bad = client.get(
+            "/api/mp/retorno/pending",
+            params={"external_reference": "../evil"},
+            follow_redirects=False,
+        )
+        assert r_pend_bad.status_code == 302
+        assert r_pend_bad.headers["location"].endswith("/mis-compras")
+
+        # success ignora external_reference no numérico
+        r_succ_bad = client.get(
+            "/api/mp/retorno/success",
+            params={"external_reference": "abc<script>"},
+            follow_redirects=False,
+        )
+        assert r_succ_bad.status_code == 302
+        assert r_succ_bad.headers["location"].endswith("/pago-exitoso")
+
+    def test_constraint_check_stock_no_negativo_en_bd(self, db_session):
+        from sqlalchemy.exc import IntegrityError
+
+        prod = Producto(nombre="Prod Negativo", precio=Decimal("1000.00"), stock=-1, activo=True)
+        db_session.add(prod)
+        with pytest.raises(IntegrityError):
+            db_session.commit()
+        db_session.rollback()
+
+    def test_indice_unico_parcial_ordenes_id_pago_permite_multiples_null_y_bloquea_duplicado(
+        self, db_session
+    ):
+        from sqlalchemy.exc import IntegrityError
+
+        # Múltiples órdenes pendientes con id_pago=None están permitidas
+        o1 = Orden(total=Decimal("1000.00"), estado="pendiente", id_pago=None)
+        o2 = Orden(total=Decimal("2000.00"), estado="pendiente", id_pago=None)
+        db_session.add_all([o1, o2])
+        db_session.commit()
+
+        # Dos órdenes con el mismo id_pago no nulo -> IntegrityError
+        o3 = Orden(total=Decimal("3000.00"), estado="pagado", id_pago="MP-UNICO-777")
+        o4 = Orden(total=Decimal("4000.00"), estado="pagado", id_pago="MP-UNICO-777")
+        db_session.add_all([o3, o4])
+        with pytest.raises(IntegrityError):
+            db_session.commit()
+        db_session.rollback()
+
+    def test_crear_orden_normaliza_email_y_tolera_race_condition_de_usuario(
+        self, db_session_factory
+    ):
+        from sqlalchemy.exc import IntegrityError
+
+        with db_session_factory() as seed_db:
+            prod = Producto(nombre="Mouse Wireless", precio=Decimal("25000.00"), stock=10, activo=True)
+            seed_db.add(prod)
+            seed_db.commit()
+            prod_id = prod.id
+
+        # 1) Dos órdenes con el mismo email en distinta capitalización reutilizan un solo Usuario
+        payload1 = main_module.OrdenCreate(
+            items=[main_module.ItemOrdenCreate(producto_id=prod_id, cantidad=1)],
+            tipo_envio="retiro_local",
+            cliente_nombre="Ana",
+            cliente_apellido="Lopez",
+            cliente_email="Ana.Lopez@Ejemplo.COM",
+        )
+        payload2 = main_module.OrdenCreate(
+            items=[main_module.ItemOrdenCreate(producto_id=prod_id, cantidad=1)],
+            tipo_envio="retiro_local",
+            cliente_nombre="Ana",
+            cliente_apellido="Lopez",
+            cliente_email="ana.lopez@ejemplo.com",
+        )
+        with db_session_factory() as db1:
+            o1 = main_module.crear_orden_con_reserva(db1, payload1, f"idem-u1-{uuid.uuid4()}")
+        with db_session_factory() as db2:
+            o2 = main_module.crear_orden_con_reserva(db2, payload2, f"idem-u2-{uuid.uuid4()}")
+
+        assert o1.usuario_id == o2.usuario_id
+        with db_session_factory() as verify_db:
+            usuarios = verify_db.scalars(select(Usuario)).all()
+            assert len(usuarios) == 1
+            assert usuarios[0].email == "ana.lopez@ejemplo.com"
+
+        # 2) Race condition: IntegrityError en flush de Usuario se recupera mediante SAVEPOINT
+        with db_session_factory() as db_race:
+            existente = Usuario(nombre="Carrera", email="carrera@ejemplo.com", telefono="111")
+            db_race.add(existente)
+            db_race.commit()
+            existente_id = existente.id
+
+        payload_race = main_module.OrdenCreate(
+            items=[main_module.ItemOrdenCreate(producto_id=prod_id, cantidad=1)],
+            tipo_envio="retiro_local",
+            cliente_nombre="Carrera",
+            cliente_email="CARRERA@EJEMPLO.COM",
+        )
+        with db_session_factory() as db_sim:
+            orig_scalars = db_sim.scalars
+            estado_llamada = {"primer_usuario_miss": True}
+
+            def _scalars_con_carrera(stmt, *args, **kwargs):
+                sql_txt = str(stmt)
+                if "FROM usuarios" in sql_txt and estado_llamada["primer_usuario_miss"]:
+                    estado_llamada["primer_usuario_miss"] = False
+                    fake_res = MagicMock()
+                    fake_res.first.return_value = None
+                    return fake_res
+                return orig_scalars(stmt, *args, **kwargs)
+
+            with patch.object(db_sim, "scalars", side_effect=_scalars_con_carrera):
+                o_race = main_module.crear_orden_con_reserva(
+                    db_sim, payload_race, f"idem-race-{uuid.uuid4()}"
+                )
+
+        assert o_race.usuario_id == existente_id
+
+    def test_actualizar_stock_admin_funciona_con_for_update(self, client, db_session):
+        prod = Producto(nombre="SSD 2TB", precio=Decimal("120000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        r = client.patch(
+            f"/api/productos/{prod.id}/stock",
+            data={"stock": "12"},
+            headers=ADMIN_HEADERS,
+        )
+        assert r.status_code == 200
+        assert r.json()["stock"] == 12

@@ -498,6 +498,7 @@ function AdminPanelContent({
   const [loading, setLoading] = useState<boolean>(true);
   const [verPendientes, setVerPendientes] = useState<boolean>(false);
   const [reenviandoOrdenId, setReenviandoOrdenId] = useState<number | null>(null);
+  const [reembolsandoOrdenId, setReembolsandoOrdenId] = useState<number | null>(null);
 
   // Filtros de inventario
   const [busqueda, setBusqueda] = useState('');
@@ -2430,12 +2431,23 @@ function AdminPanelContent({
             {ordenSeleccionada &&
               ESTADOS_PAGADOS.includes((ordenSeleccionada.estado || '').toLowerCase()) && (
                 <button
+                  type="button"
+                  disabled={reembolsandoOrdenId === ordenSeleccionada.id}
                   onClick={async () => {
-                    if (!window.confirm('¿Confirmas el reembolso total vía Mercado Pago? Esta acción es irreversible.')) {
+                    if (reembolsandoOrdenId === ordenSeleccionada.id) return;
+                    const ordenId = ordenSeleccionada.id;
+                    const yaDespachada = ['enviado', 'entregado'].includes(
+                      (ordenSeleccionada.estado || '').toLowerCase()
+                    );
+                    const mensajeConfirm = yaDespachada
+                      ? '¿Confirmas el reembolso total vía Mercado Pago? Esta orden ya fue despachada/entregada, por lo que el stock NO se restaurará automáticamente. Esta acción es irreversible.'
+                      : '¿Confirmas el reembolso total vía Mercado Pago? Se restaurará el stock y esta acción es irreversible.';
+                    if (!window.confirm(mensajeConfirm)) {
                       return;
                     }
+                    setReembolsandoOrdenId(ordenId);
                     try {
-                      const res = await fetch(`${API_URL}/api/ordenes/${ordenSeleccionada.id}/reembolso`, {
+                      const res = await fetch(`${API_URL}/api/ordenes/${ordenId}/reembolso`, {
                         method: 'POST',
                         credentials: 'include',
                       });
@@ -2443,7 +2455,7 @@ function AdminPanelContent({
                       if (res.ok) {
                         setOrdenes((prev) =>
                           prev.map((o) =>
-                            o.id === ordenSeleccionada.id ? { ...o, estado: 'reembolsado' } : o
+                            o.id === ordenId ? { ...o, estado: 'reembolsado' } : o
                           )
                         );
                         setOrdenSeleccionada((prev) => (prev ? { ...prev, estado: 'reembolsado' } : prev));
@@ -2461,11 +2473,15 @@ function AdminPanelContent({
                       }
                     } catch {
                       toast.error('Error al procesar el reembolso');
+                    } finally {
+                      setReembolsandoOrdenId(null);
                     }
                   }}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
+                  className="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
-                  Procesar Reembolso
+                  {reembolsandoOrdenId === ordenSeleccionada.id
+                    ? 'Procesando reembolso...'
+                    : 'Procesar Reembolso'}
                 </button>
               )}
           </div>

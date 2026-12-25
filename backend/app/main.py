@@ -43,7 +43,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, update, or_, JSON
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, text, update, or_, JSON
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
@@ -714,6 +714,9 @@ class Categoria(Base):
 
 class Producto(Base):
     __tablename__ = "productos"
+    __table_args__ = (
+        CheckConstraint("stock >= 0", name="ck_productos_stock_non_negative"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     nombre: Mapped[str] = mapped_column(String, index=True)
     precio: Mapped[Decimal] = mapped_column(Numeric(12, 2))
@@ -772,6 +775,15 @@ class Usuario(Base):
 
 class Orden(Base):
     __tablename__ = "ordenes"
+    __table_args__ = (
+        Index(
+            "uq_ordenes_id_pago",
+            "id_pago",
+            unique=True,
+            postgresql_where=text("id_pago IS NOT NULL"),
+            sqlite_where=text("id_pago IS NOT NULL"),
+        ),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     fecha_creacion: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -845,6 +857,26 @@ if "pytest" not in sys.modules:
             CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_idempotency_key
             ON ordenes(idempotency_key)
             WHERE idempotency_key IS NOT NULL;
+            """
+        )
+        cur_patch.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_ordenes_id_pago
+            ON ordenes(id_pago)
+            WHERE id_pago IS NOT NULL;
+            """
+        )
+        cur_patch.execute(
+            """
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'ck_productos_stock_non_negative'
+                ) THEN
+                    ALTER TABLE productos
+                    ADD CONSTRAINT ck_productos_stock_non_negative CHECK (stock >= 0);
+                END IF;
+            END $$;
             """
         )
         conn_patch.commit()
@@ -3420,12 +3452,16 @@ def actualizar_stock(
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
-    producto = db.get(Producto, producto_id)
-    if not producto:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    
-    producto.stock = stock
-    db.commit()
+    with db.begin():
+        producto = db.scalars(
+            select(Producto)
+            .where(Producto.id == producto_id)
+            .with_for_update()
+        ).first()
+        if not producto:
+            raise HTTPException(status_code=404, detail="Producto no encontrado")
+        producto.stock = stock
+
     db.expire_all()
     actualizado = db.scalars(
         select(Producto)
@@ -3840,18 +3876,28 @@ def crear_orden_con_reserva(
         total += costo_envio
 
         usuario = None
-        cliente_email = (payload.cliente_email or "").strip()
+        cliente_email = (payload.cliente_email or "").strip().lower()
         if cliente_email:
-            usuario = db.scalars(select(Usuario).where(Usuario.email == cliente_email)).first()
+            usuario = db.scalars(
+                select(Usuario).where(func.lower(Usuario.email) == cliente_email)
+            ).first()
             if usuario is None:
                 nombre_completo = f"{payload.cliente_nombre or ''} {payload.cliente_apellido or ''}".strip()
-                usuario = Usuario(
-                    nombre=nombre_completo,
-                    email=cliente_email,
-                    telefono=payload.cliente_telefono,
-                )
-                db.add(usuario)
-                db.flush()
+                try:
+                    with db.begin_nested():
+                        usuario = Usuario(
+                            nombre=nombre_completo,
+                            email=cliente_email,
+                            telefono=payload.cliente_telefono,
+                        )
+                        db.add(usuario)
+                        db.flush()
+                except IntegrityError:
+                    usuario = db.scalars(
+                        select(Usuario).where(func.lower(Usuario.email) == cliente_email)
+                    ).first()
+                    if usuario is None:
+                        raise
 
         nueva_orden = Orden(
             total=total,
@@ -3974,18 +4020,31 @@ def retorno_mercadopago(
     token: str | None = Query(default=None),
 ):
     frontend_url = get_settings().frontend_url.rstrip("/")
+    orden_valida = (
+        external_reference.strip()
+        if external_reference and external_reference.strip().isdigit()
+        else None
+    )
     if estado == "success":
         params: dict[str, str] = {}
-        if external_reference:
-            params["orden"] = external_reference
+        if orden_valida:
+            params["orden"] = orden_valida
         if token:
             params["token"] = token
         query = f"?{urlencode(params)}" if params else ""
         destino = f"/pago-exitoso{query}"
+    elif estado == "pending":
+        if orden_valida:
+            params = {"orden": orden_valida}
+            if token:
+                params["token"] = token
+            destino = f"/pago-exitoso?{urlencode(params)}"
+        else:
+            destino = "/mis-compras"
     elif estado == "failure":
         destino = "/checkout"
     else:
-        destino = "/mis-pedidos"
+        destino = "/mis-compras"
     return RedirectResponse(
         url=f"{frontend_url}{destino}",
         status_code=302,

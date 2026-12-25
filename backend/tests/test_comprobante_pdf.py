@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 import re
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 import zlib
 
@@ -114,8 +115,10 @@ def _crear_orden_demo(
     cantidad: int = 2,
     costo_envio: Decimal = Decimal("3500.00"),
     tipo_envio: str = "envio_domicilio",
-    id_pago: str | None = "MP-987654321",
+    id_pago: str | None = "__auto__",
 ) -> tuple[Orden, Producto]:
+    if id_pago == "__auto__":
+        id_pago = f"MP-{uuid.uuid4().hex[:10]}"
     cliente = Usuario(
         nombre="Lucia Perez",
         email=f"lucia_{estado}_{datetime.now(timezone.utc).timestamp()}@example.com",
