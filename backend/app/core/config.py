@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     mercadopago_webhook_tolerance_seconds: int | None = Field(default=300, ge=1)
     mercadopago_use_sandbox: bool = False
     mercadopago_binary_mode: bool = True
+    mercadopago_send_notification_url: bool = True
 
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")

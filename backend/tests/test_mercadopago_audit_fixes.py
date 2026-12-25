@@ -1870,3 +1870,107 @@ class TestP3SdkDinamicoUrlCompartidaYRetencionWebhooks:
         with db_session_factory() as verify_db:
             restantes = verify_db.scalars(select(main_module.WebhookEvento)).all()
             assert [e.request_id for e in restantes] == ["req-new-10d"]
+
+
+class TestPulidoFinalAuditoria:
+    @pytest.mark.parametrize("mp_status", ["refunded", "charged_back"])
+    def test_webhook_recupera_orden_interrumpida_en_reembolso_en_proceso_y_alerta_admin(
+        self, db_session_factory, mp_status
+    ):
+        with db_session_factory() as seed_db:
+            orden, prod = _seed_orden(
+                seed_db,
+                estado="reembolso_en_proceso",
+                id_pago="995001",
+                cantidad=2,
+                stock_inicial=10,
+            )
+            orden_id, prod_id, orden_total = orden.id, prod.id, float(orden.total)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 995001,
+                "status": mp_status,
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": orden_total,
+                "transaction_amount_refunded": orden_total,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "995001", bg)
+
+        assert res.resultado == "refunded"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "reembolsado"
+            assert verify_db.get(Producto, prod_id).stock == 10  # NO restaura stock automáticamente
+
+        alerta_tasks = [t for t in bg.tasks if t.func is enviar_alerta_evento_pago_admin]
+        assert len(alerta_tasks) == 1
+        assert alerta_tasks[0].args[2] == f"{mp_status}_recovered"
+        assert "reembolso_en_proceso" in alerta_tasks[0].args[3]
+
+    def test_preferencia_respeta_flag_mercadopago_send_notification_url(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Cargador GaN", precio=Decimal("28000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        captured: list[dict] = []
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.append(dict(pref_data))
+            return {
+                "status": 201,
+                "response": {
+                    "id": f"PREF-NURL-{len(captured)}",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-NURL",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            monkeypatch.delenv("MERCADOPAGO_SEND_NOTIFICATION_URL", raising=False)
+            get_settings.cache_clear()
+            r1 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-nurl1-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "nurl1@ejemplo.com",
+                },
+            )
+            assert r1.status_code == 201
+
+            monkeypatch.setenv("MERCADOPAGO_SEND_NOTIFICATION_URL", "false")
+            get_settings.cache_clear()
+            r2 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-nurl2-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "nurl2@ejemplo.com",
+                },
+            )
+            assert r2.status_code == 201
+
+        assert "notification_url" in captured[0]
+        assert captured[0]["notification_url"].endswith("/webhook/mercadopago?source_news=webhooks")
+        assert "notification_url" not in captured[1]

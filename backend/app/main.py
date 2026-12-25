@@ -3984,7 +3984,7 @@ def procesar_reembolso_o_contracargo_orden(
             return False, None, False
 
         estado_previo = (orden.estado or "").lower()
-        if estado_previo not in ESTADOS_REEMBOLSABLES_ADMIN:
+        if estado_previo not in ESTADOS_REEMBOLSABLES_ADMIN and estado_previo != "reembolso_en_proceso":
             return False, estado_previo, False
 
         if (
@@ -4523,9 +4523,6 @@ async def crear_orden(
             "failure": f"{public_api_url}/api/mp/retorno/failure",
             "pending": f"{public_api_url}/api/mp/retorno/pending?{urlencode({'rt': retorno_token})}",
         },
-        "notification_url": (
-            f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
-        ),
         "auto_return": "approved",
         "external_reference": str(orden_id),
         "expires": True,
@@ -4533,6 +4530,10 @@ async def crear_orden(
             base_expiracion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
         ).isoformat(timespec="milliseconds"),
     }
+    if settings.mercadopago_send_notification_url:
+        preference_data["notification_url"] = (
+            f"{public_api_url}/webhook/mercadopago?source_news=webhooks"
+        )
     if nueva_orden.costo_envio > 0:
         preference_data["shipments"] = {
             "cost": round(float(nueva_orden.costo_envio), 2),
@@ -5063,7 +5064,19 @@ def _procesar_pago_mercadopago(
             payment_id=payment_id_str,
         )
         if reembolsada:
-            if payment_status == "charged_back" or estado_previo in {"enviado", "entregado"}:
+            if estado_previo == "reembolso_en_proceso":
+                background_tasks.add_task(
+                    enviar_alerta_evento_pago_admin,
+                    orden_id,
+                    payment_id_str,
+                    f"{payment_status}_recovered",
+                    (
+                        "Se recuperó una orden que quedó interrumpida en estado 'reembolso_en_proceso' "
+                        "al recibir la confirmación desde Mercado Pago. No se restauró stock automáticamente; "
+                        "revisar inventario manualmente."
+                    ),
+                )
+            elif payment_status == "charged_back" or estado_previo in {"enviado", "entregado"}:
                 background_tasks.add_task(
                     enviar_alerta_evento_pago_admin,
                     orden_id,
