@@ -175,8 +175,7 @@ export default function AdminBannersTab() {
     })
   );
 
-  const cargarBanners = useCallback(async () => {
-    setCargando(true);
+  const obtenerBannersAdmin = useCallback(async (): Promise<Banner[] | null> => {
     try {
       const res = await fetch(`${API_URL}/api/admin/banners`, {
         credentials: 'include',
@@ -185,21 +184,38 @@ export default function AdminBannersTab() {
       if (!res.ok) {
         const err = await res.json().catch(() => null);
         toast.error(err?.detail ?? 'No se pudieron cargar los banners.');
-        return;
+        return null;
       }
       const data = await res.json();
-      if (Array.isArray(data)) setBanners(data);
+      return Array.isArray(data) ? data : null;
     } catch (error) {
       console.error('Error cargando banners:', error);
       toast.error('Error de conexión al cargar los banners.');
-    } finally {
-      setCargando(false);
+      return null;
     }
   }, []);
 
+  const cargarBanners = useCallback(async () => {
+    setCargando(true);
+    try {
+      const data = await obtenerBannersAdmin();
+      if (data) setBanners(data);
+    } finally {
+      setCargando(false);
+    }
+  }, [obtenerBannersAdmin]);
+
   useEffect(() => {
-    void cargarBanners();
-  }, [cargarBanners]);
+    let cancelado = false;
+    void obtenerBannersAdmin().then((data) => {
+      if (cancelado) return;
+      if (data) setBanners(data);
+      setCargando(false);
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [obtenerBannersAdmin]);
 
   useEffect(() => {
     return () => {

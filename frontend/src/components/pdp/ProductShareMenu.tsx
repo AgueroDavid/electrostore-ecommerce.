@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { formatoARS } from '@/lib/format';
 
 interface ProductShareMenuProps {
@@ -8,17 +8,29 @@ interface ProductShareMenuProps {
   precio: number;
 }
 
+function subscribeLocation(callback: () => void) {
+  window.addEventListener('popstate', callback);
+  window.addEventListener('hashchange', callback);
+  return () => {
+    window.removeEventListener('popstate', callback);
+    window.removeEventListener('hashchange', callback);
+  };
+}
+
+const getClientHref = () => window.location.href;
+const getServerHref = () => '';
+
 export default function ProductShareMenu({ nombre, precio }: ProductShareMenuProps) {
   const [abierto, setAbierto] = useState(false);
   const [copiado, setCopiado] = useState(false);
-  const [currentUrl, setCurrentUrl] = useState('');
+  // Leer window.location.href únicamente en cliente mediante useSyncExternalStore (sin errores de hidratación SSR)
+  const currentUrl = useSyncExternalStore(
+    subscribeLocation,
+    getClientHref,
+    getServerHref
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
-
-  // Leer window.location.href únicamente en cliente (sin errores de hidratación SSR)
-  useEffect(() => {
-    setCurrentUrl(window.location.href);
-  }, []);
 
   useEffect(() => {
     return () => {

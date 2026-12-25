@@ -155,13 +155,17 @@ export function AdminUndoProvider({
     ordenes: [],
   });
   const stacksRef = useRef<AdminUndoStacks>(stacks);
-  stacksRef.current = stacks;
+  useEffect(() => {
+    stacksRef.current = stacks;
+  }, [stacks]);
 
   const [isUndoing, setIsUndoing] = useState(false);
   const isUndoingRef = useRef(false);
 
   const onAfterUndoRef = useRef(onAfterUndo);
-  onAfterUndoRef.current = onAfterUndo;
+  useEffect(() => {
+    onAfterUndoRef.current = onAfterUndo;
+  }, [onAfterUndo]);
 
   const updateStacks = useCallback(
     (updater: (prev: AdminUndoStacks) => AdminUndoStacks) => {
@@ -453,7 +457,9 @@ export function AdminUndoProvider({
   );
 
   const undoRef = useRef(undo);
-  undoRef.current = undo;
+  useEffect(() => {
+    undoRef.current = undo;
+  }, [undo]);
 
   const registerUndoAction = useCallback(
     <S extends AdminUndoSection>(
