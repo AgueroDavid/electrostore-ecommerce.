@@ -232,6 +232,111 @@ ORDEN_PENDIENTE_GRACE_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_GRACE_MINUTOS", "
 
 _MP_ALLOWED_TLDS = ("com", "com.ar", "com.br", "com.mx", "com.co", "com.pe", "com.uy", "cl")
 
+_AR_AREA_CODES_3 = frozenset({
+    "220", "221", "223", "230", "236", "237", "249", "260", "261", "263",
+    "264", "266", "280", "291", "294", "297", "298", "299", "341", "342",
+    "343", "345", "348", "351", "353", "358", "362", "364", "370", "376",
+    "379", "380", "381", "383", "385", "387", "388",
+})
+
+
+def _mapear_categoria_mp(categoria_nombre: str | None) -> str:
+    """Mapea categorías de ElectroStore a category_id oficiales de Mercado Pago (fallback: electronics)."""
+    if not categoria_nombre:
+        return "electronics"
+    norm = (
+        unicodedata.normalize("NFKD", str(categoria_nombre))
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
+        .strip()
+    )
+    if any(
+        k in norm
+        for k in (
+            "notebook", "laptop", "comput", "pc", "hardware", "componente",
+            "monitor", "periferico", "teclado", "mouse", "almacenamiento",
+            "disco", "ssd", "memoria", "ram", "procesador", "placa",
+            "fuente", "gabinete", "impresora", "redes", "router",
+        )
+    ):
+        return "computing"
+    if any(k in norm for k in ("celular", "smartphone", "telefon", "tablet")):
+        return "phones"
+    if any(k in norm for k in ("gaming", "gamer", "consola", "videojuego", "playstation", "xbox", "nintendo")):
+        return "games"
+    if any(k in norm for k in ("hogar", "electrodomestic", "cocina", "climatizacion", "heladera", "lavarropa")):
+        return "home"
+    return "electronics"
+
+
+def _resolver_picture_url_mp(imagen_url: str | None, public_api_url: str) -> str | None:
+    """Resuelve una picture_url HTTPS pública válida para Mercado Pago, o None si no es elegible."""
+    if not isinstance(imagen_url, str) or not imagen_url.strip():
+        return None
+    raw = imagen_url.strip()
+    if raw.startswith("/"):
+        candidate = f"{public_api_url.rstrip('/')}{raw}"
+    else:
+        candidate = raw
+    if _LOG_CONTROL_CHARS_RE.search(candidate):
+        return None
+    try:
+        parsed = urlparse(candidate)
+    except Exception:
+        return None
+    host = (parsed.hostname or "").strip().lower()
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username
+        or parsed.password
+        or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+        or host.endswith(".local")
+    ):
+        return None
+    return candidate
+
+
+def _parsear_telefono_argentino_mp(telefono_raw: str | None) -> dict[str, str] | None:
+    """Separa area_code y number para teléfonos argentinos; ante ambigüedad devuelve solo number."""
+    if not telefono_raw:
+        return None
+    digits = "".join(filter(str.isdigit, str(telefono_raw)))
+    if not digits:
+        return None
+
+    # Limpiar prefijo internacional +54 / 549
+    if digits.startswith("549") and len(digits) >= 13:
+        digits = digits[3:]
+    elif digits.startswith("54") and len(digits) >= 12:
+        digits = digits[2:]
+
+    # Limpiar 0 interurbano inicial
+    if digits.startswith("0") and len(digits) >= 11:
+        digits = digits[1:]
+
+    # Formato doméstico con 15 intercalado (12 dígitos)
+    if len(digits) == 12:
+        if digits.startswith("1115"):
+            return {"area_code": "11", "number": digits[4:]}
+        if digits[:3] in _AR_AREA_CODES_3 and digits[3:5] == "15":
+            return {"area_code": digits[:3], "number": digits[5:]}
+        if digits[0] in ("2", "3") and digits[4:6] == "15":
+            return {"area_code": digits[:4], "number": digits[6:]}
+
+    # Formato estándar nacional argentino (10 dígitos: área + abonado)
+    if len(digits) == 10:
+        if digits.startswith("11"):
+            return {"area_code": "11", "number": digits[2:]}
+        if digits[:3] in _AR_AREA_CODES_3:
+            return {"area_code": digits[:3], "number": digits[3:]}
+        if digits[0] in ("2", "3"):
+            return {"area_code": digits[:4], "number": digits[4:]}
+
+    # Formato ambiguo o no estándar: no inventar area_code
+    return {"number": digits}
+
 
 def _es_init_point_mercadopago_valido(raw_url: object) -> bool:
     if not isinstance(raw_url, str) or not raw_url.strip():
@@ -953,6 +1058,19 @@ class OrdenCreate(BaseModel):
         max_length=30,
         pattern=r"^[0-9+\-\s()]+$",
     )
+    cliente_dni: str | None = Field(default=None, max_length=20)
+
+    @field_validator("cliente_dni")
+    @classmethod
+    def _validar_cliente_dni(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        limpio = value.strip()
+        if not limpio:
+            return None
+        if not re.match(r"^[0-9.\-\s]+$", limpio):
+            raise ValueError("El formato de cliente_dni no es válido.")
+        return limpio
 
     @field_validator("items")
     @classmethod
@@ -3868,6 +3986,10 @@ def crear_orden_con_reserva(
     with db.begin():
         productos = db.scalars(
             select(Producto)
+            .options(
+                selectinload(Producto.imagenes),
+                selectinload(Producto.categoria_rel),
+            )
             .where(Producto.id.in_(sorted(cantidades)), Producto.activo == True)
             .order_by(Producto.id)
             .with_for_update()
@@ -3959,7 +4081,12 @@ def _buscar_orden_idempotente(
         select(Orden)
         .options(
             joinedload(Orden.cliente),
-            selectinload(Orden.items).joinedload(ItemOrden.producto),
+            selectinload(Orden.items)
+            .joinedload(ItemOrden.producto)
+            .selectinload(Producto.imagenes),
+            selectinload(Orden.items)
+            .joinedload(ItemOrden.producto)
+            .selectinload(Producto.categoria_rel),
         )
         .where(Orden.idempotency_key == idempotency_key)
     ).unique().first()
@@ -4081,7 +4208,7 @@ def retorno_mercadopago(
         else:
             destino = "/mis-compras"
     elif estado == "failure":
-        destino = "/checkout"
+        destino = "/checkout?pago=rechazado"
     else:
         destino = "/mis-compras"
     return RedirectResponse(
@@ -4210,55 +4337,61 @@ async def crear_orden(
     orden_id = nueva_orden.id
     dir_data = _parsear_direccion_envio(nueva_orden.direccion_envio)
 
-    items_mp = [
-        {
+    items_mp: list[dict] = []
+    for item in nueva_orden.items:
+        nombre_prod = str(item.producto.nombre)
+        descripcion_prod = ((item.producto.descripcion or "").strip() or nombre_prod)[:256]
+        item_mp: dict = {
             "id": str(item.producto_id),
-            "title": str(item.producto.nombre),
+            "title": nombre_prod[:256],
+            "description": descripcion_prod,
+            "category_id": _mapear_categoria_mp(item.producto.categoria),
             "quantity": int(item.cantidad),
-            "unit_price": float(item.precio_unitario),
+            "unit_price": round(float(item.precio_unitario), 2),
             "currency_id": "ARS",
         }
-        for item in nueva_orden.items
-    ]
-
-    if nueva_orden.costo_envio > 0:
-        items_mp.append({
-            "title": "Costo de Envío Logístico",
-            "quantity": 1,
-            "unit_price": float(nueva_orden.costo_envio),
-            "currency_id": "ARS",
-        })
+        picture_url = _resolver_picture_url_mp(item.producto.imagen_url, public_api_url)
+        if picture_url:
+            item_mp["picture_url"] = picture_url
+        items_mp.append(item_mp)
 
     payer_data: dict = {}
     if payload.cliente_email:
         payer_data["email"] = payload.cliente_email
-    
+
     if payload.cliente_nombre:
         payer_data["name"] = payload.cliente_nombre
     if payload.cliente_apellido:
         payer_data["surname"] = payload.cliente_apellido
-        
-    # Limpiar signos en el teléfono para Mercado Pago
-    if payload.cliente_telefono:
-        solo_numeros_tel = "".join(filter(str.isdigit, str(payload.cliente_telefono)))
-        if solo_numeros_tel:
-            payer_data["phone"] = {"number": solo_numeros_tel}
-            
-    # Limpiar DNI para Mercado Pago
-    if dir_data.get("dni_destinatario"):
-        solo_numeros_dni = "".join(filter(str.isdigit, str(dir_data.get("dni_destinatario"))))
-        if solo_numeros_dni:
+
+    # Separar area_code y number para teléfonos argentinos (sin inventar si es ambiguo)
+    phone_mp = _parsear_telefono_argentino_mp(payload.cliente_telefono)
+    if phone_mp:
+        payer_data["phone"] = phone_mp
+
+    # Poblar identification (DNI/CUIT) tanto en envío a domicilio como retiro en local
+    dni_raw = payload.cliente_dni or dir_data.get("dni_destinatario")
+    if dni_raw:
+        solo_numeros_dni = "".join(filter(str.isdigit, str(dni_raw)))
+        if 7 <= len(solo_numeros_dni) <= 11:
             payer_data["identification"] = {
-                "type": "DNI",
-                "number": solo_numeros_dni
+                "type": "CUIT" if len(solo_numeros_dni) == 11 else "DNI",
+                "number": solo_numeros_dni,
             }
-            
+
     if dir_data.get("calle") or dir_data.get("codigo_postal"):
-        payer_data["address"] = {
-            "zip_code": str(dir_data.get("codigo_postal", "")),
-            "street_name": str(dir_data.get("calle", "")),
-            "street_number": int(dir_data.get("numero", 0)) if str(dir_data.get("numero", "0")).isdigit() else 0
-        }
+        address_mp: dict = {}
+        cp_val = str(dir_data.get("codigo_postal") or "").strip()
+        calle_val = str(dir_data.get("calle") or "").strip()
+        if cp_val:
+            address_mp["zip_code"] = cp_val
+        if calle_val:
+            address_mp["street_name"] = calle_val
+        num_str = str(dir_data.get("numero") or "").strip()
+        if num_str.isdigit() and int(num_str) > 0:
+            address_mp["street_number"] = int(num_str)
+        if address_mp:
+            payer_data["address"] = address_mp
 
     comprobante_token = generar_comprobante_token(orden_id)
     retorno_token = generar_retorno_token(orden_id)
@@ -4269,6 +4402,7 @@ async def crear_orden(
     base_expiracion = max(fecha_creacion, ahora_utc)
     preference_data: dict = {
         "items": items_mp,
+        "statement_descriptor": "ELECTROSTORE",
         "payment_methods": {
             "excluded_payment_types": [
                 {"id": "ticket"},
@@ -4290,6 +4424,11 @@ async def crear_orden(
             base_expiracion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
         ).isoformat(timespec="milliseconds"),
     }
+    if nueva_orden.costo_envio > 0:
+        preference_data["shipments"] = {
+            "cost": round(float(nueva_orden.costo_envio), 2),
+            "mode": "not_specified",
+        }
     if payer_data:
         preference_data["payer"] = payer_data
 

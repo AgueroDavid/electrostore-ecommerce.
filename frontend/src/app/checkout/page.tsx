@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
 import CartPanel from '@/components/CartPanel';
@@ -55,12 +56,17 @@ type GeorefEntidad = {
   departamento?: { nombre?: string };
 };
 
-export default function CheckoutPage() {
+function CheckoutContent() {
+  const searchParams = useSearchParams();
   const { cart } = useCart();
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
   const [envioConfirmado, setEnvioConfirmado] = useState(false);
   const [procesando, setProcesando] = useState(false);
   const [tipoEnvio, setTipoEnvio] = useState<'retiro_local' | 'envio_domicilio'>('retiro_local');
+  const [bannerRechazadoOculto, setBannerRechazadoOculto] = useState(false);
+  const [errorCheckout, setErrorCheckout] = useState<string | null>(null);
+  const mostrarBannerRechazado =
+    searchParams.get('pago') === 'rechazado' && !bannerRechazadoOculto;
 
   const [nombre, setNombre] = useState('');
   const [apellido, setApellido] = useState('');
@@ -136,6 +142,7 @@ export default function CheckoutPage() {
 
   const confirmarEnvio = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorCheckout(null);
     setEnvioConfirmado(true);
   };
 
@@ -274,6 +281,7 @@ export default function CheckoutPage() {
 
   const handleCheckout = async () => {
     if (cart.length === 0 || procesando) return;
+    setErrorCheckout(null);
 
     const telefonoLimpio = telefono.replace(/\D/g, '');
 
@@ -286,11 +294,11 @@ export default function CheckoutPage() {
         !numero.trim() ||
         !codigoPostal.trim()
       ) {
-        alert('Por favor completa todos los campos obligatorios del domicilio de entrega');
+        setErrorCheckout('Por favor completá todos los campos obligatorios del domicilio de entrega.');
         return;
       }
       if (codigoPostal.trim().length !== 4 || calculandoEnvio || costoEnvio === 0) {
-        alert('Ingresa un código postal de 4 dígitos para calcular el costo de envío');
+        setErrorCheckout('Ingresá un código postal de 4 dígitos para calcular el costo de envío.');
         return;
       }
     }
@@ -352,6 +360,7 @@ export default function CheckoutPage() {
           cliente_apellido: apellido.trim(),
           cliente_email: email.trim(),
           cliente_telefono: telefonoLimpio,
+          cliente_dni: dni.trim() || null,
         }),
       });
       if (!respuesta.ok) {
@@ -395,9 +404,9 @@ export default function CheckoutPage() {
     } catch (error) {
       console.error('Error al crear la orden:', error);
       if (error instanceof DOMException && error.name === 'AbortError') {
-        alert('El servidor tardó demasiado en responder. Intentá nuevamente.');
+        setErrorCheckout('El servidor tardó demasiado en responder. Intentá nuevamente.');
       } else {
-        alert(error instanceof Error ? error.message : 'Error al procesar el pago');
+        setErrorCheckout(error instanceof Error ? error.message : 'Error al procesar el pago.');
       }
     } finally {
       window.clearTimeout(timeoutId);
@@ -420,6 +429,46 @@ export default function CheckoutPage() {
   return (
     <div className="max-w-4xl mx-auto mt-8 p-4 mb-12">
       <h2 className="text-2xl font-extrabold text-slate-900 mb-6">Completar Compra</h2>
+
+      {mostrarBannerRechazado && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <div>
+            <p className="font-bold">El pago no se completó en Mercado Pago</p>
+            <p className="mt-0.5 text-amber-800">
+              Tu compra fue cancelada o rechazada. Podés revisar tus datos o elegir otro medio de pago e intentarlo nuevamente.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Cerrar aviso de pago rechazado"
+            onClick={() => setBannerRechazadoOculto(true)}
+            className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {errorCheckout && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        >
+          <p className="font-medium">{errorCheckout}</p>
+          <button
+            type="button"
+            aria-label="Cerrar mensaje de error"
+            onClick={() => setErrorCheckout(null)}
+            className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-col lg:flex-row gap-6">
         
@@ -622,5 +671,19 @@ export default function CheckoutPage() {
 
       <CartPanel />
     </div>
+  );
+}
+
+export default function CheckoutPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-4xl mx-auto mt-16 p-4 text-center text-sm text-slate-500">
+          Cargando checkout...
+        </div>
+      }
+    >
+      <CheckoutContent />
+    </Suspense>
   );
 }

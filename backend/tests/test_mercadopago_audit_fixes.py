@@ -1366,3 +1366,192 @@ class TestFase4HardeningAuditoriaYRetornoEfimero:
         rt_expirado = generar_retorno_token(orden.id, ttl_seconds=10, now_ts=1_000_000)
         assert validar_retorno_token(orden.id, rt_expirado, now_ts=1_000_005) is True
         assert validar_retorno_token(orden.id, rt_expirado, now_ts=1_000_020) is False
+
+
+class TestQualityScoreYCheckoutUx:
+    def test_preferencia_items_completos_shipments_y_statement_descriptor(
+        self, client, db_session, monkeypatch
+    ):
+        cat_nb = main_module.Categoria(nombre="Notebooks", orden=1)
+        db_session.add(cat_nb)
+        db_session.flush()
+
+        prod_con_meta = Producto(
+            nombre="Notebook Pro 16",
+            descripcion="Notebook aluminio 16GB RAM SSD 1TB",
+            precio=Decimal("500000.00"),
+            stock=5,
+            activo=True,
+            categoria_id=cat_nb.id,
+        )
+        prod_minimo = Producto(
+            nombre="Adaptador USB-C",
+            descripcion=None,
+            precio=Decimal("12000.00"),
+            stock=5,
+            activo=True,
+        )
+        db_session.add_all([prod_con_meta, prod_minimo])
+        db_session.flush()
+
+        db_session.add_all([
+            main_module.ProductoImagen(producto_id=prod_con_meta.id, url="/static/images/nb16.webp", orden=0),
+            main_module.ProductoImagen(producto_id=prod_minimo.id, url="http://localhost:8000/inseguro.png", orden=0),
+        ])
+        db_session.commit()
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        monkeypatch.setattr(
+            main_module,
+            "cotizar_envio",
+            AsyncMock(return_value={"tarifaConIva": 6500.0, "diasEntrega": 3, "estado": "ok"}),
+        )
+        get_settings.cache_clear()
+
+        captured: dict = {}
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.update(pref_data)
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-QS-1",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-QS-1",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        import json
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-qs-{uuid.uuid4()}"},
+                json={
+                    "items": [
+                        {"producto_id": prod_con_meta.id, "cantidad": 1},
+                        {"producto_id": prod_minimo.id, "cantidad": 2},
+                    ],
+                    "tipo_envio": "envio_domicilio",
+                    "direccion_envio": json.dumps({
+                        "calle": "Av. Corrientes",
+                        "numero": "S/N",
+                        "codigo_postal": "1043",
+                        "localidad": "CABA",
+                        "provincia": "Buenos Aires",
+                    }),
+                    "cliente_nombre": "María",
+                    "cliente_apellido": "Gómez",
+                    "cliente_email": "maria@ejemplo.com",
+                    "cliente_telefono": "+54 9 11 5555-1234",
+                    "cliente_dni": "20-35123456-7",
+                },
+            )
+
+        assert r.status_code == 201
+        orden_id = r.json()["id"]
+
+        # M-1: statement_descriptor
+        assert captured["statement_descriptor"] == "ELECTROSTORE"
+
+        # H-1: envío en shipments (NO dentro de items)
+        assert captured["shipments"] == {"cost": 6500.0, "mode": "not_specified"}
+        assert len(captured["items"]) == 2
+        items_by_id = {it["id"]: it for it in captured["items"]}
+
+        it_nb = items_by_id[str(prod_con_meta.id)]
+        assert it_nb["description"] == "Notebook aluminio 16GB RAM SSD 1TB"
+        assert it_nb["category_id"] == "computing"
+        assert it_nb["picture_url"] == "https://api.electrostore.com/static/images/nb16.webp"
+
+        it_min = items_by_id[str(prod_minimo.id)]
+        assert it_min["description"] == "Adaptador USB-C"
+        assert it_min["category_id"] == "electronics"
+        assert "picture_url" not in it_min
+
+        # H-2: payer identification (CUIT 11 dígitos), phone con area_code, address sin street_number=0
+        payer = captured["payer"]
+        assert payer["identification"] == {"type": "CUIT", "number": "20351234567"}
+        assert payer["phone"] == {"area_code": "11", "number": "55551234"}
+        assert payer["address"] == {"zip_code": "1043", "street_name": "Av. Corrientes"}
+        assert "street_number" not in payer["address"]
+
+        # Consistencia de total con envío (500000 + 2*12000 + 6500 = 530500)
+        db_session.expire_all()
+        orden_db = db_session.get(Orden, orden_id)
+        assert orden_db.total == Decimal("530500.00")
+
+    def test_retiro_local_envia_payer_identification_dni_y_sin_shipments(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Auriculares BT", precio=Decimal("35000.00"), stock=3, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        captured: dict = {}
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.update(pref_data)
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-RETIRO-1",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-RETIRO-1",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-retiro-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_nombre": "Lucas",
+                    "cliente_apellido": "Diaz",
+                    "cliente_email": "lucas@ejemplo.com",
+                    "cliente_telefono": "41234567",
+                    "cliente_dni": "35.123.456",
+                },
+            )
+
+        assert r.status_code == 201
+        assert "shipments" not in captured
+        assert captured["payer"]["identification"] == {"type": "DNI", "number": "35123456"}
+        # Teléfono ambiguo de 8 dígitos -> solo number, sin inventar area_code
+        assert captured["payer"]["phone"] == {"number": "41234567"}
+
+    @pytest.mark.parametrize(
+        ("telefono_in", "esperado"),
+        [
+            ("+54 9 11 5555-1234", {"area_code": "11", "number": "55551234"}),
+            ("0381 15 412-3456", {"area_code": "381", "number": "4123456"}),
+            ("3514123456", {"area_code": "351", "number": "4123456"}),
+            ("2221412345", {"area_code": "2221", "number": "412345"}),
+            ("011-15-6789-0123", {"area_code": "11", "number": "67890123"}),
+            ("41234567", {"number": "41234567"}),
+            ("", None),
+        ],
+    )
+    def test_parsear_telefono_argentino_mp(self, telefono_in, esperado):
+        assert main_module._parsear_telefono_argentino_mp(telefono_in) == esperado
+
+    def test_retorno_failure_redirige_a_checkout_con_query_pago_rechazado(self, client):
+        r = client.get("/api/mp/retorno/failure", follow_redirects=False)
+        assert r.status_code == 302
+        assert r.headers["location"].endswith("/checkout?pago=rechazado")
