@@ -13,11 +13,12 @@ import unicodedata
 import openpyxl
 import pandas as pd
 import mercadopago
+from mercadopago.config import RequestOptions
 from collections import defaultdict
 from dataclasses import dataclass
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import List, Literal
 from urllib.parse import urlencode, urlparse
@@ -180,9 +181,41 @@ def verificar_admin(
     raise HTTPException(status_code=401, detail="No autorizado")
 
 
+MP_PREFERENCE_TIMEOUT_SECONDS = 10.0
+MP_PREFERENCE_MAX_RETRIES = 1
+MP_PAYMENT_TIMEOUT_SECONDS = 6.0
+MP_PAYMENT_MAX_RETRIES = 1
+MP_REFUND_TIMEOUT_SECONDS = 10.0
+MP_REFUND_MAX_RETRIES = 1
+
+
+def _mp_request_options(
+    *,
+    timeout_s: float,
+    max_retries: int,
+    idempotency_key: str | None = None,
+) -> RequestOptions:
+    custom_headers = (
+        {"x-idempotency-key": idempotency_key}
+        if idempotency_key
+        else None
+    )
+    return RequestOptions(
+        connection_timeout=float(timeout_s),
+        max_retries=int(max_retries),
+        custom_headers=custom_headers,
+    )
+
+
 mp_token_obj = get_settings().mercadopago_access_token
 mp_access_token = mp_token_obj.get_secret_value().strip() if mp_token_obj else ""
-mp_sdk = mercadopago.SDK(mp_access_token)
+mp_sdk = mercadopago.SDK(
+    mp_access_token,
+    request_options=_mp_request_options(
+        timeout_s=MP_PREFERENCE_TIMEOUT_SECONDS,
+        max_retries=MP_PREFERENCE_MAX_RETRIES,
+    ),
+)
 
 # Configuración de email desde variables de entorno
 EMAIL_SENDER = os.getenv("SMTP_USERNAME", "")
@@ -478,6 +511,53 @@ async def enviar_alerta_stock_agotado(producto_id: int, producto_nombre: str):
         await fm.send_message(message)
     except Exception:
         logger.exception("Error SMTP enviando alerta de stock agotado para producto %s", producto_id)
+
+
+async def enviar_alerta_evento_pago_admin(
+    orden_id: int,
+    payment_id: str,
+    evento: str,
+    detalle: str,
+):
+    """Notifica al administrador eventos críticos de pago (disputas, contracargos, reembolsos parciales o post-despacho)."""
+    if not ALERT_EMAIL_RECEIVER:
+        return
+
+    contenido_html = f"""
+            <div style="background: #fef2f2; border: 1px solid #fca5a5; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+                <p style="margin: 0; color: #991b1b; font-size: 15px; font-weight: 700;">
+                    Evento crítico de Mercado Pago: {_esc(evento)}
+                </p>
+                <p style="margin: 8px 0 0 0; color: #7f1d1d; font-size: 14px;">
+                    {_esc(detalle)}
+                </p>
+            </div>
+            <p style="margin: 4px 0; color: #374151;"><strong>Orden ID:</strong> #{_esc(orden_id)}</p>
+            <p style="margin: 4px 0; color: #374151;"><strong>Payment ID:</strong> {_esc(payment_id)}</p>
+    """
+    mensaje_html = _render_email_html(
+        "⚠️ Alerta de Pago / Disputa",
+        "#b91c1c 0%, #ef4444 100%",
+        contenido_html,
+        "ElectroStore - Monitoreo de Pagos Mercado Pago",
+    )
+    asunto = _sanitizar_asunto_email(
+        f"⚠️ Alerta MP ({evento}) - Orden #{orden_id} - ElectroStore"
+    )
+    message = MessageSchema(
+        subject=asunto,
+        recipients=[ALERT_EMAIL_RECEIVER],  # type: ignore
+        body=mensaje_html,
+        subtype=MessageType.html,
+    )
+    try:
+        await fm.send_message(message)
+    except Exception:
+        logger.exception(
+            "Error SMTP enviando alerta de evento de pago (%s) para orden %s",
+            evento,
+            orden_id,
+        )
 
 
 async def enviar_comprobante_email(
@@ -3551,6 +3631,64 @@ def _compensar_orden_por_fallo_pago(db: Session, orden_id: int, motivo: str) -> 
         logger.exception("No se pudo compensar la orden %s (%s)", orden_id, motivo)
 
 
+ESTADOS_ORDEN_PAGADA_O_POSTERIOR = frozenset({"pagado", "enviado", "entregado"})
+ESTADOS_ORDEN_CONFIRMADA_O_REEMBOLSADA = frozenset({"pagado", "enviado", "entregado", "reembolsado"})
+ESTADOS_REEMBOLSABLES_ADMIN = frozenset({"pagado", "enviado", "entregado"})
+
+
+def procesar_reembolso_o_contracargo_orden(
+    db: Session,
+    orden_id: int,
+    payment_id: str | None = None,
+) -> tuple[bool, str | None, bool]:
+    """Marca una orden pagada/enviada/entregada como reembolsada.
+
+    Solo restaura stock si el estado previo era 'pagado' (aún no despachada).
+    Retorna (aplicado, estado_previo, stock_restaurado).
+    """
+    with db.begin():
+        orden = db.scalars(
+            select(Orden)
+            .options(selectinload(Orden.items))
+            .where(Orden.id == orden_id)
+            .with_for_update(of=Orden)
+        ).unique().first()
+
+        if orden is None:
+            return False, None, False
+
+        estado_previo = (orden.estado or "").lower()
+        if estado_previo not in ESTADOS_REEMBOLSABLES_ADMIN:
+            return False, estado_previo, False
+
+        if (
+            payment_id is not None
+            and orden.id_pago is not None
+            and str(orden.id_pago) != str(payment_id)
+        ):
+            logger.info(
+                "Evento reembolso/contracargo ignorado: pago %s no aplicado a orden %s",
+                _sanitize_log_value(payment_id, 64),
+                orden_id,
+            )
+            return False, estado_previo, False
+
+        stock_restaurado = False
+        if estado_previo == "pagado":
+            _restaurar_stock_items(db, orden.items)
+            stock_restaurado = True
+
+        orden.estado = "reembolsado"
+        orden.estado_envio = None
+        logger.info(
+            "Orden %s marcada como reembolsada (estado_previo=%s, stock_restaurado=%s)",
+            orden_id,
+            estado_previo,
+            stock_restaurado,
+        )
+        return True, estado_previo, stock_restaurado
+
+
 def confirmar_orden_pagada(
     db: Session,
     orden_id: int,
@@ -3565,18 +3703,31 @@ def confirmar_orden_pagada(
                 selectinload(Orden.items).joinedload(ItemOrden.producto),
             )
             .where(Orden.id == orden_id)
-            .with_for_update()
+            .with_for_update(of=Orden)
         ).unique().first()
 
         if orden is None:
             return ResultadoConfirmacionOrden(orden=None, confirmada=False, motivo="no_encontrada")
-        if orden.estado == "pagado":
+
+        estado_actual = (orden.estado or "").lower()
+        if orden.id_pago is not None and str(orden.id_pago) == str(payment_id):
+            if estado_actual in ESTADOS_ORDEN_CONFIRMADA_O_REEMBOLSADA:
+                return ResultadoConfirmacionOrden(
+                    orden=orden,
+                    confirmada=False,
+                    ya_estaba_pagada=True,
+                    motivo=f"idempotente_{estado_actual}",
+                )
+
+        if estado_actual in ESTADOS_ORDEN_PAGADA_O_POSTERIOR:
             return ResultadoConfirmacionOrden(
                 orden=orden,
                 confirmada=False,
                 ya_estaba_pagada=True,
+                motivo=f"pago_duplicado_en_{estado_actual}",
             )
-        if orden.estado != "pendiente":
+
+        if estado_actual != "pendiente":
             return ResultadoConfirmacionOrden(
                 orden=orden,
                 confirmada=False,
@@ -4007,9 +4158,18 @@ async def crear_orden(
         ).isoformat(timespec="milliseconds"),
     }
 
-    # Creación segura de preferencia retirando request_options dict para evitar AttributeError
+    # Creación segura de preferencia con timeout acotado fuera del event loop
+    pref_request_options = _mp_request_options(
+        timeout_s=MP_PREFERENCE_TIMEOUT_SECONDS,
+        max_retries=MP_PREFERENCE_MAX_RETRIES,
+        idempotency_key=f"pref-orden-{orden_id}",
+    )
     try:
-        preference_response = mp_sdk.preference().create(preference_data)
+        preference_response = await asyncio.to_thread(
+            mp_sdk.preference().create,
+            preference_data,
+            request_options=pref_request_options,
+        )
     except Exception as e:
         logger.exception("Error creando preferencia de Mercado Pago para la orden %s: %s", orden_id, str(e))
         raise HTTPException(
@@ -4119,21 +4279,30 @@ def _reembolsar_pago_no_aplicable(
     payment_id: str,
     orden_id: int,
 ) -> ResultadoPago:
+    payment_id_raw = str(payment_id).strip()
+    payment_id_mp: int | str = (
+        int(payment_id_raw) if payment_id_raw.isdigit() else payment_id_raw
+    )
+    refund_options = _mp_request_options(
+        timeout_s=MP_REFUND_TIMEOUT_SECONDS,
+        max_retries=MP_REFUND_MAX_RETRIES,
+        idempotency_key=f"auto-refund-{payment_id_raw}",
+    )
     try:
-        refund = mp_sdk.refund().create(int(payment_id))
+        refund = mp_sdk.refund().create(payment_id_mp, request_options=refund_options)
         aceptado = (
             isinstance(refund, dict)
             and refund.get("status") in (200, 201)
         )
     except Exception:
-        logger.exception("No se pudo reembolsar pago no aplicable %s", payment_id)
+        logger.exception("No se pudo reembolsar pago no aplicable %s", payment_id_raw)
         aceptado = False
 
     return ResultadoPago(
         resultado="refunded" if aceptado else "error",
         orden_id=orden_id,
         payment_status="approved",
-        payment_id=payment_id,
+        payment_id=payment_id_raw,
         error=not aceptado,
     )
 
@@ -4157,13 +4326,20 @@ def _procesar_pago_mercadopago(
             payment_id=payment_id_str,
             error=True,
         )
+    payment_request_options = _mp_request_options(
+        timeout_s=MP_PAYMENT_TIMEOUT_SECONDS,
+        max_retries=MP_PAYMENT_MAX_RETRIES,
+    )
     try:
-        payment_response = mp_sdk.payment().get(payment_id_str)
+        payment_response = mp_sdk.payment().get(
+            payment_id_str,
+            request_options=payment_request_options,
+        )
     except Exception:
-        logger.exception("Error consultando el pago %s en Mercado Pago", payment_id)
+        logger.exception("Error consultando el pago %s en Mercado Pago", payment_id_str)
         return ResultadoPago(
             resultado="error",
-            payment_id=payment_id,
+            payment_id=payment_id_str,
             error=True,
         )
 
@@ -4171,57 +4347,124 @@ def _procesar_pago_mercadopago(
         mp_status, mp_err = _resumen_error_mp(payment_response)
         logger.error(
             "Mercado Pago no devolvió el pago %s (status=%s, error=%s)",
-            payment_id,
+            payment_id_str,
             mp_status,
             mp_err,
         )
         return ResultadoPago(
             resultado="error",
-            payment_id=payment_id,
+            payment_id=payment_id_str,
             error=True,
         )
 
     payment = payment_response.get("response") or {}
+    if not isinstance(payment, dict):
+        logger.error("Respuesta de pago inválida para %s", payment_id_str)
+        return ResultadoPago(
+            resultado="error",
+            payment_id=payment_id_str,
+            error=True,
+        )
+
     external_reference = payment.get("external_reference")
     payment_status = payment.get("status")
 
     if not external_reference or not str(external_reference).isdigit():
-        logger.warning("Pago %s sin external_reference válido: %s", payment_id, external_reference)
+        logger.warning("Pago %s sin external_reference válido: %s", payment_id_str, external_reference)
         return ResultadoPago(
             resultado="ignored",
             payment_status=payment_status,
-            payment_id=payment_id,
+            payment_id=payment_id_str,
         )
 
     orden_id = int(external_reference)
 
+    es_produccion = (get_settings().environment or "").strip().lower() == "production"
+    live_mode = payment.get("live_mode")
+    if es_produccion and live_mode is not True:
+        logger.error(
+            "security.mp_non_live_payment_in_production payment_id=%s orden_id=%s live_mode=%s",
+            _sanitize_log_value(payment_id_str, 64),
+            orden_id,
+            _sanitize_log_value(live_mode, 16),
+        )
+        return ResultadoPago(
+            resultado="ignored_non_live",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id_str,
+            error=False,
+        )
+
     if payment_status == "approved":
-        monto_pagado = Decimal(str(payment.get("transaction_amount", 0)))
-        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado, payment_id)
+        currency_id = (payment.get("currency_id") or "").strip().upper()
+        if currency_id != "ARS":
+            logger.error(
+                "security.mp_currency_mismatch payment_id=%s orden_id=%s currency_id=%s expected=ARS",
+                _sanitize_log_value(payment_id_str, 64),
+                orden_id,
+                _sanitize_log_value(currency_id, 16),
+            )
+            return ResultadoPago(
+                resultado="invalid_currency",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+                error=False,
+            )
+
+        raw_amount = payment.get("transaction_amount")
+        try:
+            if raw_amount is None or isinstance(raw_amount, bool):
+                raise InvalidOperation("transaction_amount ausente")
+            monto_pagado = Decimal(str(raw_amount))
+            if not monto_pagado.is_finite() or monto_pagado <= 0:
+                raise InvalidOperation("transaction_amount no positivo o no finito")
+        except (InvalidOperation, ValueError, TypeError):
+            logger.error(
+                "security.mp_invalid_transaction_amount payment_id=%s orden_id=%s raw_amount=%s",
+                _sanitize_log_value(payment_id_str, 64),
+                orden_id,
+                _sanitize_log_value(raw_amount, 32),
+            )
+            return ResultadoPago(
+                resultado="invalid_amount",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+                error=False,
+            )
+
+        resultado = confirmar_orden_pagada(db, orden_id, monto_pagado, payment_id_str)
 
         if resultado.orden is None:
-            logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id)
-            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
+            logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id_str)
+            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
 
         if resultado.ya_estaba_pagada:
-            if str(resultado.orden.id_pago) == str(payment_id):
-                logger.info("El pago %s ya estaba aplicado a la orden %s", payment_id, orden_id)
+            if str(resultado.orden.id_pago) == str(payment_id_str):
+                logger.info(
+                    "El pago %s ya estaba aplicado a la orden %s (estado=%s)",
+                    payment_id_str,
+                    orden_id,
+                    resultado.orden.estado,
+                )
                 return ResultadoPago(
                     resultado="already_paid",
                     orden_id=orden_id,
                     payment_status=payment_status,
-                    payment_id=payment_id,
+                    payment_id=payment_id_str,
                 )
-            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
+            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
 
         if not resultado.confirmada:
             logger.error(
                 "Pago aprobado %s para orden %s no confirmable (%s). Se requiere reembolso.",
-                payment_id,
+                payment_id_str,
                 orden_id,
                 resultado.motivo,
             )
-            return _reembolsar_pago_no_aplicable(payment_id, orden_id)
+            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
 
         orden = resultado.orden
 
@@ -4300,18 +4543,33 @@ def _procesar_pago_mercadopago(
             resultado="ok",
             orden_id=orden_id,
             payment_status=payment_status,
-            payment_id=payment_id,
+            payment_id=payment_id_str,
         )
 
-    if payment_status in {"rejected", "cancelled", "expired"}:
+    if payment_status == "rejected":
+        status_detail = _sanitize_log_value(payment.get("status_detail"), 64)
+        logger.info(
+            "Pago %s rechazado (status_detail=%s) para orden %s; se mantiene la reserva dentro del TTL para permitir reintento en Checkout Pro",
+            payment_id_str,
+            status_detail,
+            orden_id,
+        )
+        return ResultadoPago(
+            resultado="rejected_retryable",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id_str,
+        )
+
+    if payment_status in {"cancelled", "expired"}:
         cancelada = cancelar_orden_y_restaurar_stock(
             db,
             orden_id,
-            payment_id=payment_id,
+            payment_id=payment_id_str,
         )
         logger.info(
             "Pago %s con estado %s. Orden %s compensada=%s",
-            payment_id,
+            payment_id_str,
             payment_status,
             orden_id,
             cancelada,
@@ -4320,18 +4578,61 @@ def _procesar_pago_mercadopago(
             resultado="cancelled" if cancelada else "noop",
             orden_id=orden_id,
             payment_status=payment_status,
-            payment_id=payment_id,
+            payment_id=payment_id_str,
         )
 
     if payment_status in {"refunded", "charged_back"}:
-        reembolsada = cancelar_orden_y_restaurar_stock(
+        raw_total = payment.get("transaction_amount")
+        raw_refunded = payment.get("transaction_amount_refunded")
+        es_reembolso_parcial = False
+        if raw_total is not None and raw_refunded is not None:
+            try:
+                total_dec = Decimal(str(raw_total))
+                refunded_dec = Decimal(str(raw_refunded))
+                if Decimal("0") < refunded_dec < total_dec:
+                    es_reembolso_parcial = True
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+
+        if es_reembolso_parcial:
+            logger.warning(
+                "payment.partial_refund orden_id=%s payment_id=%s refunded=%s total=%s",
+                orden_id,
+                _sanitize_log_value(payment_id_str, 64),
+                _sanitize_log_value(raw_refunded, 32),
+                _sanitize_log_value(raw_total, 32),
+            )
+            background_tasks.add_task(
+                enviar_alerta_evento_pago_admin,
+                orden_id,
+                payment_id_str,
+                "partial_refund",
+                f"Se recibió un reembolso parcial ({raw_refunded} de {raw_total} ARS). Requiere revisión manual; no se restauró el stock automáticamente.",
+            )
+            return ResultadoPago(
+                resultado="partial_refund_alert",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+            )
+
+        reembolsada, estado_previo, stock_restaurado = procesar_reembolso_o_contracargo_orden(
             db,
             orden_id,
-            estados_permitidos=("pendiente", "pagado"),
-            nuevo_estado="reembolsado",
-            payment_id=payment_id,
+            payment_id=payment_id_str,
         )
         if reembolsada:
+            if payment_status == "charged_back" or estado_previo in {"enviado", "entregado"}:
+                background_tasks.add_task(
+                    enviar_alerta_evento_pago_admin,
+                    orden_id,
+                    payment_id_str,
+                    payment_status,
+                    (
+                        f"Orden marcada como reembolsada desde estado previo '{estado_previo}'. "
+                        f"Stock restaurado automáticamente: {'Sí' if stock_restaurado else 'No (orden ya despachada/entregada)'}."
+                    ),
+                )
             try:
                 orden_reemb = _cargar_orden_para_comprobante(db, orden_id)
                 if (
@@ -4356,22 +4657,44 @@ def _procesar_pago_mercadopago(
                     orden_id,
                 )
         logger.info(
-            "Pago %s con estado %s. Orden %s reembolsada=%s",
-            payment_id,
+            "Pago %s con estado %s. Orden %s reembolsada=%s (estado_previo=%s, stock_restaurado=%s)",
+            payment_id_str,
             payment_status,
             orden_id,
             reembolsada,
+            estado_previo,
+            stock_restaurado,
         )
         return ResultadoPago(
             resultado="refunded" if reembolsada else "noop",
             orden_id=orden_id,
             payment_status=payment_status,
-            payment_id=payment_id,
+            payment_id=payment_id_str,
+        )
+
+    if payment_status == "in_mediation":
+        logger.warning(
+            "payment.in_mediation orden_id=%s payment_id=%s",
+            orden_id,
+            _sanitize_log_value(payment_id_str, 64),
+        )
+        background_tasks.add_task(
+            enviar_alerta_evento_pago_admin,
+            orden_id,
+            payment_id_str,
+            "in_mediation",
+            "El comprador inició una disputa / mediación en Mercado Pago. Revisar documentación de entrega en el panel de MP.",
+        )
+        return ResultadoPago(
+            resultado="in_mediation",
+            orden_id=orden_id,
+            payment_status=payment_status,
+            payment_id=payment_id_str,
         )
 
     logger.info(
         "Pago %s en estado %s; la orden %s conserva la reserva de stock",
-        payment_id,
+        payment_id_str,
         payment_status,
         orden_id,
     )
@@ -4379,7 +4702,7 @@ def _procesar_pago_mercadopago(
         resultado="pending",
         orden_id=orden_id,
         payment_status=payment_status,
-        payment_id=payment_id,
+        payment_id=payment_id_str,
     )
 
 
@@ -4425,7 +4748,12 @@ async def mercadopago_webhook(
         raise HTTPException(status_code=400, detail="Identificador de pago inválido")
 
     try:
-        resultado = _procesar_pago_mercadopago(db, payment_id_str, background_tasks)
+        resultado = await asyncio.to_thread(
+            _procesar_pago_mercadopago,
+            db,
+            payment_id_str,
+            background_tasks,
+        )
     except Exception as exc:
         logger.exception("Error temporal procesando el pago %s desde el webhook", payment_id)
         raise HTTPException(
@@ -4447,45 +4775,50 @@ async def reembolsar_orden(
     _admin: None = Depends(verificar_admin),
 ):
     try:
-        orden = db.scalars(
-            select(Orden)
-            .options(
-                selectinload(Orden.items).joinedload(ItemOrden.producto),
-                joinedload(Orden.cliente),
-            )
-            .where(Orden.id == orden_id)
-            .with_for_update()
-        ).unique().first()
+        # Paso 1: Transacción corta solo sobre Orden (sin LEFT OUTER JOIN en FOR UPDATE)
+        with db.begin():
+            orden = db.scalars(
+                select(Orden)
+                .options(selectinload(Orden.items))
+                .where(Orden.id == orden_id)
+                .with_for_update(of=Orden)
+            ).unique().first()
 
-        if orden is None or orden.id_pago is None:
-            db.rollback()
-            raise HTTPException(
-                status_code=404,
-                detail="Orden no encontrada o sin pago registrado",
-            )
+            if orden is None or not orden.id_pago:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Orden no encontrada o sin pago registrado",
+                )
 
-        estado_actual = (orden.estado or "").lower()
-        if estado_actual in {"reembolsado", "refunded"}:
-            db.rollback()
-            return {
-                "mensaje": "La orden ya estaba reembolsada",
-                "status": "success",
-                "comprobante_enviado": False,
-            }
-        if estado_actual != "pagado":
-            db.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail=f"No se puede reembolsar una orden en estado {orden.estado}",
-            )
+            estado_actual = (orden.estado or "").lower()
+            if estado_actual in {"reembolsado", "refunded"}:
+                return {
+                    "mensaje": "La orden ya estaba reembolsada",
+                    "status": "success",
+                    "comprobante_enviado": False,
+                }
+            if estado_actual not in ESTADOS_REEMBOLSABLES_ADMIN:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"No se puede reembolsar una orden en estado {orden.estado}",
+                )
 
-        payment_id_raw = str(orden.id_pago).strip()
+            payment_id_raw = str(orden.id_pago).strip()
+
+        # Paso 2: Llamada HTTP externa fuera de la transacción de BD y fuera del event loop
         payment_id_mp: int | str = int(payment_id_raw) if payment_id_raw.isdigit() else payment_id_raw
-
+        refund_options = _mp_request_options(
+            timeout_s=MP_REFUND_TIMEOUT_SECONDS,
+            max_retries=MP_REFUND_MAX_RETRIES,
+            idempotency_key=f"refund-orden-{orden_id}-{payment_id_raw}",
+        )
         try:
-            refund_info = mp_sdk.refund().create(payment_id_mp)
+            refund_info = await asyncio.to_thread(
+                mp_sdk.refund().create,
+                payment_id_mp,
+                request_options=refund_options,
+            )
         except Exception:
-            db.rollback()
             logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id_raw)
             raise HTTPException(
                 status_code=503,
@@ -4496,16 +4829,50 @@ async def reembolsar_orden(
             not isinstance(refund_info, dict)
             or refund_info.get("status") not in (200, 201)
         ):
-            db.rollback()
+            mp_status, mp_err = _resumen_error_mp(refund_info)
+            logger.error(
+                "Mercado Pago rechazó el reembolso para orden %s payment_id=%s (status=%s, error=%s)",
+                orden_id,
+                _sanitize_log_value(payment_id_raw, 64),
+                mp_status,
+                mp_err,
+            )
             raise HTTPException(status_code=502, detail="Mercado Pago rechazó el reembolso")
 
-        _restaurar_stock_items(db, orden.items)
-        orden.estado = "reembolsado"
-        orden.estado_envio = None
-        db.commit()
+        # Paso 3: Transacción corta para consolidar estado y restaurar stock solo si estaba 'pagado'
+        stock_restaurado = False
+        estado_previo = ""
+        with db.begin():
+            orden = db.scalars(
+                select(Orden)
+                .options(selectinload(Orden.items))
+                .where(Orden.id == orden_id)
+                .with_for_update(of=Orden)
+            ).unique().first()
+
+            if orden is None:
+                raise HTTPException(status_code=404, detail="Orden no encontrada")
+
+            estado_previo = (orden.estado or "").lower()
+            if estado_previo in {"reembolsado", "refunded"}:
+                return {
+                    "mensaje": "La orden ya estaba reembolsada",
+                    "status": "success",
+                    "comprobante_enviado": False,
+                }
+
+            if estado_previo == "pagado":
+                _restaurar_stock_items(db, orden.items)
+                stock_restaurado = True
+
+            orden.estado = "reembolsado"
+            orden.estado_envio = None
+
         logger.info(
-            "audit.admin_order_refunded orden_id=%s result=reembolsado method=%s path=%s ip=%s",
+            "audit.admin_order_refunded orden_id=%s previous_status=%s stock_restored=%s result=reembolsado method=%s path=%s ip=%s",
             orden_id,
+            _sanitize_log_value(estado_previo, 32),
+            stock_restaurado,
             _sanitize_log_value(request.method, 16),
             _sanitize_log_value(request.url.path),
             _client_ip_segura(request),

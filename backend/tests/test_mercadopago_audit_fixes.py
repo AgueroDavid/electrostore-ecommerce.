@@ -1,0 +1,783 @@
+"""Tests de regresión — Fase 1 Auditoría Mercado Pago (C-1 a C-5, C-7, M-1, M-7 BE):
+
+- C-1: Idempotencia en webhook approved para órdenes ya enviado/entregado/reembolsado (sin auto-reembolso).
+- C-2: Query de reembolso compatible con PostgreSQL (sin LEFT OUTER JOIN + FOR UPDATE) y HTTP fuera de transacción.
+- C-3: Validación de currency_id == ARS, live_mode == True en producción y transaction_amount seguro.
+- C-4: Timeouts acotados (RequestOptions), x-idempotency-key determinista y ejecución fuera del event loop.
+- C-5: Estado rejected mantiene reserva de stock para permitir reintento en Checkout Pro.
+- C-7: Estados refunded/charged_back en enviado/entregado (sin reponer stock + alerta), partial refund e in_mediation.
+- M-1: Soporte de payment_id alfanumérico en _reembolsar_pago_no_aplicable.
+- M-7 (BE): Reembolso admin permitido en pagado/enviado/entregado restaurando stock solo en pagado.
+"""
+
+import logging
+import uuid
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import BackgroundTasks
+from fastapi.testclient import TestClient
+from mercadopago.config import RequestOptions
+from sqlalchemy import create_engine, select
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import selectinload, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.main as main_module
+from app.core.config import get_settings
+from app.db.session import Base, get_db
+from app.main import (
+    ItemOrden,
+    Orden,
+    Producto,
+    Usuario,
+    _procesar_pago_mercadopago,
+    _reembolsar_pago_no_aplicable,
+    app,
+    enviar_alerta_evento_pago_admin,
+)
+
+ADMIN_TOKEN = "secret-admin-test-token-mp-f1-32ch"
+COMPROBANTE_SECRET = "secret-comprobante-mp-f1-32chars!!"
+ADMIN_HEADERS = {"X-Admin-Token": ADMIN_TOKEN}
+
+
+@pytest.fixture()
+def db_session_factory():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(
+        bind=engine,
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+    try:
+        yield TestingSessionLocal
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+@pytest.fixture()
+def db_session(db_session_factory):
+    session = db_session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture()
+def client(db_session_factory, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", ADMIN_TOKEN)
+    monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", COMPROBANTE_SECRET)
+    get_settings.cache_clear()
+
+    def _override_get_db():
+        db = db_session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    previous_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        yield TestClient(app)
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(get_db, None)
+        else:
+            app.dependency_overrides[get_db] = previous_override
+        get_settings.cache_clear()
+
+
+def _seed_orden(
+    db_session,
+    *,
+    estado: str = "pendiente",
+    id_pago: str | None = None,
+    cantidad: int = 2,
+    stock_inicial: int = 10,
+    precio: Decimal = Decimal("15000.00"),
+) -> tuple[Orden, Producto]:
+    prod = Producto(
+        nombre=f"Producto MP {uuid.uuid4().hex[:6]}",
+        precio=precio,
+        stock=stock_inicial,
+        activo=True,
+    )
+    cli = Usuario(
+        nombre="Cliente Test",
+        email=f"cliente-{uuid.uuid4().hex[:8]}@ejemplo.com",
+        telefono="1155550000",
+    )
+    db_session.add_all([prod, cli])
+    db_session.flush()
+
+    orden = Orden(
+        total=precio * cantidad,
+        tipo_envio="retiro_local",
+        costo_envio=Decimal("0.00"),
+        estado=estado,
+        estado_envio="Enviado" if estado == "enviado" else ("Entregado" if estado == "entregado" else None),
+        id_pago=id_pago,
+        usuario_id=cli.id,
+        items=[
+            ItemOrden(
+                producto_id=prod.id,
+                cantidad=cantidad,
+                precio_unitario=precio,
+            )
+        ],
+    )
+    db_session.add(orden)
+    db_session.commit()
+    db_session.refresh(orden)
+    db_session.refresh(prod)
+    return orden, prod
+
+
+class TestC1IdempotenciaEstadosPosteriores:
+    @pytest.mark.parametrize("estado_actual", ["pagado", "enviado", "entregado", "reembolsado"])
+    def test_webhook_approved_duplicado_mismo_payment_id_no_reembolsa_ni_reenvia_emails(
+        self, client, db_session, estado_actual
+    ):
+        orden, prod = _seed_orden(db_session, estado=estado_actual, id_pago="555100")
+        stock_antes = prod.stock
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 555100,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_refund_api = MagicMock()
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_sdk.refund.return_value = fake_refund_api
+        send_mock = AsyncMock()
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="555100"),
+            patch.object(main_module.fm, "send_message", send_mock),
+        ):
+            r = client.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "555100"}})
+
+        assert r.status_code == 200
+        fake_refund_api.create.assert_not_called()
+        send_mock.assert_not_called()
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == estado_actual
+        assert db_session.get(Producto, prod.id).stock == stock_antes
+
+    @pytest.mark.parametrize("estado_actual", ["pagado", "enviado", "entregado"])
+    def test_webhook_approved_con_otro_payment_id_si_reembolsa_excedente(
+        self, client, db_session, estado_actual
+    ):
+        orden, _ = _seed_orden(db_session, estado=estado_actual, id_pago="555100")
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 555999,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_refund_api = MagicMock()
+        fake_refund_api.create.return_value = {"status": 201, "response": {"id": 91}}
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="555999"),
+        ):
+            r = client.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "555999"}})
+
+        assert r.status_code == 200
+        fake_refund_api.create.assert_called_once()
+        args, kwargs = fake_refund_api.create.call_args
+        assert args[0] == 555999
+        req_opts = kwargs.get("request_options")
+        assert isinstance(req_opts, RequestOptions)
+        assert req_opts.connection_timeout == main_module.MP_REFUND_TIMEOUT_SECONDS
+        assert req_opts.custom_headers["x-idempotency-key"] == "auto-refund-555999"
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == estado_actual
+        assert db_session.get(Orden, orden.id).id_pago == "555100"
+
+
+class TestC2ReembolsoPostgresYReglasAdmin:
+    def test_query_reembolso_compilada_en_postgresql_no_usa_left_outer_join_con_for_update(self):
+        stmt = (
+            select(Orden)
+            .options(selectinload(Orden.items))
+            .where(Orden.id == 1)
+            .with_for_update(of=Orden)
+        )
+        compiled_sql = str(stmt.compile(dialect=postgresql.dialect()))
+        assert "LEFT OUTER JOIN" not in compiled_sql.upper()
+        assert "FOR UPDATE OF ordenes" in compiled_sql
+
+    def test_reembolso_admin_libera_transaccion_antes_de_llamar_mp_y_pasa_request_options(
+        self, db_session_factory, monkeypatch
+    ):
+        monkeypatch.setenv("ADMIN_TOKEN", ADMIN_TOKEN)
+        monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", COMPROBANTE_SECRET)
+        get_settings.cache_clear()
+
+        with db_session_factory() as seed_db:
+            orden, prod = _seed_orden(
+                seed_db, estado="pagado", id_pago="987654", cantidad=2, stock_inicial=5
+            )
+            orden_id, prod_id = orden.id, prod.id
+
+        session_holder: dict[str, object] = {}
+
+        def _override_get_db():
+            db = db_session_factory()
+            session_holder["db"] = db
+            try:
+                yield db
+            finally:
+                db.close()
+
+        tx_state_during_http: list[bool] = []
+
+        def _fake_refund_create(payment_id_arg, request_options=None):
+            tx_state_during_http.append(session_holder["db"].in_transaction())
+            assert payment_id_arg == 987654
+            assert isinstance(request_options, RequestOptions)
+            assert request_options.connection_timeout == main_module.MP_REFUND_TIMEOUT_SECONDS
+            assert request_options.max_retries == main_module.MP_REFUND_MAX_RETRIES
+            assert request_options.custom_headers["x-idempotency-key"] == f"refund-orden-{orden_id}-987654"
+            return {"status": 201, "response": {"id": 77}}
+
+        fake_refund_api = MagicMock()
+        fake_refund_api.create.side_effect = _fake_refund_create
+        fake_sdk = MagicMock()
+        fake_sdk.refund.return_value = fake_refund_api
+
+        prev = app.dependency_overrides.get(get_db)
+        app.dependency_overrides[get_db] = _override_get_db
+        try:
+            with (
+                patch.object(main_module, "mp_sdk", fake_sdk),
+                patch.object(main_module.fm, "send_message", AsyncMock()),
+            ):
+                tc = TestClient(app)
+                res = tc.post(f"/api/ordenes/{orden_id}/reembolso", headers=ADMIN_HEADERS)
+        finally:
+            if prev is None:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = prev
+
+        assert res.status_code == 200
+        assert tx_state_during_http == [False]
+
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "reembolsado"
+            assert verify_db.get(Producto, prod_id).stock == 7
+
+    @pytest.mark.parametrize(
+        ("estado_inicial", "debe_restaurar_stock"),
+        [
+            ("pagado", True),
+            ("enviado", False),
+            ("entregado", False),
+        ],
+    )
+    def test_reembolso_admin_en_pagado_enviado_entregado_restaura_stock_solo_en_pagado(
+        self, client, db_session, estado_inicial, debe_restaurar_stock
+    ):
+        orden, prod = _seed_orden(
+            db_session,
+            estado=estado_inicial,
+            id_pago="321654",
+            cantidad=3,
+            stock_inicial=10,
+        )
+
+        fake_refund_api = MagicMock()
+        fake_refund_api.create.return_value = {"status": 201, "response": {"id": 12}}
+        fake_sdk = MagicMock()
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module.fm, "send_message", AsyncMock()),
+        ):
+            r = client.post(f"/api/ordenes/{orden.id}/reembolso", headers=ADMIN_HEADERS)
+
+        assert r.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "reembolsado"
+        expected_stock = 13 if debe_restaurar_stock else 10
+        assert db_session.get(Producto, prod.id).stock == expected_stock
+
+    @pytest.mark.parametrize("estado_invalido", ["pendiente", "cancelado"])
+    def test_reembolso_admin_rechaza_409_en_pendiente_o_cancelado(
+        self, client, db_session, estado_invalido
+    ):
+        orden, _ = _seed_orden(db_session, estado=estado_invalido, id_pago="111222")
+        r = client.post(f"/api/ordenes/{orden.id}/reembolso", headers=ADMIN_HEADERS)
+        assert r.status_code == 409
+
+    def test_reembolsar_pago_no_aplicable_acepta_payment_id_alfanumerico(self):
+        fake_refund_api = MagicMock()
+        fake_refund_api.create.return_value = {"status": 201, "response": {"id": 3}}
+        fake_sdk = MagicMock()
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _reembolsar_pago_no_aplicable("PAY-ALPHA_01", 42)
+
+        assert res.resultado == "refunded"
+        assert res.error is False
+        args, kwargs = fake_refund_api.create.call_args
+        assert args[0] == "PAY-ALPHA_01"
+        assert kwargs["request_options"].custom_headers["x-idempotency-key"] == "auto-refund-PAY-ALPHA_01"
+
+
+class TestC3ValidacionCurrencyLiveModeYAmount:
+    @pytest.mark.parametrize("currency_invalida", ["USD", "CLP", "", None])
+    def test_webhook_rechaza_currency_id_distinto_de_ars(
+        self, client, db_session, caplog, currency_invalida
+    ):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 700001,
+                "status": "approved",
+                "currency_id": currency_invalida,
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_refund_api = MagicMock()
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with (
+            caplog.at_level(logging.ERROR, logger="app.main"),
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="700001"),
+        ):
+            r = client.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "700001"}})
+
+        assert r.status_code == 200
+        fake_refund_api.create.assert_not_called()
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pendiente"
+        assert any("security.mp_currency_mismatch" in rec.getMessage() for rec in caplog.records)
+
+    def test_webhook_rechaza_live_mode_false_en_produccion(
+        self, client, db_session, monkeypatch, caplog
+    ):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+        orig_settings = get_settings()
+        monkeypatch.setattr(
+            main_module,
+            "get_settings",
+            lambda: orig_settings.model_copy(update={"environment": "production"}),
+        )
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 700002,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": False,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with (
+            caplog.at_level(logging.ERROR, logger="app.main"),
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="700002"),
+        ):
+            r = client.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "700002"}})
+
+        assert r.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pendiente"
+        assert any(
+            "security.mp_non_live_payment_in_production" in rec.getMessage()
+            for rec in caplog.records
+        )
+
+    @pytest.mark.parametrize("raw_amount", [None, 0, -500, "NaN", "invalid", True])
+    def test_webhook_maneja_transaction_amount_invalido_sin_503(
+        self, client, db_session, caplog, raw_amount
+    ):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 700003,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": raw_amount,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with (
+            caplog.at_level(logging.ERROR, logger="app.main"),
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="700003"),
+        ):
+            r = client.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "700003"}})
+
+        assert r.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pendiente"
+        assert any(
+            "security.mp_invalid_transaction_amount" in rec.getMessage()
+            for rec in caplog.records
+        )
+
+
+class TestC4TimeoutsYRequestOptions:
+    def test_sdk_por_defecto_tiene_timeout_acotado(self):
+        assert main_module.mp_sdk.request_options.connection_timeout <= 10.0
+        assert main_module.mp_sdk.request_options.max_retries <= 1
+
+    def test_webhook_consulta_pago_con_timeout_menor_a_sla_22s(self, db_session):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 800001,
+                "status": "pending",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(db_session, "800001", BackgroundTasks())
+
+        assert res.resultado == "pending"
+        args, kwargs = fake_payment_api.get.call_args
+        assert args[0] == "800001"
+        req_opts = kwargs.get("request_options")
+        assert isinstance(req_opts, RequestOptions)
+        assert req_opts.connection_timeout == main_module.MP_PAYMENT_TIMEOUT_SECONDS
+        assert req_opts.max_retries == main_module.MP_PAYMENT_MAX_RETRIES
+        # Peor caso (1 intento + 1 retry) * 6s = 12s < 22s de SLA de Mercado Pago
+        assert req_opts.connection_timeout * (req_opts.max_retries + 1) < 22.0
+
+    def test_crear_orden_pasa_request_options_con_timeout_e_idempotency_key(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Monitor 27", precio=Decimal("200000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.return_value = {
+            "status": 201,
+            "response": {
+                "id": "PREF-001",
+                "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-001",
+                "sandbox_init_point": "https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-001",
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-pref-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "comprador@ejemplo.com",
+                },
+            )
+
+        assert r.status_code == 201
+        orden_id = r.json()["id"]
+        _, kwargs = fake_pref_api.create.call_args
+        req_opts = kwargs.get("request_options")
+        assert isinstance(req_opts, RequestOptions)
+        assert req_opts.connection_timeout == main_module.MP_PREFERENCE_TIMEOUT_SECONDS
+        assert req_opts.max_retries == main_module.MP_PREFERENCE_MAX_RETRIES
+        assert req_opts.custom_headers["x-idempotency-key"] == f"pref-orden-{orden_id}"
+
+
+class TestC5YC7EstadosNoAprobados:
+    def test_rejected_mantiene_reserva_y_permite_reintento_approved_exitoso(
+        self, client, db_session
+    ):
+        orden, prod = _seed_orden(
+            db_session, estado="pendiente", id_pago=None, cantidad=2, stock_inicial=8
+        )
+
+        # 1) Primer intento de tarjeta: rejected
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 900001,
+                "status": "rejected",
+                "status_detail": "cc_rejected_bad_filled_security_code",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_refund_api = MagicMock()
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="900001"),
+        ):
+            r_rej = client.post(
+                "/webhook/mercadopago",
+                json={"type": "payment", "data": {"id": "900001"}},
+            )
+        assert r_rej.status_code == 200
+
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pendiente"
+        assert db_session.get(Producto, prod.id).stock == 8  # NO repuso stock
+
+        # 2) Segundo intento en Checkout Pro: approved con nuevo payment_id
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 900002,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="900002"),
+            patch.object(main_module.fm, "send_message", AsyncMock()),
+        ):
+            r_ok = client.post(
+                "/webhook/mercadopago",
+                json={"type": "payment", "data": {"id": "900002"}},
+            )
+        assert r_ok.status_code == 200
+        fake_refund_api.create.assert_not_called()
+
+        db_session.expire_all()
+        orden_final = db_session.get(Orden, orden.id)
+        assert orden_final.estado == "pagado"
+        assert orden_final.id_pago == "900002"
+
+    @pytest.mark.parametrize("estado_cancel", ["cancelled", "expired"])
+    def test_cancelled_y_expired_cancelan_orden_pendiente_y_restauran_stock(
+        self, db_session_factory, estado_cancel
+    ):
+        with db_session_factory() as seed_db:
+            orden, prod = _seed_orden(
+                seed_db, estado="pendiente", id_pago=None, cantidad=2, stock_inicial=5
+            )
+            orden_id, prod_id = orden.id, prod.id
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 910001,
+                "status": estado_cancel,
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "910001", BackgroundTasks())
+
+        assert res.resultado == "cancelled"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "cancelado"
+            assert verify_db.get(Producto, prod_id).stock == 7
+
+    @pytest.mark.parametrize("estado_previo", ["enviado", "entregado"])
+    @pytest.mark.parametrize("mp_status", ["refunded", "charged_back"])
+    def test_refunded_y_charged_back_en_enviado_entregado_no_restauran_stock_y_alertan_admin(
+        self, db_session_factory, estado_previo, mp_status
+    ):
+        with db_session_factory() as seed_db:
+            orden, prod = _seed_orden(
+                seed_db,
+                estado=estado_previo,
+                id_pago="920001",
+                cantidad=2,
+                stock_inicial=10,
+            )
+            orden_id, prod_id, orden_total = orden.id, prod.id, float(orden.total)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 920001,
+                "status": mp_status,
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": orden_total,
+                "transaction_amount_refunded": orden_total,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "920001", bg)
+
+        assert res.resultado == "refunded"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "reembolsado"
+            assert verify_db.get(Producto, prod_id).stock == 10  # NO restaura stock físico
+        assert enviar_alerta_evento_pago_admin in [t.func for t in bg.tasks]
+
+    def test_refunded_en_orden_pendiente_es_noop(self, db_session_factory):
+        with db_session_factory() as seed_db:
+            orden, prod = _seed_orden(
+                seed_db, estado="pendiente", id_pago=None, cantidad=2, stock_inicial=10
+            )
+            orden_id, prod_id, orden_total = orden.id, prod.id, float(orden.total)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 920002,
+                "status": "refunded",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": orden_total,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "920002", BackgroundTasks())
+
+        assert res.resultado == "noop"
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, orden_id).estado == "pendiente"
+            assert verify_db.get(Producto, prod_id).stock == 10
+
+    def test_reembolso_parcial_alerta_admin_sin_restaurar_stock_ni_anular_orden(self, db_session):
+        orden, prod = _seed_orden(
+            db_session, estado="pagado", id_pago="920003", cantidad=2, stock_inicial=10
+        )
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 920003,
+                "status": "refunded",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+                "transaction_amount_refunded": float(orden.total) / 2,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(db_session, "920003", bg)
+
+        assert res.resultado == "partial_refund_alert"
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pagado"
+        assert db_session.get(Producto, prod.id).stock == 10
+        assert enviar_alerta_evento_pago_admin in [t.func for t in bg.tasks]
+
+    def test_in_mediation_dispara_alerta_admin(self, db_session):
+        orden, _ = _seed_orden(db_session, estado="entregado", id_pago="930001")
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 930001,
+                "status": "in_mediation",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        bg = BackgroundTasks()
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(db_session, "930001", bg)
+
+        assert res.resultado == "in_mediation"
+        assert enviar_alerta_evento_pago_admin in [t.func for t in bg.tasks]

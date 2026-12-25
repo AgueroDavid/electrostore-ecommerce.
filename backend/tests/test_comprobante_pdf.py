@@ -333,7 +333,7 @@ def test_crear_orden_emite_comprobante_token_y_back_urls_y_retorno_lo_propaga(
 
     preferencia_capturada: dict = {}
 
-    def _fake_pref_create(preference_data):
+    def _fake_pref_create(preference_data, request_options=None):
         preferencia_capturada.update(preference_data)
         return {
             "status": 201,
@@ -416,6 +416,8 @@ def test_webhook_pago_aprobado_envia_pdf_una_sola_vez_e_ignora_duplicado(
         "response": {
             "id": 777111,
             "status": "approved",
+            "currency_id": "ARS",
+            "live_mode": True,
             "external_reference": str(orden.id),
             "transaction_amount": float(orden.total),
         },
@@ -474,6 +476,8 @@ def test_webhook_reembolso_envia_pdf_con_sello_anulado_una_sola_vez(
         "response": {
             "id": 888222,
             "status": "refunded",
+            "currency_id": "ARS",
+            "live_mode": True,
             "external_reference": str(orden.id),
             "transaction_amount": float(orden.total),
         },
@@ -521,6 +525,8 @@ def test_webhook_es_resiliente_si_smtp_lanza_excepcion(client, db_session, monke
         "response": {
             "id": 999333,
             "status": "approved",
+            "currency_id": "ARS",
+            "live_mode": True,
             "external_reference": str(orden.id),
             "transaction_amount": float(orden.total),
         },

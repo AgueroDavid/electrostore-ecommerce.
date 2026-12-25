@@ -395,6 +395,8 @@ class TestAlertasStockUmbral:
                 "response": {
                     "external_reference": str(orden_id),
                     "status": "approved",
+                    "currency_id": "ARS",
+                    "live_mode": True,
                     "transaction_amount": 10000.0,
                 },
             }
