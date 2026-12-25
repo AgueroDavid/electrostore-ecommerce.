@@ -1555,3 +1555,220 @@ class TestQualityScoreYCheckoutUx:
         r = client.get("/api/mp/retorno/failure", follow_redirects=False)
         assert r.status_code == 302
         assert r.headers["location"].endswith("/checkout?pago=rechazado")
+
+
+class TestP2WebhookSlaYBinaryModeYGuardiaReembolso:
+    def test_webhook_difiere_generacion_pdf_a_background_tasks(self, db_session_factory):
+        with db_session_factory() as seed_db:
+            orden, _ = _seed_orden(seed_db, estado="pendiente", id_pago=None)
+            orden_id, orden_total = orden.id, float(orden.total)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 970001,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": orden_total,
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        pdf_mock = MagicMock(return_value=b"%PDF-1.4-fake")
+        bg = BackgroundTasks()
+
+        with (
+            db_session_factory() as wh_db,
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "generar_comprobante_pdf_bytes", pdf_mock),
+        ):
+            res = _procesar_pago_mercadopago(wh_db, "970001", bg)
+
+        assert res.resultado == "ok"
+        # H-3: el PDF NO se genera de forma síncrona dentro del camino crítico del webhook
+        pdf_mock.assert_not_called()
+        assert main_module.generar_y_enviar_comprobante_background in [t.func for t in bg.tasks]
+
+    def test_webhook_difiere_auto_reembolso_a_background_y_alerta_admin_si_falla(
+        self, db_session_factory
+    ):
+        import asyncio
+
+        with db_session_factory() as seed_db:
+            orden, _ = _seed_orden(seed_db, estado="cancelado", id_pago=None)
+            orden_id, orden_total = orden.id, float(orden.total)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 970002,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_id),
+                "transaction_amount": orden_total,
+            },
+        }
+        fake_refund_api = MagicMock()
+        fake_refund_api.create.return_value = {"status": 500, "response": {"error": "mp_down"}}
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_sdk.refund.return_value = fake_refund_api
+        bg = BackgroundTasks()
+
+        with db_session_factory() as wh_db, patch.object(main_module, "mp_sdk", fake_sdk):
+            res = _procesar_pago_mercadopago(wh_db, "970002", bg)
+
+        # H-3: responde inmediatamente sin bloquear el webhook esperando refund().create
+        assert res.resultado == "refund_scheduled"
+        assert res.error is False
+        fake_refund_api.create.assert_not_called()
+        refund_tasks = [
+            t for t in bg.tasks if t.func is main_module._ejecutar_reembolso_no_aplicable_background
+        ]
+        assert len(refund_tasks) == 1
+
+        # Al ejecutarse la tarea en background y fallar MP, alerta al admin
+        alerta_mock = AsyncMock()
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "enviar_alerta_evento_pago_admin", alerta_mock),
+        ):
+            asyncio.run(refund_tasks[0]())
+
+        fake_refund_api.create.assert_called_once()
+        alerta_mock.assert_awaited_once()
+        assert alerta_mock.call_args.args[2] == "auto_refund_failed"
+
+    def test_preferencia_configura_binary_mode_true_por_defecto_y_permite_override(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Teclado Compacto", precio=Decimal("45000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        monkeypatch.delenv("MERCADOPAGO_BINARY_MODE", raising=False)
+        get_settings.cache_clear()
+
+        captured: list[dict] = []
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.append(dict(pref_data))
+            return {
+                "status": 201,
+                "response": {
+                    "id": f"PREF-BIN-{len(captured)}",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-BIN",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r1 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-bin1-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "bin1@ejemplo.com",
+                },
+            )
+            assert r1.status_code == 201
+
+            monkeypatch.setenv("MERCADOPAGO_BINARY_MODE", "false")
+            get_settings.cache_clear()
+            r2 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-bin2-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "bin2@ejemplo.com",
+                },
+            )
+            assert r2.status_code == 201
+
+        assert captured[0]["binary_mode"] is True
+        assert captured[1]["binary_mode"] is False
+
+    def test_reembolso_admin_marca_en_proceso_rechaza_409_concurrente_y_revierte_si_falla_mp(
+        self, client, db_session
+    ):
+        # 1) Si la orden ya está en reembolso_en_proceso -> 409 sin llamar a MP
+        orden_en_curso, _ = _seed_orden(
+            db_session, estado="reembolso_en_proceso", id_pago="980001"
+        )
+        fake_refund_api = MagicMock()
+        fake_sdk = MagicMock()
+        fake_sdk.refund.return_value = fake_refund_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_409 = client.post(
+                f"/api/ordenes/{orden_en_curso.id}/reembolso",
+                headers=ADMIN_HEADERS,
+            )
+        assert r_409.status_code == 409
+        fake_refund_api.create.assert_not_called()
+
+        # 2) Si MP rechaza (502) durante el reembolso -> revierte estado y estado_envio originales
+        orden_env, prod_env = _seed_orden(
+            db_session, estado="enviado", id_pago="980002", cantidad=2, stock_inicial=5
+        )
+        estado_en_vuelo: list[str] = []
+
+        def _fail_refund(pid, request_options=None):
+            db_session.expire_all()
+            estado_en_vuelo.append(db_session.get(Orden, orden_env.id).estado)
+            return {"status": 400, "response": {"error": "insufficient_funds"}}
+
+        fake_refund_api.create.side_effect = _fail_refund
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_502 = client.post(
+                f"/api/ordenes/{orden_env.id}/reembolso",
+                headers=ADMIN_HEADERS,
+            )
+        assert r_502.status_code == 502
+        assert estado_en_vuelo == ["reembolso_en_proceso"]
+
+        db_session.expire_all()
+        orden_revertida = db_session.get(Orden, orden_env.id)
+        assert orden_revertida.estado == "enviado"
+        assert orden_revertida.estado_envio == "Enviado"
+        assert db_session.get(Producto, prod_env.id).stock == 5
+
+        # 3) Webhook approved duplicado durante reembolso_en_proceso -> idempotente, no auto-reembolsa
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": 980001,
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden_en_curso.id),
+                "transaction_amount": float(orden_en_curso.total),
+            },
+        }
+        fake_sdk.payment.return_value = fake_payment_api
+        fake_refund_api.reset_mock()
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="980001"),
+        ):
+            r_wh = client.post(
+                "/webhook/mercadopago",
+                json={"type": "payment", "data": {"id": "980001"}},
+            )
+        assert r_wh.status_code == 200
+        fake_refund_api.create.assert_not_called()

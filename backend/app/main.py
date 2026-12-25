@@ -17,6 +17,7 @@ from mercadopago.config import RequestOptions
 from collections import defaultdict
 from dataclasses import dataclass
 from io import BytesIO
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -806,6 +807,81 @@ async def enviar_comprobante_email_seguro(
             es_reembolso,
         )
         return False
+
+
+def _snapshot_orden_para_pdf(orden: "Orden") -> SimpleNamespace:
+    """Construye una instantánea inmutable en memoria para generar PDF en background sin sesión BD."""
+    cliente = orden.cliente
+    cliente_snap = (
+        SimpleNamespace(
+            nombre=cliente.nombre,
+            email=cliente.email,
+            telefono=cliente.telefono,
+        )
+        if cliente is not None
+        else None
+    )
+    items_snap = []
+    for item in orden.items or []:
+        prod = item.producto
+        prod_snap = (
+            SimpleNamespace(
+                nombre=prod.nombre,
+                alicuota_iva=prod.alicuota_iva,
+            )
+            if prod is not None
+            else None
+        )
+        items_snap.append(
+            SimpleNamespace(
+                producto_id=item.producto_id,
+                cantidad=item.cantidad,
+                precio_unitario=item.precio_unitario,
+                producto=prod_snap,
+            )
+        )
+    return SimpleNamespace(
+        id=orden.id,
+        estado=orden.estado,
+        fecha_creacion=orden.fecha_creacion,
+        tipo_envio=orden.tipo_envio,
+        costo_envio=orden.costo_envio,
+        direccion_envio=orden.direccion_envio,
+        total=orden.total,
+        id_pago=orden.id_pago,
+        cliente=cliente_snap,
+        items=items_snap,
+    )
+
+
+async def generar_y_enviar_comprobante_background(
+    orden_snapshot: SimpleNamespace,
+    destinatario: str,
+    nombre_cliente: str,
+    estado_orden: str,
+    total: float,
+    *,
+    es_reembolso: bool = False,
+) -> bool:
+    """Genera el PDF fuera del camino crítico HTTP del webhook y lo envía por SMTP sin bloquear."""
+    try:
+        pdf_bytes = await asyncio.to_thread(generar_comprobante_pdf_bytes, orden_snapshot)
+    except Exception:
+        logger.exception(
+            "Error generando comprobante PDF en background para orden %s (es_reembolso=%s)",
+            orden_snapshot.id,
+            es_reembolso,
+        )
+        return False
+    return await enviar_comprobante_email_seguro(
+        orden_id=orden_snapshot.id,
+        destinatario=destinatario,
+        nombre_cliente=nombre_cliente,
+        estado_orden=estado_orden,
+        total=total,
+        pdf_bytes=pdf_bytes,
+        es_reembolso=es_reembolso,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3845,7 +3921,13 @@ def _compensar_orden_por_fallo_pago(db: Session, orden_id: int, motivo: str) -> 
 
 
 ESTADOS_ORDEN_PAGADA_O_POSTERIOR = frozenset({"pagado", "enviado", "entregado"})
-ESTADOS_ORDEN_CONFIRMADA_O_REEMBOLSADA = frozenset({"pagado", "enviado", "entregado", "reembolsado"})
+ESTADOS_ORDEN_CONFIRMADA_O_REEMBOLSADA = frozenset({
+    "pagado",
+    "enviado",
+    "entregado",
+    "reembolso_en_proceso",
+    "reembolsado",
+})
 ESTADOS_REEMBOLSABLES_ADMIN = frozenset({"pagado", "enviado", "entregado"})
 
 
@@ -4403,6 +4485,7 @@ async def crear_orden(
     preference_data: dict = {
         "items": items_mp,
         "statement_descriptor": "ELECTROSTORE",
+        "binary_mode": bool(settings.mercadopago_binary_mode),
         "payment_methods": {
             "excluded_payment_types": [
                 {"id": "ticket"},
@@ -4587,6 +4670,31 @@ def _reembolsar_pago_no_aplicable(
     )
 
 
+async def _ejecutar_reembolso_no_aplicable_background(
+    payment_id: str,
+    orden_id: int,
+    motivo: str,
+) -> None:
+    """Ejecuta el reembolso automático fuera del request del webhook para garantizar SLA < 22s."""
+    res = await asyncio.to_thread(_reembolsar_pago_no_aplicable, payment_id, orden_id)
+    if res.error:
+        logger.error(
+            "payment.auto_refund_failed orden_id=%s payment_id=%s motivo=%s",
+            orden_id,
+            _sanitize_log_value(payment_id, 64),
+            _sanitize_log_value(motivo, 64),
+        )
+        await enviar_alerta_evento_pago_admin(
+            orden_id,
+            payment_id,
+            "auto_refund_failed",
+            (
+                f"No se pudo completar el reembolso automático del pago no aplicable "
+                f"(motivo: {motivo}). Requiere reembolso manual desde el panel de Mercado Pago."
+            ),
+        )
+
+
 _PAYMENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -4719,7 +4827,18 @@ def _procesar_pago_mercadopago(
 
         if resultado.orden is None:
             logger.error("Orden %s no encontrada para el pago aprobado %s", orden_id, payment_id_str)
-            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
+            background_tasks.add_task(
+                _ejecutar_reembolso_no_aplicable_background,
+                payment_id_str,
+                orden_id,
+                "orden_no_encontrada",
+            )
+            return ResultadoPago(
+                resultado="refund_scheduled",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+            )
 
         if resultado.ya_estaba_pagada:
             if str(resultado.orden.id_pago) == str(payment_id_str):
@@ -4735,16 +4854,38 @@ def _procesar_pago_mercadopago(
                     payment_status=payment_status,
                     payment_id=payment_id_str,
                 )
-            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
+            background_tasks.add_task(
+                _ejecutar_reembolso_no_aplicable_background,
+                payment_id_str,
+                orden_id,
+                "pago_duplicado_otro_id",
+            )
+            return ResultadoPago(
+                resultado="refund_scheduled",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+            )
 
         if not resultado.confirmada:
             logger.error(
-                "Pago aprobado %s para orden %s no confirmable (%s). Se requiere reembolso.",
+                "Pago aprobado %s para orden %s no confirmable (%s). Se programa reembolso automático.",
                 payment_id_str,
                 orden_id,
                 resultado.motivo,
             )
-            return _reembolsar_pago_no_aplicable(payment_id_str, orden_id)
+            background_tasks.add_task(
+                _ejecutar_reembolso_no_aplicable_background,
+                payment_id_str,
+                orden_id,
+                resultado.motivo or "no_confirmable",
+            )
+            return ResultadoPago(
+                resultado="refund_scheduled",
+                orden_id=orden_id,
+                payment_status=payment_status,
+                payment_id=payment_id_str,
+            )
 
         orden = resultado.orden
 
@@ -4802,22 +4943,16 @@ def _procesar_pago_mercadopago(
 
         background_tasks.add_task(enviar_alerta_venta, detalles_venta)
         if cliente and (cliente.email or "").strip():
-            try:
-                pdf_bytes = generar_comprobante_pdf_bytes(orden)
-                background_tasks.add_task(
-                    enviar_comprobante_email_seguro,
-                    orden.id,
-                    cliente.email,
-                    cliente.nombre or "",
-                    orden.estado,
-                    float(orden.total),
-                    pdf_bytes,
-                    es_reembolso=False,
-                )
-            except Exception:
-                logger.exception(
-                    "Error generando comprobante PDF post-commit para orden %s", orden_id
-                )
+            orden_snapshot = _snapshot_orden_para_pdf(orden)
+            background_tasks.add_task(
+                generar_y_enviar_comprobante_background,
+                orden_snapshot,
+                cliente.email,
+                cliente.nombre or "",
+                orden.estado,
+                float(orden.total),
+                es_reembolso=False,
+            )
         logger.info("Orden %s marcada como pagada sin volver a descontar stock", orden_id)
         return ResultadoPago(
             resultado="ok",
@@ -4920,15 +5055,14 @@ def _procesar_pago_mercadopago(
                     and orden_reemb.cliente
                     and (orden_reemb.cliente.email or "").strip()
                 ):
-                    pdf_bytes = generar_comprobante_pdf_bytes(orden_reemb)
+                    orden_reemb_snapshot = _snapshot_orden_para_pdf(orden_reemb)
                     background_tasks.add_task(
-                        enviar_comprobante_email_seguro,
-                        orden_reemb.id,
+                        generar_y_enviar_comprobante_background,
+                        orden_reemb_snapshot,
                         orden_reemb.cliente.email,
                         orden_reemb.cliente.nombre or "",
                         orden_reemb.estado,
                         float(orden_reemb.total),
-                        pdf_bytes,
                         es_reembolso=True,
                     )
             except Exception:
@@ -5087,6 +5221,30 @@ async def mercadopago_webhook(
     return Response(status_code=200)
 
 
+def _revertir_reembolso_en_proceso(
+    db: Session,
+    orden_id: int,
+    estado_previo_original: str,
+    estado_envio_original: str | None,
+) -> None:
+    try:
+        with db.begin():
+            orden = db.scalars(
+                select(Orden)
+                .where(Orden.id == orden_id)
+                .with_for_update(of=Orden)
+            ).first()
+            if orden is not None and (orden.estado or "").lower() == "reembolso_en_proceso":
+                orden.estado = estado_previo_original
+                orden.estado_envio = estado_envio_original
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "No se pudo revertir estado reembolso_en_proceso para orden %s",
+            orden_id,
+        )
+
+
 @app.post("/api/ordenes/{orden_id}/reembolso")
 async def reembolsar_orden(
     request: Request,
@@ -5094,8 +5252,12 @@ async def reembolsar_orden(
     db: Session = Depends(get_db),
     _admin: None = Depends(verificar_admin),
 ):
+    estado_previo_original = ""
+    estado_envio_original: str | None = None
+    en_proceso_marcado = False
     try:
         # Paso 1: Transacción corta solo sobre Orden (sin LEFT OUTER JOIN en FOR UPDATE)
+        # Marca 'reembolso_en_proceso' para evitar llamadas concurrentes duplicadas a MP
         with db.begin():
             orden = db.scalars(
                 select(Orden)
@@ -5117,13 +5279,22 @@ async def reembolsar_orden(
                     "status": "success",
                     "comprobante_enviado": False,
                 }
+            if estado_actual == "reembolso_en_proceso":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ya existe un reembolso en proceso para esta orden",
+                )
             if estado_actual not in ESTADOS_REEMBOLSABLES_ADMIN:
                 raise HTTPException(
                     status_code=409,
                     detail=f"No se puede reembolsar una orden en estado {orden.estado}",
                 )
 
+            estado_previo_original = estado_actual
+            estado_envio_original = orden.estado_envio
             payment_id_raw = str(orden.id_pago).strip()
+            orden.estado = "reembolso_en_proceso"
+            en_proceso_marcado = True
 
         # Paso 2: Llamada HTTP externa fuera de la transacción de BD y fuera del event loop
         payment_id_mp: int | str = int(payment_id_raw) if payment_id_raw.isdigit() else payment_id_raw
@@ -5139,6 +5310,10 @@ async def reembolsar_orden(
                 request_options=refund_options,
             )
         except Exception:
+            _revertir_reembolso_en_proceso(
+                db, orden_id, estado_previo_original, estado_envio_original
+            )
+            en_proceso_marcado = False
             logger.exception("Error creando reembolso en Mercado Pago para payment_id %s", payment_id_raw)
             raise HTTPException(
                 status_code=503,
@@ -5149,6 +5324,10 @@ async def reembolsar_orden(
             not isinstance(refund_info, dict)
             or refund_info.get("status") not in (200, 201)
         ):
+            _revertir_reembolso_en_proceso(
+                db, orden_id, estado_previo_original, estado_envio_original
+            )
+            en_proceso_marcado = False
             mp_status, mp_err = _resumen_error_mp(refund_info)
             logger.error(
                 "Mercado Pago rechazó el reembolso para orden %s payment_id=%s (status=%s, error=%s)",
@@ -5161,7 +5340,6 @@ async def reembolsar_orden(
 
         # Paso 3: Transacción corta para consolidar estado y restaurar stock solo si estaba 'pagado'
         stock_restaurado = False
-        estado_previo = ""
         with db.begin():
             orden = db.scalars(
                 select(Orden)
@@ -5173,25 +5351,26 @@ async def reembolsar_orden(
             if orden is None:
                 raise HTTPException(status_code=404, detail="Orden no encontrada")
 
-            estado_previo = (orden.estado or "").lower()
-            if estado_previo in {"reembolsado", "refunded"}:
+            estado_en_cierre = (orden.estado or "").lower()
+            if estado_en_cierre in {"reembolsado", "refunded"}:
                 return {
                     "mensaje": "La orden ya estaba reembolsada",
                     "status": "success",
                     "comprobante_enviado": False,
                 }
 
-            if estado_previo == "pagado":
+            if estado_previo_original == "pagado":
                 _restaurar_stock_items(db, orden.items)
                 stock_restaurado = True
 
             orden.estado = "reembolsado"
             orden.estado_envio = None
+            en_proceso_marcado = False
 
         logger.info(
             "audit.admin_order_refunded orden_id=%s previous_status=%s stock_restored=%s result=reembolsado method=%s path=%s ip=%s",
             orden_id,
-            _sanitize_log_value(estado_previo, 32),
+            _sanitize_log_value(estado_previo_original, 32),
             stock_restaurado,
             _sanitize_log_value(request.method, 16),
             _sanitize_log_value(request.url.path),
@@ -5201,6 +5380,10 @@ async def reembolsar_orden(
         raise
     except Exception:
         db.rollback()
+        if en_proceso_marcado and estado_previo_original:
+            _revertir_reembolso_en_proceso(
+                db, orden_id, estado_previo_original, estado_envio_original
+            )
         logger.exception("Error en proceso de reembolso para orden %s", orden_id)
         raise HTTPException(status_code=500, detail="Error al procesar el reembolso")
 
