@@ -2,6 +2,7 @@ import hmac
 import os
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr, field_validator
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     mercadopago_access_token: SecretStr = SecretStr("")
     mercadopago_webhook_secret: SecretStr | None = None
     mercadopago_webhook_tolerance_seconds: int | None = Field(default=300, ge=1)
+    mercadopago_use_sandbox: bool = False
 
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
@@ -152,6 +154,15 @@ def validar_secretos_produccion(settings: Settings | None = None) -> None:
             else ""
         )
     ).strip()
+    mp_access_token = (
+        os.getenv("MERCADOPAGO_ACCESS_TOKEN")
+        or (
+            cfg.mercadopago_access_token.get_secret_value()
+            if cfg.mercadopago_access_token
+            else ""
+        )
+    ).strip()
+    public_api_url = (os.getenv("PUBLIC_API_URL") or cfg.public_api_url or "").strip()
 
     errores: list[str] = []
     if len(admin_token) < MIN_PRODUCTION_SECRET_LENGTH or _es_placeholder_secreto(admin_token):
@@ -169,6 +180,26 @@ def validar_secretos_produccion(settings: Settings | None = None) -> None:
     if not mp_webhook_secret or _es_placeholder_secreto(mp_webhook_secret):
         errores.append(
             "MERCADOPAGO_WEBHOOK_SECRET debe configurarse con un valor real (no placeholder) en producción"
+        )
+    if not mp_access_token or _es_placeholder_secreto(mp_access_token):
+        errores.append(
+            "MERCADOPAGO_ACCESS_TOKEN debe configurarse con una credencial real (no placeholder) en producción"
+        )
+    elif mp_access_token.upper().startswith("TEST-"):
+        errores.append(
+            "MERCADOPAGO_ACCESS_TOKEN no puede usar credenciales de prueba (TEST-) en producción"
+        )
+
+    parsed_public_api = urlparse(public_api_url)
+    public_host = (parsed_public_api.hostname or "").strip().lower()
+    if (
+        parsed_public_api.scheme != "https"
+        or not public_host
+        or public_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+        or public_host.endswith(".local")
+    ):
+        errores.append(
+            "PUBLIC_API_URL debe ser una URL HTTPS pública válida (no localhost) en producción"
         )
 
     if errores:

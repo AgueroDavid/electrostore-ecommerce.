@@ -781,3 +781,303 @@ class TestC5YC7EstadosNoAprobados:
 
         assert res.resultado == "in_mediation"
         assert enviar_alerta_evento_pago_admin in [t.func for t in bg.tasks]
+
+
+class TestFase2ResilienciaPreferenciaFirmaYTtl:
+    def test_error_4xx_de_mp_en_preferencia_compensa_orden_y_libera_stock_inmediatamente(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Placa Video", precio=Decimal("300000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.return_value = {
+            "status": 400,
+            "response": {"error": "invalid_items", "message": "Bad Request"},
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-4xx-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 2}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "cliente4xx@ejemplo.com",
+                },
+            )
+
+        assert r.status_code == 502
+        db_session.expire_all()
+        assert db_session.get(Producto, prod.id).stock == 5
+        orden = db_session.scalars(select(Orden).order_by(Orden.id.desc())).first()
+        assert orden is not None
+        assert orden.estado == "cancelado"
+
+    def test_error_transitorio_503_conserva_orden_y_reintento_misma_key_no_duplica_stock(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Fuente 750W", precio=Decimal("90000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = [
+            TimeoutError("MP timeout"),
+            {
+                "status": 201,
+                "response": {
+                    "id": "PREF-RETRY-1",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-RETRY-1",
+                },
+            },
+        ]
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        idem_key = f"idem-retry-{uuid.uuid4()}"
+        body = {
+            "items": [{"producto_id": prod.id, "cantidad": 2}],
+            "tipo_envio": "retiro_local",
+            "cliente_email": "reintento@ejemplo.com",
+        }
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r1 = client.post("/api/ordenes", headers={"Idempotency-Key": idem_key}, json=body)
+            assert r1.status_code == 503
+
+            r2 = client.post("/api/ordenes", headers={"Idempotency-Key": idem_key}, json=body)
+            assert r2.status_code == 201
+
+        db_session.expire_all()
+        assert db_session.get(Producto, prod.id).stock == 3  # Solo descontó una vez (5 - 2)
+        ordenes = db_session.scalars(select(Orden)).all()
+        assert len(ordenes) == 1
+        assert ordenes[0].id == r2.json()["id"]
+
+    def test_preferencia_excluye_ticket_y_atm_y_genera_expiration_date_to_futuro_con_tz(
+        self, client, db_session, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        prod = Producto(nombre="Gabinete ATX", precio=Decimal("75000.00"), stock=4, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        captured: dict = {}
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.update(pref_data)
+            return {
+                "status": 201,
+                "response": {
+                    "id": "PREF-OFFLINE-1",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-OFFLINE-1",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-offline-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "offline@ejemplo.com",
+                },
+            )
+
+        assert r.status_code == 201
+        excluded = captured["payment_methods"]["excluded_payment_types"]
+        assert {"id": "ticket"} in excluded
+        assert {"id": "atm"} in excluded
+        exp_dt = datetime.fromisoformat(captured["expiration_date_to"])
+        assert exp_dt.tzinfo is not None
+        assert exp_dt > datetime.now(timezone.utc) + timedelta(minutes=25)
+
+    def test_cron_ttl_respeta_margen_de_gracia_de_5_minutos(self, db_session_factory, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+
+        monkeypatch.setattr(main_module, "SessionLocal", db_session_factory)
+        monkeypatch.setattr(main_module, "ORDEN_PENDIENTE_TTL_MINUTOS", 30)
+        monkeypatch.setattr(main_module, "ORDEN_PENDIENTE_GRACE_MINUTOS", 5)
+
+        ahora = datetime.now(timezone.utc)
+        with db_session_factory() as db:
+            orden_en_gracia, prod_g = _seed_orden(db, estado="pendiente", cantidad=1, stock_inicial=5)
+            orden_en_gracia.fecha_creacion = ahora - timedelta(minutes=32)
+
+            orden_expirada, prod_e = _seed_orden(db, estado="pendiente", cantidad=2, stock_inicial=5)
+            orden_expirada.fecha_creacion = ahora - timedelta(minutes=36)
+            db.commit()
+            id_gracia, id_prod_g = orden_en_gracia.id, prod_g.id
+            id_exp, id_prod_e = orden_expirada.id, prod_e.id
+
+        canceladas = main_module._liberar_ordenes_pendientes_expiradas()
+        assert canceladas == 1
+
+        with db_session_factory() as verify_db:
+            assert verify_db.get(Orden, id_gracia).estado == "pendiente"
+            assert verify_db.get(Producto, id_prod_g).stock == 5
+            assert verify_db.get(Orden, id_exp).estado == "cancelado"
+            assert verify_db.get(Producto, id_prod_e).stock == 7
+
+    def test_webhook_acepta_data_id_case_insensitive(self, client, db_session):
+        orden, _ = _seed_orden(db_session, estado="pendiente", id_pago=None)
+
+        fake_payment_api = MagicMock()
+        fake_payment_api.get.return_value = {
+            "status": 200,
+            "response": {
+                "id": "PAY-AbC123",
+                "status": "approved",
+                "currency_id": "ARS",
+                "live_mode": True,
+                "external_reference": str(orden.id),
+                "transaction_amount": float(orden.total),
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment.return_value = fake_payment_api
+
+        with (
+            patch.object(main_module, "mp_sdk", fake_sdk),
+            patch.object(main_module, "_validar_firma_webhook", return_value="pay-abc123"),
+            patch.object(main_module.fm, "send_message", AsyncMock()),
+        ):
+            r = client.post(
+                "/webhook/mercadopago",
+                json={"type": "payment", "data": {"id": "PAY-AbC123"}},
+            )
+
+        assert r.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(Orden, orden.id).estado == "pagado"
+
+    def test_crear_orden_rechaza_init_point_no_oficial_y_respeta_flag_sandbox(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Webcam HD", precio=Decimal("40000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-123")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+
+        # 1) init_point fuera de dominio oficial MP -> 502 y no se guarda
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.return_value = {
+            "status": 201,
+            "response": {
+                "id": "PREF-EVIL",
+                "init_point": "https://evil-phishing.example.com/checkout",
+            },
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_bad = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-evil-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "evil@ejemplo.com",
+                },
+            )
+        assert r_bad.status_code == 502
+
+        # 2) Por defecto (MERCADOPAGO_USE_SANDBOX=false) usa init_point
+        fake_pref_api.create.return_value = {
+            "status": 201,
+            "response": {
+                "id": "PREF-LIVE",
+                "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-LIVE",
+                "sandbox_init_point": "https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-LIVE",
+            },
+        }
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_default = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-def-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "def@ejemplo.com",
+                },
+            )
+        assert r_default.status_code == 201
+        assert "www.mercadopago.com.ar" in r_default.json()["init_point"]
+
+        # 3) Con MERCADOPAGO_USE_SANDBOX=true en development usa sandbox_init_point
+        monkeypatch.setenv("MERCADOPAGO_USE_SANDBOX", "true")
+        get_settings.cache_clear()
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_sbx = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-sbx-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "sbx@ejemplo.com",
+                },
+            )
+        assert r_sbx.status_code == 201
+        assert "sandbox.mercadopago.com.ar" in r_sbx.json()["init_point"]
+
+    def test_validar_secretos_produccion_exige_mp_token_real_y_public_api_https(self, monkeypatch):
+        from app.core.config import Settings, validar_secretos_produccion
+
+        monkeypatch.setenv("ADMIN_TOKEN", "A9kLmPqR2sTvWxY4aBcDeFgHiJkLmN01")
+        monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", "B9kLmPqR2sTvWxY4aBcDeFgHiJkLmN02")
+        monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "W8jKnOqS3tUwXzA5bCdEfGhIjKlMnO12")
+        monkeypatch.setenv("CORS_ORIGINS", "https://tienda.midominio.com")
+        monkeypatch.setenv("ALLOWED_HOSTS", "api.midominio.com")
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1")
+
+        cfg_prod = Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql://u:p@localhost:5433/db",
+        )
+
+        # Token TEST- en producción -> RuntimeError
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "TEST-1234567890-sandbox-token")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        with pytest.raises(RuntimeError, match="TEST-"):
+            validar_secretos_produccion(cfg_prod)
+
+        # PUBLIC_API_URL con http o localhost en producción -> RuntimeError
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-1234567890-real-prod-token")
+        monkeypatch.setenv("PUBLIC_API_URL", "http://localhost:8000")
+        with pytest.raises(RuntimeError, match="PUBLIC_API_URL"):
+            validar_secretos_produccion(cfg_prod)
+
+        # Configuración completa y segura -> OK
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        validar_secretos_produccion(cfg_prod)

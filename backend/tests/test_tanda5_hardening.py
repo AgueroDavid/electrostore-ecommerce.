@@ -521,6 +521,8 @@ class TestA02ValidacionSecretosYAndreaniHttps:
 
         # Secretos reales, distintos y completos -> OK
         monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "W8jKnOqS3tUwXzA5bCdEfGhIjKlMnO12")
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-9876543210-prod-real-token")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
         validar_secretos_produccion(cfg_prod)
 
     @pytest.mark.parametrize(
@@ -771,6 +773,8 @@ class TestA05WildcardsProduccion:
         monkeypatch.setenv("ADMIN_TOKEN", "A9kLmPqR2sTvWxY4aBcDeFgHiJkLmN01")
         monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", "B9kLmPqR2sTvWxY4aBcDeFgHiJkLmN02")
         monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "W8jKnOqS3tUwXzA5bCdEfGhIjKlMnO12")
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-9876543210-prod-real-token")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
         monkeypatch.setenv("CORS_ORIGINS", "https://tienda.midominio.com")
         monkeypatch.setenv("ALLOWED_HOSTS", "api.midominio.com")
         monkeypatch.setenv("FORWARDED_ALLOW_IPS", "127.0.0.1,10.0.0.10")

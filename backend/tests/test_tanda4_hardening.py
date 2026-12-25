@@ -157,6 +157,8 @@ class TestCsrfYSecretosProduccion:
         monkeypatch.setenv("ADMIN_TOKEN", "A" * 32)
         monkeypatch.setenv("COMPROBANTE_TOKEN_SECRET", "B" * 32)
         monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "C" * 32)
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-1234567890-prod-real-token")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
         validar_secretos_produccion(cfg_prod_bad)
 
 

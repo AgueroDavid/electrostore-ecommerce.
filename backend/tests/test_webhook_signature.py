@@ -84,6 +84,29 @@ class WebhookSignatureTests(unittest.TestCase):
                 tolerance_seconds=5,
             )
 
+    def test_timestamp_in_milliseconds_within_and_outside_tolerance(self):
+        now_ms = int(time.time() * 1000)
+        sig_ok, _ = self.build_signature(self.data_id, now_ms - 5_000)
+        validate_webhook_signature(
+            sig_ok,
+            self.request_id,
+            self.data_id,
+            self.secret,
+            tolerance_seconds=300,
+            now=lambda: now_ms,
+        )
+
+        sig_old, _ = self.build_signature(self.data_id, now_ms - 400_000)
+        with self.assertRaises(WebhookSignatureError):
+            validate_webhook_signature(
+                sig_old,
+                self.request_id,
+                self.data_id,
+                self.secret,
+                tolerance_seconds=300,
+                now=lambda: now_ms,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

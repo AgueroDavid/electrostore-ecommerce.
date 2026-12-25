@@ -226,6 +226,31 @@ EMAIL_USE_TLS = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 ALERT_EMAIL_RECEIVER = os.getenv("ALERT_EMAIL_RECEIVER", "")
 LOW_STOCK_THRESHOLD = int(os.getenv("LOW_STOCK_THRESHOLD", "5"))
 ORDEN_PENDIENTE_TTL_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_TTL_MINUTOS", "30"))
+ORDEN_PENDIENTE_GRACE_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_GRACE_MINUTOS", "5"))
+
+_MP_ALLOWED_TLDS = ("com", "com.ar", "com.br", "com.mx", "com.co", "com.pe", "com.uy", "cl")
+
+
+def _es_init_point_mercadopago_valido(raw_url: object) -> bool:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    if _LOG_CONTROL_CHARS_RE.search(raw_url):
+        return False
+    try:
+        parsed = urlparse(raw_url)
+    except Exception:
+        return False
+    if parsed.scheme != "https":
+        return False
+    if parsed.username or parsed.password or parsed.port is not None:
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    return any(
+        host == f"mercadopago.{tld}" or host.endswith(f".mercadopago.{tld}")
+        for tld in _MP_ALLOWED_TLDS
+    )
 
 conf = ConnectionConfig(
     MAIL_USERNAME=EMAIL_SENDER,
@@ -4138,10 +4163,20 @@ async def crear_orden(
         }
 
     comprobante_token = generar_comprobante_token(orden_id)
-    fecha_creacion = nueva_orden.fecha_creacion or datetime.now(timezone.utc)
+    ahora_utc = datetime.now(timezone.utc)
+    fecha_creacion = nueva_orden.fecha_creacion or ahora_utc
+    if fecha_creacion.tzinfo is None:
+        fecha_creacion = fecha_creacion.replace(tzinfo=timezone.utc)
+    base_expiracion = max(fecha_creacion, ahora_utc)
     preference_data = {
         "items": items_mp,
         "payer": payer_data,
+        "payment_methods": {
+            "excluded_payment_types": [
+                {"id": "ticket"},
+                {"id": "atm"},
+            ],
+        },
         "back_urls": {
             "success": f"{public_api_url}/api/mp/retorno/success?{urlencode({'token': comprobante_token})}",
             "failure": f"{public_api_url}/api/mp/retorno/failure",
@@ -4154,7 +4189,7 @@ async def crear_orden(
         "external_reference": str(orden_id),
         "expires": True,
         "expiration_date_to": (
-            fecha_creacion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
+            base_expiracion + timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
         ).isoformat(timespec="milliseconds"),
     }
 
@@ -4188,6 +4223,9 @@ async def crear_orden(
             mp_status,
             mp_err,
         )
+        # Error permanente 4xx de MP (excluyendo 408/429 transitorios): liberar stock de inmediato
+        if isinstance(mp_status, int) and 400 <= mp_status < 500 and mp_status not in {408, 429}:
+            _compensar_orden_por_fallo_pago(db, orden_id, f"mp_preference_http_{mp_status}")
         raise HTTPException(status_code=502, detail="Mercado Pago no aceptó la creación de la preferencia")
 
     respuesta_mp = preference_response.get("response") or {}
@@ -4202,15 +4240,18 @@ async def crear_orden(
         raise HTTPException(status_code=502, detail="Mercado Pago devolvió una respuesta inválida")
 
     preference_id = respuesta_mp.get("id")
-    if settings.environment.lower() == "production":
+    es_produccion = (settings.environment or "").strip().lower() == "production"
+    if es_produccion:
         init_point = respuesta_mp.get("init_point")
-    else:
+    elif settings.mercadopago_use_sandbox:
         init_point = respuesta_mp.get("sandbox_init_point") or respuesta_mp.get("init_point")
-        
-    if not init_point:
+    else:
+        init_point = respuesta_mp.get("init_point") or respuesta_mp.get("sandbox_init_point")
+
+    if not _es_init_point_mercadopago_valido(init_point):
         mp_status, mp_err = _resumen_error_mp(preference_response)
         logger.error(
-            "Mercado Pago no devolvió init_point para la orden %s (status=%s, error=%s)",
+            "Mercado Pago devolvió un init_point ausente o no oficial para la orden %s (status=%s, error=%s)",
             orden_id,
             mp_status,
             mp_err,
@@ -4708,7 +4749,7 @@ def _procesar_pago_mercadopago(
 
 @app.post("/webhook/mercadopago")
 @app.post("/api/webhooks/mercadopago")
-@limiter.limit("60/minute")
+@limiter.limit("600/minute")
 async def mercadopago_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -4734,7 +4775,7 @@ async def mercadopago_webhook(
         return Response(status_code=200)
 
     payment_id_str = str(payment_id)
-    if data_id_firmado != payment_id_str:
+    if data_id_firmado.lower() != payment_id_str.lower():
         raise HTTPException(status_code=403, detail="ID de firma no coincide con el cuerpo")
 
     if not _PAYMENT_ID_RE.match(payment_id_str):
@@ -5278,7 +5319,9 @@ async def revision_diaria_stock():
 def _liberar_ordenes_pendientes_expiradas() -> int:
     db = SessionLocal()
     try:
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=ORDEN_PENDIENTE_TTL_MINUTOS)
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            minutes=ORDEN_PENDIENTE_TTL_MINUTOS + ORDEN_PENDIENTE_GRACE_MINUTOS
+        )
         ordenes_ids = db.scalars(
             select(Orden.id)
             .where(Orden.estado == "pendiente", Orden.fecha_creacion < cutoff)

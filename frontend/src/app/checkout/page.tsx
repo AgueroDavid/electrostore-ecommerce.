@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
 import CartPanel from '@/components/CartPanel';
@@ -7,6 +7,8 @@ import { API_URL } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
 
 const MP_ALLOWED_TLDS = ['com', 'com.ar', 'com.br', 'com.mx', 'com.co', 'com.pe', 'com.uy', 'cl'];
+const CHECKOUT_IDEM_STORAGE_KEY = 'electrostore_checkout_idempotency';
+const CHECKOUT_FETCH_TIMEOUT_MS = 25000;
 
 function esInitPointMercadoPagoValido(rawUrl: unknown): rawUrl is string {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
@@ -55,6 +57,7 @@ type GeorefEntidad = {
 
 export default function CheckoutPage() {
   const { cart } = useCart();
+  const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
   const [envioConfirmado, setEnvioConfirmado] = useState(false);
   const [procesando, setProcesando] = useState(false);
   const [tipoEnvio, setTipoEnvio] = useState<'retiro_local' | 'envio_domicilio'>('retiro_local');
@@ -227,8 +230,50 @@ export default function CheckoutPage() {
     setEnvioConfirmado(false);
   };
 
+  const obtenerOGenerarIdempotencyKey = (signature: string): string => {
+    if (idempotencyRef.current && idempotencyRef.current.signature === signature) {
+      return idempotencyRef.current.key;
+    }
+    try {
+      const guardado = sessionStorage.getItem(CHECKOUT_IDEM_STORAGE_KEY);
+      if (guardado) {
+        const parsed = JSON.parse(guardado) as { signature?: unknown; key?: unknown };
+        if (
+          parsed.signature === signature &&
+          typeof parsed.key === 'string' &&
+          parsed.key.length >= 16
+        ) {
+          idempotencyRef.current = { signature, key: parsed.key };
+          return parsed.key;
+        }
+      }
+    } catch {
+      // Ignorar errores de sessionStorage en navegadores restrictivos
+    }
+    const nuevaKey = generateIdempotencyKey();
+    idempotencyRef.current = { signature, key: nuevaKey };
+    try {
+      sessionStorage.setItem(
+        CHECKOUT_IDEM_STORAGE_KEY,
+        JSON.stringify({ signature, key: nuevaKey })
+      );
+    } catch {
+      // Ignorar errores de sessionStorage
+    }
+    return nuevaKey;
+  };
+
+  const limpiarIdempotencyKey = () => {
+    idempotencyRef.current = null;
+    try {
+      sessionStorage.removeItem(CHECKOUT_IDEM_STORAGE_KEY);
+    } catch {
+      // Ignorar errores de sessionStorage
+    }
+  };
+
   const handleCheckout = async () => {
-    if (cart.length === 0) return;
+    if (cart.length === 0 || procesando) return;
 
     const telefonoLimpio = telefono.replace(/\D/g, '');
 
@@ -274,8 +319,20 @@ export default function CheckoutPage() {
           }
         : null;
 
+    const itemsPayload = cart.map((item) => ({
+      producto_id: item.id,
+      cantidad: item.cantidad || 1,
+    }));
+    const firmaCheckout = JSON.stringify({
+      items: [...itemsPayload].sort((a, b) => a.producto_id - b.producto_id),
+      tipo_envio: tipoEnvio,
+      email: email.trim().toLowerCase(),
+      cp: tipoEnvio === 'envio_domicilio' ? codigoPostal.trim() : '',
+    });
+    const idempotencyKey = obtenerOGenerarIdempotencyKey(firmaCheckout);
+
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 20000);
+    const timeoutId = window.setTimeout(() => controller.abort(), CHECKOUT_FETCH_TIMEOUT_MS);
     setProcesando(true);
 
     try {
@@ -284,14 +341,11 @@ export default function CheckoutPage() {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'Idempotency-Key': generateIdempotencyKey(),
+          'Idempotency-Key': idempotencyKey,
         },
         signal: controller.signal,
         body: JSON.stringify({
-          items: cart.map((item) => ({
-            producto_id: item.id,
-            cantidad: item.cantidad || 1,
-          })),
+          items: itemsPayload,
           tipo_envio: tipoEnvio,
           direccion_envio: direccionEnvio ? JSON.stringify(direccionEnvio) : null,
           cliente_nombre: nombre.trim(),
@@ -301,6 +355,9 @@ export default function CheckoutPage() {
         }),
       });
       if (!respuesta.ok) {
+        if (respuesta.status === 400 || respuesta.status === 409 || respuesta.status === 422) {
+          limpiarIdempotencyKey();
+        }
         let mensaje = `Error ${respuesta.status} al crear la orden`;
         try {
           const errorBackend = await respuesta.json();
@@ -323,6 +380,8 @@ export default function CheckoutPage() {
       if (!esInitPointMercadoPagoValido(data?.init_point)) {
         throw new Error('Mercado Pago no devolvió un enlace de pago válido');
       }
+
+      limpiarIdempotencyKey();
 
       if (data?.id && typeof data?.comprobante_token === 'string' && data.comprobante_token) {
         try {
