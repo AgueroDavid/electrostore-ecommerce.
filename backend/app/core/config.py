@@ -115,6 +115,30 @@ def _contiene_wildcard_lista(valor: str) -> bool:
     return any(item.strip() == "*" for item in (valor or "").split(","))
 
 
+def es_public_api_url_valida(raw_url: str | None) -> bool:
+    """Valida que PUBLIC_API_URL sea una URL HTTPS pública válida (no local ni con caracteres de control)."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_url):
+        return False
+    url = raw_url.strip()
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username
+        or parsed.password
+        or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+        or host.endswith(".local")
+    ):
+        return False
+    return True
+
+
 def validar_secretos_produccion(settings: Settings | None = None) -> None:
     """Fail-fast al iniciar en producción si faltan secretos críticos, son débiles, son placeholders o hay wildcards '*'."""
     cfg = settings or get_settings()
@@ -191,14 +215,7 @@ def validar_secretos_produccion(settings: Settings | None = None) -> None:
             "MERCADOPAGO_ACCESS_TOKEN no puede usar credenciales de prueba (TEST-) en producción"
         )
 
-    parsed_public_api = urlparse(public_api_url)
-    public_host = (parsed_public_api.hostname or "").strip().lower()
-    if (
-        parsed_public_api.scheme != "https"
-        or not public_host
-        or public_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
-        or public_host.endswith(".local")
-    ):
+    if not es_public_api_url_valida(public_api_url):
         errores.append(
             "PUBLIC_API_URL debe ser una URL HTTPS pública válida (no localhost) en producción"
         )

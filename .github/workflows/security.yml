@@ -14,6 +14,20 @@ jobs:
   backend:
     name: Backend tests & pip-audit
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ecommerce_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U ci -d ecommerce_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: backend
@@ -40,6 +54,7 @@ jobs:
           ENVIRONMENT: development
           ENV_FILE: .env.ci
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5433/ecommerce_db
+          POSTGRES_INTEGRATION_URL: postgresql://ci:ci@127.0.0.1:5433/ecommerce_db
           SMTP_USERNAME: ci@electrostore.com
           PUBLIC_API_URL: https://ci.electrostore.com
           ADMIN_TOKEN: ci-admin-test-token-not-for-prod-32ch

@@ -1772,3 +1772,101 @@ class TestP2WebhookSlaYBinaryModeYGuardiaReembolso:
             )
         assert r_wh.status_code == 200
         fake_refund_api.create.assert_not_called()
+
+
+class TestP3SdkDinamicoUrlCompartidaYRetencionWebhooks:
+    def test_obtener_mp_sdk_refleja_rotacion_de_token_desde_settings(self, monkeypatch):
+        orig_sdk = main_module.mp_sdk
+        orig_default = main_module._mp_sdk_default_instance
+        orig_cached = main_module._mp_sdk_cached_token
+        try:
+            # Alinear referencias para ejercitar rotación real
+            main_module.mp_sdk = main_module._mp_sdk_default_instance
+            monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-rotado-111")
+            get_settings.cache_clear()
+            sdk_1 = main_module._obtener_mp_sdk()
+            assert sdk_1.request_options.access_token == "APP_USR-rotado-111"
+
+            monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "APP_USR-rotado-222")
+            get_settings.cache_clear()
+            sdk_2 = main_module._obtener_mp_sdk()
+            assert sdk_2.request_options.access_token == "APP_USR-rotado-222"
+            assert sdk_2 is not sdk_1
+        finally:
+            main_module.mp_sdk = orig_sdk
+            main_module._mp_sdk_default_instance = orig_default
+            main_module._mp_sdk_cached_token = orig_cached
+            get_settings.cache_clear()
+
+    @pytest.mark.parametrize(
+        ("url", "esperado"),
+        [
+            ("https://api.electrostore.com", True),
+            ("https://mi-tienda.com.ar/api", True),
+            ("http://api.electrostore.com", False),
+            ("https://localhost:8000", False),
+            ("https://127.0.0.1", False),
+            ("https://[::1]:8000", False),
+            ("https://backend.local", False),
+            ("https://user:pass@api.electrostore.com", False),
+            ("https://api.electrostore.com\r\n", False),
+            ("", False),
+        ],
+    )
+    def test_es_public_api_url_valida_consistente(self, url, esperado):
+        from app.core.config import es_public_api_url_valida
+
+        assert es_public_api_url_valida(url) is esperado
+
+    def test_crear_orden_rechaza_public_api_url_local_e_ipv6_loopback(
+        self, client, db_session, monkeypatch
+    ):
+        prod = Producto(nombre="Hub USB", precio=Decimal("15000.00"), stock=5, activo=True)
+        db_session.add(prod)
+        db_session.commit()
+        db_session.refresh(prod)
+
+        monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "TEST-token-local-check")
+        for bad_url in ("https://backend.local", "https://[::1]"):
+            monkeypatch.setenv("PUBLIC_API_URL", bad_url)
+            get_settings.cache_clear()
+            r = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-badurl-{uuid.uuid4()}"},
+                json={
+                    "items": [{"producto_id": prod.id, "cantidad": 1}],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "url@ejemplo.com",
+                },
+            )
+            assert r.status_code == 500
+
+    def test_depurar_webhook_eventos_antiguos_elimina_solo_expirados(
+        self, db_session_factory, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        monkeypatch.setattr(main_module, "SessionLocal", db_session_factory)
+        ahora = datetime.now(timezone.utc)
+        with db_session_factory() as db:
+            ev_viejo = main_module.WebhookEvento(
+                request_id="req-old-95d",
+                payment_id="1001",
+                resultado="ok",
+                recibido_en=ahora - timedelta(days=95),
+            )
+            ev_reciente = main_module.WebhookEvento(
+                request_id="req-new-10d",
+                payment_id="1002",
+                resultado="ok",
+                recibido_en=ahora - timedelta(days=10),
+            )
+            db.add_all([ev_viejo, ev_reciente])
+            db.commit()
+
+        eliminados = main_module._depurar_webhook_eventos_antiguos(dias=90)
+        assert eliminados == 1
+
+        with db_session_factory() as verify_db:
+            restantes = verify_db.scalars(select(main_module.WebhookEvento)).all()
+            assert [e.request_id for e in restantes] == ["req-new-10d"]

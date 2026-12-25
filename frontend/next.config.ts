@@ -22,7 +22,7 @@ const cspDirectives = [
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' https: data: blob: ${backendOrigin}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${backendOrigin} https://apis.datos.gob.ar https://api.mercadopago.com https://*.mercadopago.com https://*.mercadopago.com.ar`,
+  `connect-src 'self' ${backendOrigin} https://apis.datos.gob.ar`,
 ];
 
 if (!isDev) {

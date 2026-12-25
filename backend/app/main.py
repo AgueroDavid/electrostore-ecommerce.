@@ -44,11 +44,11 @@ from slowapi.middleware import SlowAPIMiddleware
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from fastapi_mail import FastMail, MessageSchema, MessageType, ConnectionConfig
 
-from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Numeric, Boolean, DateTime, ForeignKey, func, select, desc, Text, text, update, or_, JSON
+from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Numeric, Boolean, DateTime, ForeignKey, delete, func, select, desc, Text, text, update, or_, JSON
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, relationship, Mapped, mapped_column, joinedload, selectinload
 
-from app.core.config import get_settings, validar_secretos_produccion
+from app.core.config import es_public_api_url_valida, get_settings, validar_secretos_produccion
 from app.db.session import Base, engine, get_db, SessionLocal
 from app.security.admin_auth import (
     ADMIN_SESSION_COOKIE_NAME,
@@ -212,13 +212,43 @@ def _mp_request_options(
 
 mp_token_obj = get_settings().mercadopago_access_token
 mp_access_token = mp_token_obj.get_secret_value().strip() if mp_token_obj else ""
-mp_sdk = mercadopago.SDK(
+_mp_sdk_default_instance = mercadopago.SDK(
     mp_access_token,
     request_options=_mp_request_options(
         timeout_s=MP_PREFERENCE_TIMEOUT_SECONDS,
         max_retries=MP_PREFERENCE_MAX_RETRIES,
     ),
 )
+mp_sdk = _mp_sdk_default_instance
+_mp_sdk_cached_token = mp_access_token
+
+
+def _obtener_mp_access_token() -> str:
+    """Obtiene el Access Token vigente de Mercado Pago permitiendo rotación vía get_settings()."""
+    token_obj = get_settings().mercadopago_access_token
+    token_settings = token_obj.get_secret_value().strip() if token_obj else ""
+    if token_settings:
+        return token_settings
+    return (mp_access_token or "").strip()
+
+
+def _obtener_mp_sdk() -> mercadopago.SDK:
+    """Devuelve el cliente SDK de Mercado Pago sincronizado con el token vigente (compatible con mocks en tests)."""
+    global _mp_sdk_default_instance, _mp_sdk_cached_token, mp_sdk
+    if mp_sdk is not _mp_sdk_default_instance:
+        return mp_sdk
+    token_actual = _obtener_mp_access_token()
+    if token_actual != _mp_sdk_cached_token:
+        _mp_sdk_default_instance = mercadopago.SDK(
+            token_actual,
+            request_options=_mp_request_options(
+                timeout_s=MP_PREFERENCE_TIMEOUT_SECONDS,
+                max_retries=MP_PREFERENCE_MAX_RETRIES,
+            ),
+        )
+        mp_sdk = _mp_sdk_default_instance
+        _mp_sdk_cached_token = token_actual
+    return mp_sdk
 
 # Configuración de email desde variables de entorno
 EMAIL_SENDER = os.getenv("SMTP_USERNAME", "")
@@ -230,6 +260,7 @@ ALERT_EMAIL_RECEIVER = os.getenv("ALERT_EMAIL_RECEIVER", "")
 LOW_STOCK_THRESHOLD = int(os.getenv("LOW_STOCK_THRESHOLD", "5"))
 ORDEN_PENDIENTE_TTL_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_TTL_MINUTOS", "30"))
 ORDEN_PENDIENTE_GRACE_MINUTOS = int(os.getenv("ORDEN_PENDIENTE_GRACE_MINUTOS", "5"))
+WEBHOOK_EVENTOS_RETENCION_DIAS = int(os.getenv("WEBHOOK_EVENTOS_RETENCION_DIAS", "90"))
 
 _MP_ALLOWED_TLDS = ("com", "com.ar", "com.br", "com.mx", "com.co", "com.pe", "com.uy", "cl")
 
@@ -4311,8 +4342,8 @@ async def crear_orden(
         max_length=100,
     ),
 ):
-    # Verificación estricta del Token
-    if not mp_access_token:
+    # Verificación estricta del Token (resuelto dinámicamente desde settings)
+    if not _obtener_mp_access_token():
         logger.error("Token de MercadoPago vacío. Revisa la variable MERCADOPAGO_ACCESS_TOKEN en el archivo .env")
         raise HTTPException(
             status_code=500, 
@@ -4349,12 +4380,7 @@ async def crear_orden(
 
     settings = get_settings()
     public_api_url = settings.public_api_url.rstrip("/")
-    parsed_public_url = urlparse(public_api_url)
-    if (
-        parsed_public_url.scheme != "https"
-        or not parsed_public_url.hostname
-        or parsed_public_url.hostname in {"localhost", "127.0.0.1", "0.0.0.0"}
-    ):
+    if not es_public_api_url_valida(public_api_url):
         raise HTTPException(
             status_code=500,
             detail=(
@@ -4523,7 +4549,7 @@ async def crear_orden(
     )
     try:
         preference_response = await asyncio.to_thread(
-            mp_sdk.preference().create,
+            _obtener_mp_sdk().preference().create,
             preference_data,
             request_options=pref_request_options,
         )
@@ -4652,7 +4678,7 @@ def _reembolsar_pago_no_aplicable(
         idempotency_key=f"auto-refund-{payment_id_raw}",
     )
     try:
-        refund = mp_sdk.refund().create(payment_id_mp, request_options=refund_options)
+        refund = _obtener_mp_sdk().refund().create(payment_id_mp, request_options=refund_options)
         aceptado = (
             isinstance(refund, dict)
             and refund.get("status") in (200, 201)
@@ -4719,7 +4745,7 @@ def _procesar_pago_mercadopago(
         max_retries=MP_PAYMENT_MAX_RETRIES,
     )
     try:
-        payment_response = mp_sdk.payment().get(
+        payment_response = _obtener_mp_sdk().payment().get(
             payment_id_str,
             request_options=payment_request_options,
         )
@@ -5305,7 +5331,7 @@ async def reembolsar_orden(
         )
         try:
             refund_info = await asyncio.to_thread(
-                mp_sdk.refund().create,
+                _obtener_mp_sdk().refund().create,
                 payment_id_mp,
                 request_options=refund_options,
             )
@@ -5815,6 +5841,35 @@ async def liberar_ordenes_pendientes_expiradas():
         logger.info("Órdenes pendientes expiradas compensadas: %s", canceladas)
 
 
+def _depurar_webhook_eventos_antiguos(dias: int | None = None) -> int:
+    retencion = max(1, int(WEBHOOK_EVENTOS_RETENCION_DIAS if dias is None else dias))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retencion)
+    db = SessionLocal()
+    try:
+        with db.begin():
+            res = db.execute(
+                delete(WebhookEvento).where(WebhookEvento.recibido_en < cutoff)
+            )
+            eliminados = int(res.rowcount or 0)
+        return eliminados
+    except Exception:
+        db.rollback()
+        logger.exception("Error depurando registros antiguos de webhook_eventos")
+        return 0
+    finally:
+        db.close()
+
+
+async def depurar_webhook_eventos_antiguos():
+    eliminados = await asyncio.to_thread(_depurar_webhook_eventos_antiguos)
+    if eliminados:
+        logger.info(
+            "Depuración de webhook_eventos completada: %s registros antiguos eliminados (> %s días)",
+            eliminados,
+            WEBHOOK_EVENTOS_RETENCION_DIAS,
+        )
+
+
 # --- INICIALIZADOR DEL SCHEDULER ---
 scheduler = AsyncIOScheduler()
 
@@ -5829,6 +5884,16 @@ def iniciar_tareas_programadas():
     # Programar la revisión para todos los días a las 08:00 AM
     scheduler.add_job(revision_diaria_stock, 'cron', hour=8, minute=0)
     scheduler.add_job(
+        depurar_webhook_eventos_antiguos,
+        "cron",
+        hour=3,
+        minute=30,
+        id="depurar_webhook_eventos_antiguos",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
         liberar_ordenes_pendientes_expiradas,
         "interval",
         minutes=5,
@@ -5839,7 +5904,7 @@ def iniciar_tareas_programadas():
     )
     scheduler.start()
     logger.info(
-        "Scheduler interno iniciado: revisión de stock diaria y liberación de órdenes pendientes cada 5 minutos."
+        "Scheduler interno iniciado: revisión de stock diaria, depuración de webhook_eventos y liberación de órdenes pendientes cada 5 minutos."
     )
 
 
