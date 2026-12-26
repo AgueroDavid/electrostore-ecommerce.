@@ -6,9 +6,8 @@ import { toast } from 'sonner';
 import { useCart } from '@/context/CartContext';
 import FavoriteButton from '@/components/FavoriteButton';
 import ProductShippingEstimator from '@/components/pdp/ProductShippingEstimator';
-import { LEYENDA_CUOTAS_MP_ESTANDAR } from '@/lib/config';
-import { calcularMontoCuota, calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
-import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
+import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
+import { obtenerResumenCuotasProducto, useConfigPagos } from '@/lib/useConfigPagos';
 import type { Producto } from '@/types';
 
 interface ProductPurchasePanelProps {
@@ -18,7 +17,12 @@ interface ProductPurchasePanelProps {
 export default function ProductPurchasePanel({ producto }: ProductPurchasePanelProps) {
   const router = useRouter();
   const { cart, addToCart } = useCart();
-  const cuotasGlobalesMp = useMpCuotasSinInteres();
+  const configPagos = useConfigPagos();
+  const resumenCuotas = obtenerResumenCuotasProducto(
+    producto.precio,
+    producto,
+    configPagos
+  );
 
   const itemEnCarrito = cart.find((item) => item.id === producto.id);
   const cantidadEnCarrito = itemEnCarrito?.cantidad ?? 0;
@@ -71,6 +75,8 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
         stock: stockTotal,
         alicuota_iva: alicuotaIva,
         envio_gratis: Boolean(producto.envio_gratis),
+        max_cuotas: producto.max_cuotas ?? null,
+        cuotas_sin_interes: producto.cuotas_sin_interes ?? 0,
       },
       cantidadEfectiva,
       { openCart: true }
@@ -91,6 +97,8 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
           stock: stockTotal,
           alicuota_iva: alicuotaIva,
           envio_gratis: Boolean(producto.envio_gratis),
+          max_cuotas: producto.max_cuotas ?? null,
+          cuotas_sin_interes: producto.cuotas_sin_interes ?? 0,
         },
         cantidadEfectiva,
         { openCart: false }
@@ -153,18 +161,15 @@ export default function ProductPurchasePanel({ producto }: ProductPurchasePanelP
               ? 'Exento de impuestos nacionales'
               : `Precio sin Impuestos Nacionales: ${formatoARS(precioSinImpuestos)}`}
           </p>
-          {cuotasGlobalesMp > 0 ? (
-            <p className="text-sm font-semibold text-blue-700">
-              Hasta {cuotasGlobalesMp} cuotas sin interés de{' '}
-              <span className="tabular-nums">
-                {formatoARS(calcularMontoCuota(producto.precio, cuotasGlobalesMp))}
-              </span>
-            </p>
-          ) : (
-            <p className="text-xs font-medium text-slate-600">
-              {LEYENDA_CUOTAS_MP_ESTANDAR}
-            </p>
-          )}
+          <p
+            className={
+              resumenCuotas.tipo === 'sin_interes'
+                ? 'text-sm font-semibold text-blue-700 tabular-nums'
+                : 'text-xs font-medium text-slate-600'
+            }
+          >
+            {resumenCuotas.textoLargo}
+          </p>
           {!sinStock && !topeEnCarrito && cantidadEfectiva > 1 && (
             <p className="text-sm text-slate-500 font-medium tabular-nums">
               Subtotal por {cantidadEfectiva} unidades:{' '}

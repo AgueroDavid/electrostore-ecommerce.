@@ -1,13 +1,10 @@
 'use client';
 
-import { LEYENDA_CUOTAS_MP_ESTANDAR } from '@/lib/config';
 import {
-  calcularMontoCuota,
   formatearAlicuotaIva,
-  formatoARS,
   normalizarMarcaVisible,
 } from '@/lib/format';
-import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
+import { obtenerResumenCuotasProducto, useConfigPagos } from '@/lib/useConfigPagos';
 import type { EspecificacionGrupo, Producto } from '@/types';
 
 interface ProductTechSpecsProps {
@@ -21,7 +18,12 @@ export default function ProductTechSpecs({
 }: ProductTechSpecsProps) {
   const marcaVisible = normalizarMarcaVisible(producto.marca);
   const categoriaNombre = producto.categoria || 'General';
-  const cuotas = useMpCuotasSinInteres();
+  const configPagos = useConfigPagos();
+  const resumenCuotas = obtenerResumenCuotasProducto(
+    producto.precio,
+    producto,
+    configPagos
+  );
 
   const disponibilidadTexto =
     producto.stock === 0
@@ -32,10 +34,7 @@ export default function ProductTechSpecs({
           ? `¡Últimas ${producto.stock} unidades!`
           : `Disponible (${producto.stock} u.)`;
 
-  const textoCuotas =
-    cuotas > 0
-      ? `Hasta ${cuotas} cuotas sin interés de ${formatoARS(calcularMontoCuota(producto.precio, cuotas))}`
-      : LEYENDA_CUOTAS_MP_ESTANDAR;
+  const textoCuotas = resumenCuotas.textoLargo;
 
   const textoEntrega = producto.envio_gratis
     ? 'Envío gratis a domicilio (Andreani) / Retiro gratis en local'
@@ -55,7 +54,13 @@ export default function ProductTechSpecs({
               { clave: 'Marca', valor: marcaVisible },
               { clave: 'Categoría', valor: categoriaNombre },
               { clave: 'Disponibilidad', valor: disponibilidadTexto },
-              { clave: cuotas > 0 ? 'Cuotas sin interés' : 'Financiación', valor: textoCuotas },
+              {
+                clave:
+                  resumenCuotas.tipo === 'sin_interes'
+                    ? 'Cuotas sin interés'
+                    : 'Financiación',
+                valor: textoCuotas,
+              },
               { clave: 'Modalidades de entrega', valor: textoEntrega },
               { clave: 'IVA incluido', valor: formatearAlicuotaIva(producto.alicuota_iva) },
             ],

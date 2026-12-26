@@ -22,6 +22,7 @@ interface CatalogFiltersSidebarProps {
   sortActivo: CatalogSortValue;
   onSortChange: (value: CatalogSortValue) => void;
   mostrarFiltrosCuotas?: boolean;
+  cuotasOpciones?: readonly number[];
   soloCuotas: boolean;
   onToggleSoloCuotas: () => void;
   envioGratis: boolean;
@@ -75,6 +76,7 @@ export default function CatalogFiltersSidebar({
   sortActivo,
   onSortChange,
   mostrarFiltrosCuotas = false,
+  cuotasOpciones = CUOTAS_SIN_INTERES_OPCIONES,
   soloCuotas,
   onToggleSoloCuotas,
   envioGratis,
@@ -186,7 +188,7 @@ export default function CatalogFiltersSidebar({
             Formas de pago
           </h3>
           <div className="space-y-2">
-            {CUOTAS_SIN_INTERES_OPCIONES.map((cuota) => {
+            {cuotasOpciones.map((cuota) => {
               const count = cuotasCounts[cuota] ?? 0;
               const checked = cuotasSeleccionadas.includes(cuota);
               return (

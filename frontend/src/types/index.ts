@@ -32,6 +32,7 @@ export interface Producto {
   marca?: string | null;
   envio_gratis?: boolean;
   cuotas_sin_interes?: number;
+  max_cuotas?: number | null;
   alicuota_iva?: number;
   precio_sin_impuestos?: number;
   especificaciones_tecnicas?: EspecificacionGrupo[];

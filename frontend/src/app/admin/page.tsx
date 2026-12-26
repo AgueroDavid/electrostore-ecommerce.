@@ -37,12 +37,17 @@ import {
   CUOTAS_SIN_INTERES_OPCIONES,
   calcularPrecioSinImpuestos,
   formatoARS,
-  formatearCuotaSinInteres,
   formatearFecha,
   getEstadoBadgeClass,
   getEstadoLabel,
   getStockBadgeClass,
 } from '@/lib/format';
+import {
+  obtenerResumenCuotasProducto,
+  resolverCuotasEfectivasProducto,
+  resolverCuotasSinInteresEfectivas,
+  useConfigPagos,
+} from '@/lib/useConfigPagos';
 import type { Categoria, Producto, Orden, ImagenProducto, EspecificacionGrupo } from '@/types';
 
 import {
@@ -512,8 +517,9 @@ function AdminPanelContent({
   const [stock, setStock] = useState('');
   const [categoriaId, setCategoriaId] = useState<string>('');
   const [marca, setMarca] = useState('');
-  const [cuotasSinInteres, setCuotasSinInteres] = useState<number>(0);
+  const [maxCuotas, setMaxCuotas] = useState<number>(12);
   const [envioGratis, setEnvioGratis] = useState<boolean>(false);
+  const configPagos = useConfigPagos();
   const [alicuotaIva, setAlicuotaIva] = useState<number>(21);
   const [especificacionesTecnicas, setEspecificacionesTecnicas] = useState<EspecificacionGrupo[]>([]);
   const [descripcion, setDescripcion] = useState('');
@@ -646,7 +652,9 @@ function AdminPanelContent({
     setStock('');
     setCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '');
     setMarca('');
-    setCuotasSinInteres(0);
+    const maxDisponible =
+      configPagos.cuotas_disponibles[configPagos.cuotas_disponibles.length - 1] ?? 1;
+    setMaxCuotas(maxDisponible);
     setEnvioGratis(false);
     setAlicuotaIva(21);
     setEspecificacionesTecnicas([]);
@@ -666,7 +674,9 @@ function AdminPanelContent({
     setStock(String(producto.stock));
     setCategoriaId(producto.categoria_id ? String(producto.categoria_id) : '');
     setMarca(producto.marca ?? '');
-    setCuotasSinInteres(producto.cuotas_sin_interes ?? 0);
+    setMaxCuotas(
+      resolverCuotasEfectivasProducto(producto, configPagos.cuotas_disponibles)
+    );
     setEnvioGratis(Boolean(producto.envio_gratis));
     setAlicuotaIva(producto.alicuota_iva ?? 21);
     setEspecificacionesTecnicas(
@@ -834,7 +844,21 @@ function AdminPanelContent({
       formData.append('categoria_id', categoriaId || '');
       formData.append('marca', marca.trim());
       formData.append('envio_gratis', envioGratis ? 'true' : 'false');
-      formData.append('cuotas_sin_interes', String(cuotasSinInteres));
+      const maxCuotasValido = resolverCuotasEfectivasProducto(
+        { max_cuotas: maxCuotas },
+        configPagos.cuotas_disponibles
+      );
+      const cuotasSiEfectivas = resolverCuotasSinInteresEfectivas(
+        maxCuotasValido,
+        configPagos.max_cuotas_sin_interes_cuenta
+      );
+      const cuotasLegacySync = (CUOTAS_SIN_INTERES_OPCIONES as readonly number[]).includes(
+        cuotasSiEfectivas
+      )
+        ? cuotasSiEfectivas
+        : 0;
+      formData.append('max_cuotas', String(maxCuotasValido));
+      formData.append('cuotas_sin_interes', String(cuotasLegacySync));
       formData.append('alicuota_iva', String(alicuotaIva));
       formData.append('especificaciones_tecnicas', JSON.stringify(especsSaneadas));
       if (descripcion.trim()) formData.append('descripcion', descripcion.trim());
@@ -896,6 +920,7 @@ function AdminPanelContent({
             marcaAnterior: snapshotAnterior.marca ?? null,
             envioGratisAnterior: Boolean(snapshotAnterior.envio_gratis),
             cuotasSinInteresAnterior: snapshotAnterior.cuotas_sin_interes ?? 0,
+            maxCuotasAnterior: snapshotAnterior.max_cuotas ?? null,
             alicuotaIvaAnterior: snapshotAnterior.alicuota_iva ?? 21,
             especificacionesTecnicasAnterior: snapshotAnterior.especificaciones_tecnicas ?? [],
             stockDelta,
@@ -1595,11 +1620,32 @@ function AdminPanelContent({
                           <td className="py-2 px-3 text-slate-600">{prod.categoria}</td>
                           <td className="py-2 px-3 text-right font-medium text-slate-900 tabular-nums">
                             <div>{formatoARS(prod.precio)}</div>
-                            {(prod.cuotas_sin_interes ?? 0) > 0 && (
-                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
-                                {prod.cuotas_sin_interes} cuotas s/i
-                              </span>
-                            )}
+                            {(() => {
+                              const resumen = obtenerResumenCuotasProducto(
+                                prod.precio,
+                                prod,
+                                configPagos
+                              );
+                              if (resumen.tipo === 'sin_interes') {
+                                return (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">
+                                    {resumen.cuotasSinInteresEfectivas} cuotas s/i
+                                  </span>
+                                );
+                              }
+                              if (resumen.tipo === 'un_pago') {
+                                return (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                                    Solo 1 pago
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-medium">
+                                  Hasta {resumen.cuotasProducto} c/interés
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="py-2 px-3 text-center">
                             <span
@@ -1970,27 +2016,56 @@ function AdminPanelContent({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Cuotas sin interés
+                  Cuotas en Checkout Pro (Mercado Pago)
                 </label>
                 <select
-                  value={cuotasSinInteres}
-                  onChange={(e) => setCuotasSinInteres(Number(e.target.value))}
+                  value={resolverCuotasEfectivasProducto(
+                    { max_cuotas: maxCuotas },
+                    configPagos.cuotas_disponibles
+                  )}
+                  onChange={(e) => setMaxCuotas(Number(e.target.value))}
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value={0}>Sin cuotas (0)</option>
-                  {CUOTAS_SIN_INTERES_OPCIONES.map((c) => (
-                    <option key={c} value={c}>
-                      {c} cuotas sin interés
-                    </option>
-                  ))}
+                  {configPagos.cuotas_disponibles.map((c) => {
+                    const esUnPago = c === 1;
+                    const esSinInteres =
+                      !esUnPago && c <= configPagos.max_cuotas_sin_interes_cuenta;
+                    const etiqueta = esUnPago
+                      ? 'Solo 1 pago (Sin Interés)'
+                      : esSinInteres
+                        ? `${c} cuotas (Sin Interés)`
+                        : `Hasta ${c} cuotas (Con interés de MP)`;
+                    return (
+                      <option key={c} value={c}>
+                        {etiqueta}
+                      </option>
+                    );
+                  })}
                 </select>
-                {cuotasSinInteres > 0 && Number(precio) > 0 && (
-                  <p className="mt-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1">
-                    Referencia interna: {formatearCuotaSinInteres(Number(precio), cuotasSinInteres)}
-                  </p>
-                )}
-                <p className="mt-1.5 text-[11px] leading-snug text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                  Las cuotas sin interés visibles en la tienda y en Checkout Pro se definen globalmente desde la cuenta de Mercado Pago (<code>MERCADOPAGO_CUOTAS_SIN_INTERES</code> / <code>NEXT_PUBLIC_MP_CUOTAS_SIN_INTERES</code>).
+                {Number(precio) > 0 && (() => {
+                  const resumenPreview = obtenerResumenCuotasProducto(
+                    Number(precio),
+                    { max_cuotas: maxCuotas },
+                    configPagos
+                  );
+                  return (
+                    <p
+                      className={`mt-1.5 text-xs font-medium rounded-lg px-2.5 py-1 border ${
+                        resumenPreview.tipo === 'sin_interes'
+                          ? 'text-blue-700 bg-blue-50 border-blue-200'
+                          : 'text-slate-700 bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      En tienda se mostrará: <strong>{resumenPreview.textoCorto}</strong>
+                    </p>
+                  );
+                })()}
+                <p className="mt-1.5 text-[11px] leading-snug text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                  Planes detectados de tu cuenta de Mercado Pago:{' '}
+                  <strong>{configPagos.cuotas_disponibles.join(', ')} cuotas</strong>.{' '}
+                  {configPagos.max_cuotas_sin_interes_cuenta > 1
+                    ? `Hasta ${configPagos.max_cuotas_sin_interes_cuenta} cuotas sin interés activas en tu cuenta.`
+                    : 'Sin cuotas sin interés activas en tu cuenta de MP.'}
                 </p>
               </div>
 

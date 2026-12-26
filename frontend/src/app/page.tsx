@@ -14,15 +14,17 @@ import FavoriteButton from '@/components/FavoriteButton';
 import HeroBannerCarousel from '@/components/HeroBannerCarousel';
 import ProductImagePlaceholder from '@/components/ProductImagePlaceholder';
 import { useCategorias } from '@/context/CategoriasContext';
-import { API_URL, LEYENDA_CUOTAS_MP_ESTANDAR, resolveImageUrl } from '@/lib/config';
+import { API_URL, resolveImageUrl } from '@/lib/config';
 import {
   CUOTAS_SIN_INTERES_OPCIONES,
   calcularPrecioSinImpuestos,
-  formatearCuotaSinInteres,
   formatoARS,
   normalizarMarcaVisible,
 } from '@/lib/format';
-import { useMpCuotasSinInteres } from '@/lib/useMpCuotasSinInteres';
+import {
+  obtenerResumenCuotasProducto,
+  useConfigPagos,
+} from '@/lib/useConfigPagos';
 import type { Producto } from '@/types';
 
 const esSortValue = (valor: string | null): valor is CatalogSortValue =>
@@ -65,8 +67,15 @@ function CatalogoContent() {
 
   const { addToCart } = useCart();
   const { categorias, hayProductosGeneral } = useCategorias();
-  const cuotasGlobalesMp = useMpCuotasSinInteres();
-  const hayCuotasSinInteres = cuotasGlobalesMp > 0;
+  const configPagos = useConfigPagos();
+  const cuotasSinInteresOpcionesCuenta = useMemo(
+    () =>
+      configPagos.cuotas_disponibles.filter(
+        (c) => c > 1 && c <= configPagos.max_cuotas_sin_interes_cuenta
+      ),
+    [configPagos]
+  );
+  const hayCuotasSinInteres = cuotasSinInteresOpcionesCuenta.length > 0;
 
   // Lectura de parámetros de URL (fuente de verdad navegable)
   const qParam = searchParams.get('q');
@@ -159,8 +168,15 @@ function CatalogoContent() {
       producto: Producto,
       opciones?: { omitirCuotas?: boolean; omitirMarcas?: boolean }
     ): boolean => {
+      const resumenCuotas = obtenerResumenCuotasProducto(
+        producto.precio,
+        producto,
+        configPagos
+      );
       if (q && !producto.nombre.toLowerCase().includes(q)) return false;
-      if (hayCuotasSinInteres && soloCuotas && cuotasGlobalesMp <= 0) return false;
+      if (hayCuotasSinInteres && soloCuotas && resumenCuotas.cuotasSinInteresEfectivas <= 1) {
+        return false;
+      }
       if (envioGratis && !producto.envio_gratis) return false;
       if (retiroInmediato && producto.stock <= 0) return false;
 
@@ -178,7 +194,7 @@ function CatalogoContent() {
       }
 
       if (hayCuotasSinInteres && !opciones?.omitirCuotas && cuotasSeleccionadas.length > 0) {
-        if (!cuotasSeleccionadas.includes(cuotasGlobalesMp)) {
+        if (!cuotasSeleccionadas.includes(resumenCuotas.cuotasSinInteresEfectivas)) {
           return false;
         }
       }
@@ -195,7 +211,7 @@ function CatalogoContent() {
     [
       q,
       hayCuotasSinInteres,
-      cuotasGlobalesMp,
+      configPagos,
       soloCuotas,
       envioGratis,
       retiroInmediato,
@@ -227,10 +243,11 @@ function CatalogoContent() {
     if (!hayCuotasSinInteres) return mapa;
     for (const p of productos) {
       if (!coincideFiltros(p, { omitirCuotas: true })) continue;
-      if (cuotasGlobalesMp in mapa) mapa[cuotasGlobalesMp] += 1;
+      const c = obtenerResumenCuotasProducto(p.precio, p, configPagos).cuotasSinInteresEfectivas;
+      if (c in mapa) mapa[c] += 1;
     }
     return mapa;
-  }, [productos, coincideFiltros, hayCuotasSinInteres, cuotasGlobalesMp]);
+  }, [productos, coincideFiltros, hayCuotasSinInteres, configPagos]);
 
   // Marcas dinámicas con contador (N), ordenadas por cantidad descendente
   const marcasDisponibles = useMemo<BrandFacetItem[]>(() => {
@@ -395,6 +412,7 @@ function CatalogoContent() {
     sortActivo,
     onSortChange: handleSortChange,
     mostrarFiltrosCuotas: hayCuotasSinInteres,
+    cuotasOpciones: cuotasSinInteresOpcionesCuenta,
     soloCuotas,
     onToggleSoloCuotas: () => handleToggleBoolParam('solo_cuotas', soloCuotas),
     envioGratis,
@@ -565,6 +583,11 @@ function CatalogoContent() {
                     : null;
                 const imagenRota = portada ? brokenImgIds.has(portada.id) : false;
                 const alicuotaIva = producto.alicuota_iva ?? 21;
+                const resumenCuotas = obtenerResumenCuotasProducto(
+                  producto.precio,
+                  producto,
+                  configPagos
+                );
                 const precioSinImpuestos =
                   producto.precio_sin_impuestos ??
                   calcularPrecioSinImpuestos(producto.precio, alicuotaIva);
@@ -650,15 +673,15 @@ function CatalogoContent() {
                         </div>
 
                         <div className="mt-auto space-y-2 pt-1">
-                          {cuotasGlobalesMp > 0 ? (
-                            <p className="text-[10.5px] leading-tight tracking-tight font-semibold text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-lg px-1.5 py-1.5 text-center tabular-nums">
-                              {formatearCuotaSinInteres(producto.precio, cuotasGlobalesMp)}
-                            </p>
-                          ) : (
-                            <p className="text-[10.5px] leading-tight tracking-tight font-medium text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-1.5 py-1.5 text-center">
-                              {LEYENDA_CUOTAS_MP_ESTANDAR}
-                            </p>
-                          )}
+                          <p
+                            className={`text-[10.5px] leading-tight tracking-tight rounded-lg px-1.5 py-1.5 text-center border tabular-nums ${
+                              resumenCuotas.tipo === 'sin_interes'
+                                ? 'font-semibold text-blue-700 bg-blue-50/70 border-blue-200/80'
+                                : 'font-medium text-slate-600 bg-slate-50 border-slate-200/80'
+                            }`}
+                          >
+                            {resumenCuotas.textoCorto}
+                          </p>
 
                           <button
                             type="button"
@@ -672,6 +695,8 @@ function CatalogoContent() {
                                 stock: producto.stock,
                                 alicuota_iva: alicuotaIva,
                                 envio_gratis: Boolean(producto.envio_gratis),
+                                max_cuotas: producto.max_cuotas ?? null,
+                                cuotas_sin_interes: producto.cuotas_sin_interes ?? 0,
                               });
                             }}
                             disabled={producto.stock === 0}

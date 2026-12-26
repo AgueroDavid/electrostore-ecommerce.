@@ -55,6 +55,7 @@ export type ProductoUndoAction =
       marcaAnterior: string | null;
       envioGratisAnterior: boolean;
       cuotasSinInteresAnterior: number;
+      maxCuotasAnterior?: number | null;
       alicuotaIvaAnterior: number;
       especificacionesTecnicasAnterior: EspecificacionGrupo[];
       stockDelta: number;
@@ -383,6 +384,9 @@ export function AdminUndoProvider({
             marca: prodEntry.marcaAnterior,
             envio_gratis: prodEntry.envioGratisAnterior,
             cuotas_sin_interes: prodEntry.cuotasSinInteresAnterior,
+            ...(prodEntry.maxCuotasAnterior !== undefined
+              ? { max_cuotas: prodEntry.maxCuotasAnterior }
+              : {}),
             alicuota_iva: prodEntry.alicuotaIvaAnterior,
             especificaciones_tecnicas: prodEntry.especificacionesTecnicasAnterior,
           };

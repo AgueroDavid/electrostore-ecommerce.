@@ -6,6 +6,11 @@ import Link from 'next/link';
 import CartPanel from '@/components/CartPanel';
 import { API_URL } from '@/lib/config';
 import { calcularPrecioSinImpuestos, formatoARS } from '@/lib/format';
+import {
+  resolverCuotasEfectivasProducto,
+  resolverCuotasSinInteresEfectivas,
+  useConfigPagos,
+} from '@/lib/useConfigPagos';
 
 const MP_ALLOWED_TLDS = ['com', 'com.ar', 'com.br', 'com.mx', 'com.co', 'com.pe', 'com.uy', 'cl'];
 const CHECKOUT_IDEM_STORAGE_KEY = 'electrostore_checkout_idempotency';
@@ -91,6 +96,20 @@ function CheckoutContent() {
   const esEnvioGratis = cart.length > 0 && cart.every((item) => Boolean(item.envio_gratis));
   const tieneAlgunEnvioGratis = cart.some((item) => Boolean(item.envio_gratis));
   const esCarritoMixtoEnvio = tieneAlgunEnvioGratis && !esEnvioGratis;
+
+  const configPagos = useConfigPagos();
+  const cuotasPorItem = cart.map((item) =>
+    resolverCuotasEfectivasProducto(item, configPagos.cuotas_disponibles)
+  );
+  const maxCuotasOrden =
+    cuotasPorItem.length > 0
+      ? Math.min(...cuotasPorItem)
+      : (configPagos.cuotas_disponibles[configPagos.cuotas_disponibles.length - 1] ?? 1);
+  const esCarritoMixtoCuotas = new Set(cuotasPorItem).size > 1;
+  const cuotasSinInteresOrden = resolverCuotasSinInteresEfectivas(
+    maxCuotasOrden,
+    configPagos.max_cuotas_sin_interes_cuenta
+  );
 
   // Cálculo dinámico del envío por CP con debounce (300ms): solo con envío a
   // domicilio y CP de exactamente 4 dígitos. Si todos los productos del carrito
@@ -668,6 +687,24 @@ function CheckoutContent() {
               {tipoEnvio === 'envio_domicilio' && esCarritoMixtoEnvio && (
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 leading-snug">
                   El envío gratis aplica únicamente cuando todos los productos del carrito lo incluyen.
+                </p>
+              )}
+              {esCarritoMixtoCuotas && (
+                <p className="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2.5 py-1.5 leading-snug">
+                  Tu carrito combina productos con distintos límites de cuotas. Para esta orden Mercado Pago aplicará{' '}
+                  <strong>
+                    {maxCuotasOrden === 1
+                      ? 'solo 1 pago'
+                      : cuotasSinInteresOrden > 1
+                        ? `hasta ${maxCuotasOrden} cuotas (${cuotasSinInteresOrden} sin interés)`
+                        : `hasta ${maxCuotasOrden} cuotas con tarjeta`}
+                  </strong>{' '}
+                  (el menor límite del carrito).
+                </p>
+              )}
+              {!esCarritoMixtoCuotas && maxCuotasOrden === 1 && (
+                <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 leading-snug">
+                  Financiación de esta orden: <strong>Solo 1 pago</strong> en Mercado Pago.
                 </p>
               )}
               <div className="flex justify-between font-extrabold text-xl pt-3 mt-3 border-t border-gray-200 text-slate-900">

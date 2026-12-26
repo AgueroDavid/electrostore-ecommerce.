@@ -2399,3 +2399,238 @@ class TestValidacionShippingCouponYRefundBody:
         detalle_email = alerta_mock.call_args.args[3]
         assert "status=400" in detalle_email
         assert "2017:insufficient_money_for_refund" in detalle_email
+
+
+class TestCuotasPorProductoYConfigPagosMp:
+    def test_config_pagos_consulta_mp_cachea_y_detecta_planes_y_cuotas_sin_interes(
+        self, client, monkeypatch
+    ):
+        monkeypatch.setattr(main_module, "mp_access_token", "APP_USR-cuotas-test")
+        main_module._invalidar_cache_config_pagos_mp()
+
+        fake_pm = MagicMock()
+        # Emisor 1: sin interés hasta 3 cuotas; Emisor 2: promo bancaria de 6 cuotas (no global).
+        # Ninguno soporta 18 cuotas -> 18 NO debe aparecer en cuotas_disponibles.
+        fake_pm._get.return_value = {
+            "status": 200,
+            "response": [
+                {
+                    "payment_method_id": "visa",
+                    "issuer": {"id": "1", "name": "Banco A"},
+                    "payer_costs": [
+                        {"installments": 1, "installment_rate": 0},
+                        {"installments": 3, "installment_rate": 0},
+                        {"installments": 6, "installment_rate": 25.0},
+                        {"installments": 9, "installment_rate": 40.0},
+                        {"installments": 12, "installment_rate": 55.0},
+                    ],
+                },
+                {
+                    "payment_method_id": "visa",
+                    "issuer": {"id": "2", "name": "Banco B"},
+                    "payer_costs": [
+                        {"installments": 1, "installment_rate": 0},
+                        {"installments": 3, "installment_rate": 0},
+                        {"installments": 6, "installment_rate": 0},
+                        {"installments": 9, "installment_rate": 38.0},
+                        {"installments": 12, "installment_rate": 52.0},
+                    ],
+                },
+            ],
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment_methods.return_value = fake_pm
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r1 = client.get("/api/config/pagos")
+            r2 = client.get("/api/config/pagos")
+
+        assert r1.status_code == 200
+        assert r1.json() == {
+            "cuotas_disponibles": [1, 3, 6, 9, 12],
+            "max_cuotas_sin_interes_cuenta": 3,
+        }
+        assert r2.status_code == 200
+        assert r2.json() == r1.json()
+        # Caché en memoria (TTL 30 min): solo 1 llamada a MP
+        fake_pm._get.assert_called_once()
+
+    def test_config_pagos_hace_fallback_seguro_si_mp_falla(self, client, monkeypatch):
+        monkeypatch.setattr(main_module, "mp_access_token", "APP_USR-cuotas-fallback")
+        monkeypatch.setenv("MERCADOPAGO_CUOTAS_SIN_INTERES", "6")
+        get_settings.cache_clear()
+        main_module._invalidar_cache_config_pagos_mp()
+
+        fake_pm = MagicMock()
+        fake_pm._get.side_effect = RuntimeError("MP unreachable")
+        fake_sdk = MagicMock()
+        fake_sdk.payment_methods.return_value = fake_pm
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r = client.get("/api/config/pagos")
+
+        assert r.status_code == 200
+        assert r.json() == {
+            "cuotas_disponibles": [1, 3, 6, 9, 12],
+            "max_cuotas_sin_interes_cuenta": 6,
+        }
+        get_settings.cache_clear()
+
+    def test_max_cuotas_producto_valida_planes_mp_y_rechaza_18_si_no_soportado(
+        self, client, monkeypatch
+    ):
+        monkeypatch.setattr(main_module, "mp_access_token", "APP_USR-cuotas-valid")
+        main_module._invalidar_cache_config_pagos_mp()
+
+        fake_pm = MagicMock()
+        fake_pm._get.return_value = {
+            "status": 200,
+            "response": [
+                {
+                    "payment_method_id": "visa",
+                    "payer_costs": [
+                        {"installments": 1, "installment_rate": 0},
+                        {"installments": 3, "installment_rate": 15.0},
+                        {"installments": 6, "installment_rate": 30.0},
+                        {"installments": 12, "installment_rate": 55.0},
+                    ],
+                }
+            ],
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.payment_methods.return_value = fake_pm
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            r_ok_1 = client.post(
+                "/api/productos",
+                data={"nombre": "Solo 1 pago", "precio": "50000", "stock": "5", "max_cuotas": "1"},
+                headers=ADMIN_HEADERS,
+            )
+            assert r_ok_1.status_code == 201
+            assert r_ok_1.json()["max_cuotas"] == 1
+
+            r_ok_6 = client.post(
+                "/api/productos",
+                data={"nombre": "Hasta 6c", "precio": "80000", "stock": "5", "max_cuotas": "6"},
+                headers=ADMIN_HEADERS,
+            )
+            assert r_ok_6.status_code == 201
+            assert r_ok_6.json()["max_cuotas"] == 6
+
+            # 18 cuotas no está en cuotas_disponibles -> 422
+            r_18 = client.post(
+                "/api/productos",
+                data={"nombre": "No soportado", "precio": "90000", "stock": "5", "max_cuotas": "18"},
+                headers=ADMIN_HEADERS,
+            )
+            assert r_18.status_code == 422
+
+    def test_preferencia_envia_installments_minimo_del_carrito_en_checkout_pro(
+        self, client, db_session, monkeypatch
+    ):
+        prod_12 = Producto(
+            nombre="Notebook 12c",
+            precio=Decimal("300000.00"),
+            stock=5,
+            activo=True,
+            max_cuotas=12,
+        )
+        prod_3 = Producto(
+            nombre="Teclado 3c",
+            precio=Decimal("40000.00"),
+            stock=5,
+            activo=True,
+            max_cuotas=3,
+        )
+        prod_1 = Producto(
+            nombre="Placa 1 pago",
+            precio=Decimal("150000.00"),
+            stock=5,
+            activo=True,
+            max_cuotas=1,
+        )
+        db_session.add_all([prod_12, prod_3, prod_1])
+        db_session.commit()
+        db_session.refresh(prod_12)
+        db_session.refresh(prod_3)
+        db_session.refresh(prod_1)
+
+        monkeypatch.setattr(main_module, "mp_access_token", "TEST-token-installments")
+        monkeypatch.setenv("PUBLIC_API_URL", "https://api.electrostore.com")
+        get_settings.cache_clear()
+        main_module._invalidar_cache_config_pagos_mp()
+
+        captured: list[dict] = []
+
+        def _capture_pref(pref_data, request_options=None):
+            captured.append(dict(pref_data))
+            return {
+                "status": 201,
+                "response": {
+                    "id": f"PREF-INST-{len(captured)}",
+                    "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF-INST",
+                },
+            }
+
+        fake_pref_api = MagicMock()
+        fake_pref_api.create.side_effect = _capture_pref
+        fake_pm = MagicMock()
+        fake_pm._get.return_value = {
+            "status": 200,
+            "response": [
+                {
+                    "payment_method_id": "visa",
+                    "payer_costs": [
+                        {"installments": 1, "installment_rate": 0},
+                        {"installments": 3, "installment_rate": 0},
+                        {"installments": 6, "installment_rate": 25.0},
+                        {"installments": 12, "installment_rate": 50.0},
+                    ],
+                }
+            ],
+        }
+        fake_sdk = MagicMock()
+        fake_sdk.preference.return_value = fake_pref_api
+        fake_sdk.payment_methods.return_value = fake_pm
+
+        with patch.object(main_module, "mp_sdk", fake_sdk):
+            # Carrito mixto (12 y 3) -> min = 3
+            r1 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-inst1-{uuid.uuid4()}"},
+                json={
+                    "items": [
+                        {"producto_id": prod_12.id, "cantidad": 1},
+                        {"producto_id": prod_3.id, "cantidad": 1},
+                    ],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "inst1@ejemplo.com",
+                },
+            )
+            assert r1.status_code == 201
+
+            # Carrito mixto (12 y 1) -> min = 1
+            r2 = client.post(
+                "/api/ordenes",
+                headers={"Idempotency-Key": f"idem-inst2-{uuid.uuid4()}"},
+                json={
+                    "items": [
+                        {"producto_id": prod_12.id, "cantidad": 1},
+                        {"producto_id": prod_1.id, "cantidad": 1},
+                    ],
+                    "tipo_envio": "retiro_local",
+                    "cliente_email": "inst2@ejemplo.com",
+                },
+            )
+            assert r2.status_code == 201
+
+        assert captured[0]["payment_methods"]["installments"] == 3
+        assert captured[0]["payment_methods"]["excluded_payment_types"] == [
+            {"id": "ticket"},
+            {"id": "atm"},
+        ]
+        assert captured[1]["payment_methods"]["installments"] == 1
+        assert captured[1]["payment_methods"]["excluded_payment_types"] == [
+            {"id": "ticket"},
+            {"id": "atm"},
+        ]

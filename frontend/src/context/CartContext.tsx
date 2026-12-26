@@ -9,6 +9,8 @@ export interface Producto {
   stock?: number;
   alicuota_iva?: number;
   envio_gratis?: boolean;
+  max_cuotas?: number | null;
+  cuotas_sin_interes?: number;
 }
 export interface AddToCartOptions {
   openCart?: boolean;
@@ -49,6 +51,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
                   stock,
                   alicuota_iva: producto.alicuota_iva ?? p.alicuota_iva,
                   envio_gratis: producto.envio_gratis ?? p.envio_gratis,
+                  max_cuotas: producto.max_cuotas !== undefined ? producto.max_cuotas : p.max_cuotas,
+                  cuotas_sin_interes: producto.cuotas_sin_interes ?? p.cuotas_sin_interes,
                   cantidad: nuevaCantidad,
                 }
               : p

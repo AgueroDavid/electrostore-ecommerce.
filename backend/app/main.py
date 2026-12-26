@@ -5,7 +5,10 @@ import html
 import math
 import json
 import hmac
+import hashlib
 import shutil
+import threading
+import time
 import uuid
 import logging
 import asyncio
@@ -943,6 +946,7 @@ class Producto(Base):
     marca: Mapped[str | None] = mapped_column(String(80), nullable=True, default=None)
     envio_gratis: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cuotas_sin_interes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_cuotas: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     alicuota_iva: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("21.00"))
     especificaciones_tecnicas: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
     imagenes: Mapped[list["ProductoImagen"]] = relationship(
@@ -1062,6 +1066,7 @@ if "pytest" not in sys.modules:
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS marca VARCHAR(80);")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS envio_gratis BOOLEAN NOT NULL DEFAULT FALSE;")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS cuotas_sin_interes INTEGER NOT NULL DEFAULT 0;")
+        cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS max_cuotas INTEGER;")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS alicuota_iva NUMERIC(5, 2) NOT NULL DEFAULT 21.0;")
         cur_patch.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS especificaciones_tecnicas JSONB NOT NULL DEFAULT '[]'::jsonb;")
         cur_patch.execute(
@@ -1249,6 +1254,7 @@ class ProductoOut(BaseModel):
     marca: str | None = None
     envio_gratis: bool = False
     cuotas_sin_interes: int = 0
+    max_cuotas: int | None = None
     alicuota_iva: float = DEFAULT_ALICUOTA_IVA
     precio_sin_impuestos: float = 0.0
     especificaciones_tecnicas: list[EspecificacionGrupo] = Field(default_factory=list)
@@ -2494,6 +2500,249 @@ def eliminar_banner(
 
 CUOTAS_SIN_INTERES_PERMITIDAS = frozenset({0, 3, 6, 9, 12, 18})
 
+MP_INSTALLMENTS_CACHE_TTL_SECONDS = 30 * 60
+MP_INSTALLMENTS_ERROR_CACHE_TTL_SECONDS = 60
+MP_INSTALLMENTS_TIMEOUT_SECONDS = 5.0
+MP_INSTALLMENTS_REFERENCE_AMOUNT = 100000
+MP_INSTALLMENTS_DEFAULT_PLANES = (1, 3, 6, 9, 12)
+MP_INSTALLMENTS_PLANES_CATALOGO = (1, 3, 6, 9, 12, 18)
+
+_mp_installments_cache_lock = threading.Lock()
+_mp_installments_cache: dict[str, object] | None = None
+
+
+def _invalidar_cache_config_pagos_mp() -> None:
+    global _mp_installments_cache
+    with _mp_installments_cache_lock:
+        _mp_installments_cache = None
+
+
+def _es_tasa_cero(raw_rate: object) -> bool:
+    if raw_rate is None or isinstance(raw_rate, bool):
+        return False
+    try:
+        valor = Decimal(str(raw_rate))
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+    return valor.is_finite() and valor == 0
+
+
+def _parsear_installments_mp(entries: list) -> tuple[list[int], int] | None:
+    """Extrae (cuotas_disponibles, max_cuotas_sin_interes_cuenta) desde /v1/payment_methods/installments."""
+    if not isinstance(entries, list) or not entries:
+        return None
+
+    conteo_planes: dict[int, int] = defaultdict(int)
+    max_si_por_emisor: list[int] = []
+    emisores_validos = 0
+
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        payer_costs = entry.get("payer_costs")
+        if not isinstance(payer_costs, list) or not payer_costs:
+            continue
+
+        planes_emisor: set[int] = set()
+        max_si_emisor = 0
+        for pc in payer_costs:
+            if not isinstance(pc, dict):
+                continue
+            cuota_raw = pc.get("installments")
+            if isinstance(cuota_raw, bool) or not isinstance(cuota_raw, int):
+                continue
+            if cuota_raw in MP_INSTALLMENTS_PLANES_CATALOGO:
+                planes_emisor.add(cuota_raw)
+            if cuota_raw > 1 and cuota_raw in MP_INSTALLMENTS_PLANES_CATALOGO and _es_tasa_cero(pc.get("installment_rate")):
+                if cuota_raw > max_si_emisor:
+                    max_si_emisor = cuota_raw
+
+        if not planes_emisor:
+            continue
+        emisores_validos += 1
+        for plan in planes_emisor:
+            conteo_planes[plan] += 1
+        max_si_por_emisor.append(max_si_emisor)
+
+    if emisores_validos == 0:
+        return None
+
+    umbral_mayoria = max(1, (emisores_validos + 1) // 2)
+    cuotas_disponibles = sorted(
+        plan
+        for plan, count in conteo_planes.items()
+        if plan == 1 or count >= umbral_mayoria
+    )
+    if 1 not in cuotas_disponibles:
+        cuotas_disponibles = [1, *cuotas_disponibles]
+
+    # Solo anunciamos cuotas sin interés de cuenta si aplican de forma general a los emisores
+    min_si_general = min(max_si_por_emisor) if max_si_por_emisor else 0
+    if min_si_general <= 1:
+        max_si_cuenta = 0
+    else:
+        elegibles = [c for c in cuotas_disponibles if 1 < c <= min_si_general]
+        max_si_cuenta = max(elegibles) if elegibles else 0
+
+    return cuotas_disponibles, max_si_cuenta
+
+
+def _obtener_config_pagos_mp(*, force_refresh: bool = False) -> dict[str, object]:
+    """Consulta disponibilidad real de cuotas en MP con caché en memoria (TTL 30 min) y fallback seguro."""
+    global _mp_installments_cache
+
+    settings = get_settings()
+    fallback_si = int(settings.mercadopago_cuotas_sin_interes)
+    fallback_planes = list(MP_INSTALLMENTS_DEFAULT_PLANES)
+    if fallback_si > 1 and fallback_si not in fallback_planes:
+        fallback_planes = sorted({*fallback_planes, fallback_si})
+    fallback_data: dict[str, object] = {
+        "cuotas_disponibles": fallback_planes,
+        "max_cuotas_sin_interes_cuenta": fallback_si,
+    }
+
+    token = _obtener_mp_access_token()
+    sdk = _obtener_mp_sdk()
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] if token else "no-token"
+    cache_key = (id(sdk), token_hash)
+    ahora = time.monotonic()
+
+    if not force_refresh:
+        with _mp_installments_cache_lock:
+            if (
+                _mp_installments_cache is not None
+                and _mp_installments_cache.get("key") == cache_key
+                and float(_mp_installments_cache.get("expires_at", 0.0)) > ahora
+            ):
+                cached = _mp_installments_cache["data"]
+                return {
+                    "cuotas_disponibles": list(cached["cuotas_disponibles"]),
+                    "max_cuotas_sin_interes_cuenta": int(cached["max_cuotas_sin_interes_cuenta"]),
+                }
+
+    if not token:
+        return fallback_data
+
+    req_opts = _mp_request_options(
+        timeout_s=MP_INSTALLMENTS_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
+    resultado_parseado: tuple[list[int], int] | None = None
+    hubo_error_http = False
+
+    for pm_id in ("visa", "master"):
+        try:
+            pm_resource = sdk.payment_methods()
+            getter = getattr(pm_resource, "_get", None)
+            if not callable(getter):
+                break
+            resp = getter(
+                uri="/v1/payment_methods/installments",
+                filters={
+                    "amount": MP_INSTALLMENTS_REFERENCE_AMOUNT,
+                    "payment_method_id": pm_id,
+                },
+                request_options=req_opts,
+            )
+        except Exception as exc:
+            hubo_error_http = True
+            logger.warning(
+                "No se pudo consultar /v1/payment_methods/installments (%s): %s",
+                pm_id,
+                type(exc).__name__,
+            )
+            continue
+
+        if isinstance(resp, dict) and resp.get("status") == 200 and isinstance(resp.get("response"), list):
+            parsed = _parsear_installments_mp(resp["response"])
+            if parsed is not None:
+                resultado_parseado = parsed
+                break
+        elif isinstance(resp, dict):
+            hubo_error_http = True
+            mp_status, mp_err = _resumen_error_mp(resp)
+            logger.warning(
+                "Mercado Pago devolvió respuesta no utilizable en /v1/payment_methods/installments "
+                "(payment_method=%s, status=%s, error=%s)",
+                pm_id,
+                mp_status,
+                _sanitize_log_value(mp_err, 128),
+            )
+        else:
+            # Mock genérico en tests que no implementa respuesta dict: no cachear ni reintentar
+            break
+
+    if resultado_parseado is not None:
+        cuotas_disp, max_si = resultado_parseado
+        data: dict[str, object] = {
+            "cuotas_disponibles": cuotas_disp,
+            "max_cuotas_sin_interes_cuenta": max_si,
+        }
+        ttl = MP_INSTALLMENTS_CACHE_TTL_SECONDS
+    else:
+        data = fallback_data
+        ttl = MP_INSTALLMENTS_ERROR_CACHE_TTL_SECONDS if hubo_error_http else 0
+
+    if ttl > 0:
+        with _mp_installments_cache_lock:
+            _mp_installments_cache = {
+                "key": cache_key,
+                "expires_at": ahora + ttl,
+                "data": {
+                    "cuotas_disponibles": list(data["cuotas_disponibles"]),
+                    "max_cuotas_sin_interes_cuenta": int(data["max_cuotas_sin_interes_cuenta"]),
+                },
+            }
+
+    return {
+        "cuotas_disponibles": list(data["cuotas_disponibles"]),
+        "max_cuotas_sin_interes_cuenta": int(data["max_cuotas_sin_interes_cuenta"]),
+    }
+
+
+def _validar_max_cuotas(valor: int, cuotas_disponibles: list[int]) -> int:
+    disponibles = sorted({int(c) for c in cuotas_disponibles if isinstance(c, int) and c >= 1}) or [1]
+    if valor not in disponibles:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "max_cuotas debe ser uno de los planes disponibles en Mercado Pago: "
+                + ", ".join(str(c) for c in disponibles)
+            ),
+        )
+    return valor
+
+
+def _resolver_cuotas_efectivas_producto(
+    producto: Producto,
+    cuotas_disponibles: list[int],
+) -> int:
+    disponibles = sorted({int(c) for c in cuotas_disponibles if isinstance(c, int) and c >= 1}) or [1]
+    max_disp = max(disponibles)
+
+    if producto.max_cuotas is not None:
+        objetivo = int(producto.max_cuotas)
+        if objetivo in disponibles:
+            return objetivo
+        menores = [c for c in disponibles if c <= objetivo]
+        return max(menores) if menores else disponibles[0]
+
+    cuotas_legacy = int(producto.cuotas_sin_interes or 0)
+    if cuotas_legacy > 0:
+        menores = [c for c in disponibles if c <= cuotas_legacy]
+        return max(menores) if menores else disponibles[0]
+
+    return max_disp
+
+
+def _resolver_cuotas_sin_interes_efectivas(
+    cuotas_producto: int,
+    max_cuotas_sin_interes_cuenta: int,
+) -> int:
+    if max_cuotas_sin_interes_cuenta <= 1 or cuotas_producto <= 1:
+        return 0
+    return min(int(cuotas_producto), int(max_cuotas_sin_interes_cuenta))
+
 
 def _validar_cuotas_sin_interes(valor: int) -> int:
     if valor not in CUOTAS_SIN_INTERES_PERMITIDAS:
@@ -2991,6 +3240,7 @@ def crear_producto(
     marca: str | None = Form(None),
     envio_gratis: bool = Form(False),
     cuotas_sin_interes: int = Form(0),
+    max_cuotas: int | None = Form(None),
     alicuota_iva: str | None = Form(None),
     especificaciones_tecnicas: str | None = Form(None),
     imagen_url: str | None = Form(None),
@@ -3004,6 +3254,10 @@ def crear_producto(
     _, cat_id_final = _parsear_categoria_id_form(categoria_id, db)
     marca_final = _normalizar_marca(marca)
     cuotas_final = _validar_cuotas_sin_interes(cuotas_sin_interes)
+    max_cuotas_final: int | None = None
+    if max_cuotas is not None:
+        config_pagos = _obtener_config_pagos_mp()
+        max_cuotas_final = _validar_max_cuotas(max_cuotas, config_pagos["cuotas_disponibles"])
     alicuota_final = _validar_alicuota_iva(alicuota_iva)
     especs_final = _validar_especificaciones_tecnicas(especificaciones_tecnicas)
     try:
@@ -3022,6 +3276,7 @@ def crear_producto(
         marca=marca_final,
         envio_gratis=bool(envio_gratis),
         cuotas_sin_interes=cuotas_final,
+        max_cuotas=max_cuotas_final,
         alicuota_iva=alicuota_final,
         especificaciones_tecnicas=especs_final,
         activo=True,
@@ -3515,6 +3770,7 @@ async def actualizar_producto(
     marca: str | None = Form(None),
     envio_gratis: bool | None = Form(None),
     cuotas_sin_interes: int | None = Form(None),
+    max_cuotas: str | None = Form(None),
     alicuota_iva: str | None = Form(None),
     especificaciones_tecnicas: str | None = Form(None),
     imagen_url: str | None = Form(None),
@@ -3561,6 +3817,40 @@ async def actualizar_producto(
 
     if cuotas_sin_interes is not None:
         producto.cuotas_sin_interes = _validar_cuotas_sin_interes(cuotas_sin_interes)
+
+    if "max_cuotas" in form_data:
+        max_cuotas_raw = form_data.get("max_cuotas")
+        max_cuotas_str = (
+            max_cuotas_raw.strip()
+            if isinstance(max_cuotas_raw, str)
+            else (max_cuotas.strip() if isinstance(max_cuotas, str) else "")
+        )
+        if not max_cuotas_str:
+            producto.max_cuotas = None
+        else:
+            try:
+                max_cuotas_int = int(max_cuotas_str)
+            except ValueError:
+                raise HTTPException(
+                    status_code=422,
+                    detail="max_cuotas debe ser un número entero válido",
+                )
+            config_pagos = await asyncio.to_thread(_obtener_config_pagos_mp)
+            producto.max_cuotas = _validar_max_cuotas(
+                max_cuotas_int, config_pagos["cuotas_disponibles"]
+            )
+    elif max_cuotas is not None and max_cuotas.strip():
+        try:
+            max_cuotas_int = int(max_cuotas.strip())
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="max_cuotas debe ser un número entero válido",
+            )
+        config_pagos = await asyncio.to_thread(_obtener_config_pagos_mp)
+        producto.max_cuotas = _validar_max_cuotas(
+            max_cuotas_int, config_pagos["cuotas_disponibles"]
+        )
 
     if "alicuota_iva" in form_data:
         alicuota_raw = form_data.get("alicuota_iva")
@@ -3738,6 +4028,7 @@ class ProductoRevertirIn(BaseModel):
     marca: str | None = None
     envio_gratis: bool | None = None
     cuotas_sin_interes: int | None = None
+    max_cuotas: int | None = None
     alicuota_iva: float | None = None
     especificaciones_tecnicas: list[dict] | None = None
     activo: bool | None = None
@@ -3797,6 +4088,15 @@ def revertir_cambio_producto(
         if payload.cuotas_sin_interes is None:
             raise HTTPException(status_code=400, detail="cuotas_sin_interes no puede ser nulo")
         producto.cuotas_sin_interes = _validar_cuotas_sin_interes(payload.cuotas_sin_interes)
+
+    if "max_cuotas" in campos_enviados:
+        if payload.max_cuotas is None:
+            producto.max_cuotas = None
+        else:
+            config_pagos = _obtener_config_pagos_mp()
+            producto.max_cuotas = _validar_max_cuotas(
+                payload.max_cuotas, config_pagos["cuotas_disponibles"]
+            )
 
     if "alicuota_iva" in campos_enviados:
         if payload.alicuota_iva is None:
@@ -4329,6 +4629,16 @@ def obtener_config_publica():
     }
 
 
+@app.get("/api/config/pagos")
+async def obtener_config_pagos():
+    """Disponibilidad real de cuotas y cuotas sin interés de la cuenta de Mercado Pago (cacheada 30 min)."""
+    config = await asyncio.to_thread(_obtener_config_pagos_mp)
+    return {
+        "cuotas_disponibles": config["cuotas_disponibles"],
+        "max_cuotas_sin_interes_cuenta": config["max_cuotas_sin_interes_cuenta"],
+    }
+
+
 # Tarifas de envío dinámicas por prefijo de Código Postal argentino
 @app.get("/api/envios/calcular")
 @limiter.limit("30/minute")
@@ -4595,6 +4905,19 @@ async def crear_orden(
         if address_mp:
             payer_data["address"] = address_mp
 
+    config_pagos_mp = await asyncio.to_thread(_obtener_config_pagos_mp)
+    cuotas_disponibles_mp = config_pagos_mp["cuotas_disponibles"]
+    cuotas_por_item = [
+        _resolver_cuotas_efectivas_producto(item.producto, cuotas_disponibles_mp)
+        for item in nueva_orden.items
+        if item.producto is not None
+    ]
+    max_cuotas_orden = (
+        min(cuotas_por_item)
+        if cuotas_por_item
+        else max(cuotas_disponibles_mp)
+    )
+
     comprobante_token = generar_comprobante_token(orden_id)
     retorno_token = generar_retorno_token(orden_id)
     ahora_utc = datetime.now(timezone.utc)
@@ -4611,6 +4934,7 @@ async def crear_orden(
                 {"id": "ticket"},
                 {"id": "atm"},
             ],
+            "installments": int(max_cuotas_orden),
         },
         "back_urls": {
             "success": f"{public_api_url}/api/mp/retorno/success?{urlencode({'rt': retorno_token})}",
